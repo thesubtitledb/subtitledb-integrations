@@ -2,7 +2,7 @@
 
 Subtitles from [TheSubtitleDB](https://thesubtitledb.org) in web video players and media
 servers. This repo holds the script tag, the JavaScript packages behind it, and plugins
-for Jellyfin, Emby, Kodi, VLC and Bazarr. None of them needs a key or an account.
+for Jellyfin, Emby, Kodi, VLC, Bazarr and HolyArrs. None of them needs a key or an account.
 
 ## Script tag
 
@@ -259,6 +259,7 @@ The script tag itself, built into the files cdn.thesubtitledb.org serves.
 | Kodi 19+ | [plugins/kodi](plugins/kodi/README.md) |
 | VLC 3 | [plugins/vlc](plugins/vlc/README.md) |
 | Bazarr | [plugins/bazarr](plugins/bazarr/README.md) |
+| HolyArrs 1.3.11+ | [plugins/holyarrs](plugins/holyarrs/README.md) |
 | Chrome 116+ and Firefox 142+ | [packages/extension](packages/extension/README.md) |
 
 They all rank by the same rules, tested against one shared file,
@@ -312,6 +313,7 @@ ruff check .
 (cd plugins/kodi && python -m pytest && python build.py)
 (cd plugins/dotnet && dotnet test SubtitleDb.sln && python -m pytest)
 (cd plugins/vlc && tests/get-lua.sh && tests/.lua/bin/lua tests/run.lua)
+(cd plugins/holyarrs && go vet ./... && go test ./...)
 ```
 
 [docs/testing.md](docs/testing.md) lists every suite and the CI job that runs it.
