@@ -153,14 +153,20 @@ def main() -> int:
                 "POST", "/api/v1/library-folders", {"path": path, "kind": kind, "label": kind}
             )["id"]
         )
-        # The details source can miss on a first look; a second scan asks again.
-        for _ in range(3):
+        # HolyArrs's details server can be slow on a first look, and pauses a new
+        # install's lookups for a while when many register from one address.
+        deadline = time.time() + 1800
+        while True:
             plan = ha.job(ha.call("POST", "/api/v1/library-folders/%d/scan" % fid)["job_id"])[
                 "plan"
             ]
             if all(f.get("match") or f.get("others") for f in plan["folders"]):
                 break
-            time.sleep(10)
+            if time.time() > deadline:
+                break
+            why = {f.get("why") for f in plan["folders"] if not (f.get("match") or f.get("others"))}
+            say("scan again in a minute: %s" % "; ".join(sorted(w for w in why if w)))
+            time.sleep(60)
         picks = []
         for f in plan["folders"]:
             m = f.get("match") or (f.get("others") or [None])[0]
