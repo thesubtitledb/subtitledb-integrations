@@ -8,10 +8,10 @@ updates:
     groups:
       npm:
         applies-to: version-updates
-        patterns: ['*']
+        patterns: ["*"]
       npm-security:
         applies-to: security-updates
-        patterns: ['*']
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directories:
@@ -21,4 +21,4 @@ updates:
     open-pull-requests-limit: 2
     groups:
       actions:
-        patterns: ['*']
+        patterns: ["*"]

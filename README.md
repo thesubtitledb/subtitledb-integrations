@@ -54,45 +54,45 @@ SubtitleDB.attach(player, {
 });
 ```
 
-| Option | Default | What it does |
-|---|---|---|
-| `hint` | read from the page | What is playing: `{ imdbId }`, `{ tmdbId }`, or `{ title, year, season, episode }`. Left out, it is read from the video's source and the page |
-| `languages` | every language | Languages to fetch, best first |
-| `autoSelect` | off | Show a subtitle without the viewer picking one: `true` for the best match, `'locale'` for the viewer's own languages, or a code such as `'en'` |
-| `hearingImpaired` | `false` | Rank hearing impaired subtitles first |
-| `maxTracks` | `30` | Most subtitles offered in the menu |
-| `limit` | `100` | Subtitles asked for per language |
-| `convert` | `true` | Convert srt, ass and ssa to WebVTT in the browser |
-| `formats` | `['vtt']` | Formats the player renders itself. ArtPlayer adds srt, ass and ssa |
-| `player` | detected | Name the player binding instead of detecting it |
-| `strict` | `false` | Throw when a player is found but its captions menu cannot be reached |
-| `transcribe` | `false` | Speech to text on the device when nothing matches, a line on screen within seconds. See [transcription](docs/documentation.md#transcription) |
-| `cacheTtlMs` | `300000` | How long a lookup is reused, in milliseconds |
-| `maxRequests` | `12` | Most network calls for the life of the attach |
-| `apiBase` | `https://api.thesubtitledb.org` | The API to call |
-| `clientName` | none | Sent as `client` on lookups, so we can tell your site apart |
-| `fetch` | `window.fetch` | Your own fetch |
-| `debug_key` | none | Script tag only. Reports this video to the [playback debugger](docs/cdn.md#playback-debugger) |
-| `onResolved` | none | Called after every lookup, including one that found nothing |
-| `onSelected` | none | Called when a subtitle is fetched and handed to the player |
-| `onDegraded` | none | Called when a player is found but its captions menu is not |
-| `onError` | none | Called on every failure. Errors never escape `attach` |
+| Option            | Default                         | What it does                                                                                                                                   |
+| ----------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hint`            | read from the page              | What is playing: `{ imdbId }`, `{ tmdbId }`, or `{ title, year, season, episode }`. Left out, it is read from the video's source and the page  |
+| `languages`       | every language                  | Languages to fetch, best first                                                                                                                 |
+| `autoSelect`      | off                             | Show a subtitle without the viewer picking one: `true` for the best match, `'locale'` for the viewer's own languages, or a code such as `'en'` |
+| `hearingImpaired` | `false`                         | Rank hearing impaired subtitles first                                                                                                          |
+| `maxTracks`       | `30`                            | Most subtitles offered in the menu                                                                                                             |
+| `limit`           | `100`                           | Subtitles asked for per language                                                                                                               |
+| `convert`         | `true`                          | Convert srt, ass and ssa to WebVTT in the browser                                                                                              |
+| `formats`         | `['vtt']`                       | Formats the player renders itself. ArtPlayer adds srt, ass and ssa                                                                             |
+| `player`          | detected                        | Name the player binding instead of detecting it                                                                                                |
+| `strict`          | `false`                         | Throw when a player is found but its captions menu cannot be reached                                                                           |
+| `transcribe`      | `false`                         | Speech to text on the device when nothing matches, a line on screen within seconds. See [transcription](docs/documentation.md#transcription)   |
+| `cacheTtlMs`      | `300000`                        | How long a lookup is reused, in milliseconds                                                                                                   |
+| `maxRequests`     | `12`                            | Most network calls for the life of the attach                                                                                                  |
+| `apiBase`         | `https://api.thesubtitledb.org` | The API to call                                                                                                                                |
+| `clientName`      | none                            | Sent as `client` on lookups, so we can tell your site apart                                                                                    |
+| `fetch`           | `window.fetch`                  | Your own fetch                                                                                                                                 |
+| `debug_key`       | none                            | Script tag only. Reports this video to the [playback debugger](docs/cdn.md#playback-debugger)                                                  |
+| `onResolved`      | none                            | Called after every lookup, including one that found nothing                                                                                    |
+| `onSelected`      | none                            | Called when a subtitle is fetched and handed to the player                                                                                     |
+| `onDegraded`      | none                            | Called when a player is found but its captions menu is not                                                                                     |
+| `onError`         | none                            | Called on every failure. Errors never escape `attach`                                                                                          |
 
 A lookup offers subtitles and shows none until `autoSelect` picks one, `select()` is
 called, or the viewer turns one on.
 
 ### Methods
 
-| `SubtitleDB.` | What it does |
-|---|---|
-| `attach(target, options)` | Adds subtitles to the player and returns a [handle](#handle) |
-| `query(options)` | The ranked subtitles as data, each with `url`, `label`, `language`, `load()`, `blobUrl()` and `track()` |
-| `get(options)` | The best match, already loaded, or `null` |
-| `toBlobUrl(loaded)`, `toTrack(loaded)` | A loaded subtitle as an object URL or a `<track>` |
-| `debug(key, options)` | Reports every video on the page to the playback debugger |
-| `preload()` | Fetches the player code ahead of time |
-| `setBasePath(path)` | Loads the code from your own copy of the files |
-| `version` | The version that loaded |
+| `SubtitleDB.`                          | What it does                                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `attach(target, options)`              | Adds subtitles to the player and returns a [handle](#handle)                                            |
+| `query(options)`                       | The ranked subtitles as data, each with `url`, `label`, `language`, `load()`, `blobUrl()` and `track()` |
+| `get(options)`                         | The best match, already loaded, or `null`                                                               |
+| `toBlobUrl(loaded)`, `toTrack(loaded)` | A loaded subtitle as an object URL or a `<track>`                                                       |
+| `debug(key, options)`                  | Reports every video on the page to the playback debugger                                                |
+| `preload()`                            | Fetches the player code ahead of time                                                                   |
+| `setBasePath(path)`                    | Loads the code from your own copy of the files                                                          |
+| `version`                              | The version that loaded                                                                                 |
 
 ```js
 const sub = await SubtitleDB.get({ hint: { imdbId: 'tt0133093' }, convertTo: 'vtt' });
@@ -107,16 +107,16 @@ load with `convertTo: 'vtt'`, `encoding`, `offsetMs`, `fps: { from, to }` and `c
 ```js
 const handle = SubtitleDB.attach(player, options);
 
-await handle.ready;          // script tag only: the player code has loaded
-handle.player;               // { name, label, untested, via }
-handle.degraded;             // null, or the player that was seen but not reached
-handle.session;              // the lookup state underneath
-handle.media();              // the <video> playing now
-handle.tracks();             // the subtitles on offer, in menu order
-handle.current();            // the last lookup's result
-await handle.select(track);  // fetch, convert and show one
-await handle.refresh();      // look up again
-handle.destroy();            // remove the tracks and stop
+await handle.ready; // script tag only: the player code has loaded
+handle.player; // { name, label, untested, via }
+handle.degraded; // null, or the player that was seen but not reached
+handle.session; // the lookup state underneath
+handle.media(); // the <video> playing now
+handle.tracks(); // the subtitles on offer, in menu order
+handle.current(); // the last lookup's result
+await handle.select(track); // fetch, convert and show one
+await handle.refresh(); // look up again
+handle.destroy(); // remove the tracks and stop
 ```
 
 ## Players
@@ -127,12 +127,12 @@ ArtPlayer, Bitmovin, Flowplayer, THEOplayer, JW Player and a bare `<video>`, whi
 also how hls.js and dash.js are served.
 
 ```js
-attach(video);                    // a <video>
-attach(player);                   // a player instance
-attach(container);                // the element around it
-attach(ref);                      // a React or Vue ref
-attach({ plyr });                 // plyr-react
-attach({ player });               // @videojs-player/vue
+attach(video); // a <video>
+attach(player); // a player instance
+attach(container); // the element around it
+attach(ref); // a React or Vue ref
+attach({ plyr }); // plyr-react
+attach({ player }); // @videojs-player/vue
 attach({ player, videoElement }); // shaka-player-react
 ```
 
@@ -159,9 +159,9 @@ await sdb.byTmdb(603, { type: 'movie' }); // /v1/by-tmdb/movie/603, or type: 'tv
 await sdb.byTitle('the matrix');
 await sdb.byReleasename('The.Matrix.1999.1080p.BluRay.x264-AMIABLE');
 await sdb.byInfohash('0123456789abcdef0123456789abcdef01234567');
-await sdb.bySubid(1775434752);                 // the title a subtitle belongs to
-await sdb.fetchSubtitleText(subtitle);         // { text, format }, as stored
-sdb.downloadUrl(subtitle);                     // the address fetchSubtitleText reads
+await sdb.bySubid(1775434752); // the title a subtitle belongs to
+await sdb.fetchSubtitleText(subtitle); // { text, format }, as stored
+sdb.downloadUrl(subtitle); // the address fetchSubtitleText reads
 await sdb.health();
 sdb.posterUrl('/abc.jpg', 'w780');
 
@@ -198,11 +198,13 @@ the request cache and the error classes; `packages/core/src/index.ts` lists each
 ```js
 import { attachSubtitleDb, attachedTo, observeSubtitleDb } from '@subtitledb/players';
 
-attachSubtitleDb(player, options);         // what SubtitleDB.attach runs
-attachedTo(target);                        // the live handle for a player or element
+attachSubtitleDb(player, options); // what SubtitleDB.attach runs
+attachedTo(target); // the live handle for a player or element
 // every video under root, now and as they are added
 const watcher = observeSubtitleDb({ root, onAttach, ...options });
-watcher.handles(); watcher.stop(); watcher.destroy();
+watcher.handles();
+watcher.stop();
+watcher.destroy();
 ```
 
 Also exported: each binding by name (`videojs`, `shaka`, `plyr` and the rest), the list
@@ -215,7 +217,7 @@ of them as `bindings` or `BINDINGS`, and `bindingByName`, `detectBinding`, `find
 ```js
 import { attachSubtitleDb } from '@subtitledb/html5';
 attachSubtitleDb(video, {
-  disabled: true,                  // add tracks off and let the viewer turn one on
+  disabled: true, // add tracks off and let the viewer turn one on
   onTracks(tracks, candidates) {}, // the <track> elements changed
   onShow(track, index, loaded) {}, // a track has its text and is showing
 });
@@ -253,14 +255,14 @@ The script tag itself, built into the files cdn.thesubtitledb.org serves.
 
 ## Plugins
 
-| Host | Install and settings |
-|---|---|
-| Jellyfin 10.10+ and Emby 4.8+ | [plugins/dotnet](plugins/dotnet/README.md) |
-| Kodi 19+ | [plugins/kodi](plugins/kodi/README.md) |
-| VLC 3 | [plugins/vlc](plugins/vlc/README.md) |
-| Bazarr | [plugins/bazarr](plugins/bazarr/README.md) |
-| HolyArrs 1.3.11+ | [plugins/holyarrs](plugins/holyarrs/README.md) |
-| Chrome 116+ and Firefox 142+ | [packages/extension](packages/extension/README.md) |
+| Host                          | Install and settings                               |
+| ----------------------------- | -------------------------------------------------- |
+| Jellyfin 10.10+ and Emby 4.8+ | [plugins/dotnet](plugins/dotnet/README.md)         |
+| Kodi 19+                      | [plugins/kodi](plugins/kodi/README.md)             |
+| VLC 3                         | [plugins/vlc](plugins/vlc/README.md)               |
+| Bazarr                        | [plugins/bazarr](plugins/bazarr/README.md)         |
+| HolyArrs 1.3.11+              | [plugins/holyarrs](plugins/holyarrs/README.md)     |
+| Chrome 116+ and Firefox 142+  | [packages/extension](packages/extension/README.md) |
 
 They all rank by the same rules, tested against one shared file,
 `plugins/shared/match-cases.json`. [plugins/hosts](plugins/hosts/README.md) runs each
@@ -273,15 +275,15 @@ CI builds each release from the commit it names, after every test passes, and pu
 it with a `SHA256SUMS` and a build attestation. A release is made when a version
 changes, and a published one never changes.
 
-| Tag | Files | Version from |
-|---|---|---|
-| `loader-v*` | everything cdn.thesubtitledb.org serves for that version, zipped | `packages/loader/package.json` |
-| `jellyfin-v*` | the plugin zip and the repository `manifest.json` | `plugins/dotnet/Directory.Build.props` |
-| `emby-v*` | the plugin zip | the same |
-| `kodi-v*` | the add-on zip | the add-on's `addon.xml` |
-| `vlc-v*` | `subtitledb.lua` | `S.VERSION` in that file |
-| `bazarr-v*` | the provider, the shared client and `install.py` | `VERSION` in `plugins/bazarr/provider.py` |
-| `extension-v*` | the Chrome zip and the Firefox xpi | `packages/extension/package.json` |
+| Tag            | Files                                                            | Version from                              |
+| -------------- | ---------------------------------------------------------------- | ----------------------------------------- |
+| `loader-v*`    | everything cdn.thesubtitledb.org serves for that version, zipped | `packages/loader/package.json`            |
+| `jellyfin-v*`  | the plugin zip and the repository `manifest.json`                | `plugins/dotnet/Directory.Build.props`    |
+| `emby-v*`      | the plugin zip                                                   | the same                                  |
+| `kodi-v*`      | the add-on zip                                                   | the add-on's `addon.xml`                  |
+| `vlc-v*`       | `subtitledb.lua`                                                 | `S.VERSION` in that file                  |
+| `bazarr-v*`    | the provider, the shared client and `install.py`                 | `VERSION` in `plugins/bazarr/provider.py` |
+| `extension-v*` | the Chrome zip and the Firefox xpi                               | `packages/extension/package.json`         |
 
 The CDN serves the release files unchanged, so either copy verifies:
 

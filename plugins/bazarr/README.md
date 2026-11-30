@@ -32,10 +32,10 @@ To remove it, run `python3 install.py /opt/bazarr --uninstall`.
 
 Set these in Bazarr's environment, for Docker with `-e`:
 
-| Variable | Default |
-|---|---|
+| Variable                  | Default                                                       |
+| ------------------------- | ------------------------------------------------------------- |
 | `SUBTITLEDB_PER_LANGUAGE` | 500 subtitles per language, from 100 to 2000, 100 per request |
-| `SUBTITLEDB_API_BASE` | `https://api.thesubtitledb.org` |
+| `SUBTITLEDB_API_BASE`     | `https://api.thesubtitledb.org`                               |
 
 ## Search
 

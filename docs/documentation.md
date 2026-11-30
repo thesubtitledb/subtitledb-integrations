@@ -21,18 +21,18 @@ a page can load a player.
 
 ## Words used here
 
-| Word | Means |
-|---|---|
-| binding | The small piece of code that talks to one player. Detected for you. |
-| element path | Subtitles are added to the page's `<video>` as `<track>` elements. |
-| api path | The player owns its text tracks, so subtitles go through the player's own API. Five players work this way: Video.js, Shaka, Vidstack, Bitmovin, THEOplayer. |
-| resolve | Work out what is playing and ask the API which subtitles exist for it. No subtitle text is downloaded. |
-| candidate | One subtitle that could be shown, with a score and a reason. A resolve returns a list of them. |
-| select | Download one candidate, convert it if needed, and put it on screen. |
-| tier | Which rung of the match ladder produced the answer, best first: an id you gave, then a series and episode number, then a title and year, then `manual` for nothing matched. |
-| unrenderable | How many subtitles were dropped because the player cannot render that file format. |
-| HI | Hearing impaired: a subtitle that also writes out sounds, not only speech. |
-| the offer | The candidate list a player is currently showing. |
+| Word         | Means                                                                                                                                                                       |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| binding      | The small piece of code that talks to one player. Detected for you.                                                                                                         |
+| element path | Subtitles are added to the page's `<video>` as `<track>` elements.                                                                                                          |
+| api path     | The player owns its text tracks, so subtitles go through the player's own API. Five players work this way: Video.js, Shaka, Vidstack, Bitmovin, THEOplayer.                 |
+| resolve      | Work out what is playing and ask the API which subtitles exist for it. No subtitle text is downloaded.                                                                      |
+| candidate    | One subtitle that could be shown, with a score and a reason. A resolve returns a list of them.                                                                              |
+| select       | Download one candidate, convert it if needed, and put it on screen.                                                                                                         |
+| tier         | Which rung of the match ladder produced the answer, best first: an id you gave, then a series and episode number, then a title and year, then `manual` for nothing matched. |
+| unrenderable | How many subtitles were dropped because the player cannot render that file format.                                                                                          |
+| HI           | Hearing impaired: a subtitle that also writes out sounds, not only speech.                                                                                                  |
+| the offer    | The candidate list a player is currently showing.                                                                                                                           |
 
 ## Install
 
@@ -141,10 +141,10 @@ version pinning.
 
 Three packages, same function name, same options, same handle:
 
-| Package | Use when |
-|---|---|
-| `@subtitledb/players` | You have a player, or do not know which one. This is the default. |
-| `@subtitledb/html5` | You know it is a bare `<video>` and want the smallest bundle. |
+| Package                 | Use when                                                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@subtitledb/players`   | You have a player, or do not know which one. This is the default.                                                                             |
+| `@subtitledb/html5`     | You know it is a bare `<video>` and want the smallest bundle.                                                                                 |
 | `@subtitledb/artplayer` | ArtPlayer, when you want its own settings menu, or the `plugins: [...]` form. `@subtitledb/players` also handles ArtPlayer, without the menu. |
 
 ## Configuration
@@ -154,25 +154,25 @@ either works it out from the player, or the setting lives here and applies to al
 them. `packages/players/test/uniform.test.ts` drives all sixteen bindings through
 one frozen object and fails if any of them stops honouring it.
 
-| Option | Default | Meaning |
-|---|---|---|
-| `languages` | none | Preference order, best first. One search request per language. |
-| `hint` | inferred | What is playing: `{ imdbId }`, `{ tmdbId, tmdbType }`, `{ seriesImdbId, season, episode }`, or `{ title, year, season, episode }`. |
-| `autoSelect` | off | `true` picks the top candidate, `'locale'` the viewer's own language, a code like `'en-US'` pins one (matched on the base subtag). |
-| `hearingImpaired` | off | Prefer HI subtitles when ranking. |
-| `transcribe` | off | On-device speech-to-text when the corpus has nothing. `true` for defaults, or an object; see [transcription](#transcription) |
-| `maxTracks` | 30 | Cap on how many subtitles are offered. |
-| `convert` | on | Convert srt, ass and ssa to WebVTT in the browser. |
-| `formats` | the binding's own | What the player renders unaided. Anything else is converted. |
-| `limit` | 100 | Subtitles per language. The API sends 100 a request, so each further 100 is one more request per language, charged to `maxRequests`. |
-| `cacheTtlMs` | 5 minutes | How long a resolve is reused. |
-| `maxRequests` | 12 | Hard ceiling on network calls for the session's whole life. |
-| `apiBase` | public API | Point at another SubtitleDB deployment. |
-| `client`, `fetch`, `clientName` | none | Bring your own transport. `clientName` is sent as a `client` query parameter. |
-| `player` | detected | Force a binding by name and skip detection. |
-| `onResolved` | none | Fires after every resolve, including one that found nothing. |
-| `onSelected` | none | Fires when a subtitle has been fetched, converted and handed over. |
-| `onError` | none | Every non-abort failure. Errors never escape `resolve()`. |
+| Option                          | Default           | Meaning                                                                                                                              |
+| ------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `languages`                     | none              | Preference order, best first. One search request per language.                                                                       |
+| `hint`                          | inferred          | What is playing: `{ imdbId }`, `{ tmdbId, tmdbType }`, `{ seriesImdbId, season, episode }`, or `{ title, year, season, episode }`.   |
+| `autoSelect`                    | off               | `true` picks the top candidate, `'locale'` the viewer's own language, a code like `'en-US'` pins one (matched on the base subtag).   |
+| `hearingImpaired`               | off               | Prefer HI subtitles when ranking.                                                                                                    |
+| `transcribe`                    | off               | On-device speech-to-text when the corpus has nothing. `true` for defaults, or an object; see [transcription](#transcription)         |
+| `maxTracks`                     | 30                | Cap on how many subtitles are offered.                                                                                               |
+| `convert`                       | on                | Convert srt, ass and ssa to WebVTT in the browser.                                                                                   |
+| `formats`                       | the binding's own | What the player renders unaided. Anything else is converted.                                                                         |
+| `limit`                         | 100               | Subtitles per language. The API sends 100 a request, so each further 100 is one more request per language, charged to `maxRequests`. |
+| `cacheTtlMs`                    | 5 minutes         | How long a resolve is reused.                                                                                                        |
+| `maxRequests`                   | 12                | Hard ceiling on network calls for the session's whole life.                                                                          |
+| `apiBase`                       | public API        | Point at another SubtitleDB deployment.                                                                                              |
+| `client`, `fetch`, `clientName` | none              | Bring your own transport. `clientName` is sent as a `client` query parameter.                                                        |
+| `player`                        | detected          | Force a binding by name and skip detection.                                                                                          |
+| `onResolved`                    | none              | Fires after every resolve, including one that found nothing.                                                                         |
+| `onSelected`                    | none              | Fires when a subtitle has been fetched, converted and handed over.                                                                   |
+| `onError`                       | none              | Every non-abort failure. Errors never escape `resolve()`.                                                                            |
 
 `formats` is the one default that is not the same everywhere, and it is a fact about
 the player rather than a preference. Fifteen of the sixteen bindings declare
@@ -193,22 +193,22 @@ The model download itself waits for the click.
 
 ```ts
 attach(video, {
-  transcribe: true,                // every default: no-match, balanced, detected language
+  transcribe: true, // every default: no-match, balanced, detected language
 });
 
 attach(video, {
   transcribe: {
-    when: 'no-match',              // 'no-match' (default), 'always', or 'off'
-    quality: 'balanced',           // 'fast', 'balanced' (default), or 'best'
-    language: 'auto',              // the audio's language, or 'auto' to detect it
-    task: 'transcribe',            // or 'translate', which targets English only
-    model: 'auto',                 // one whisper.cpp model to run alone, or a URL to a ggml file
-    models: undefined,             // where the models come from; default HuggingFace
-    source: undefined,             // read the audio from here instead of the element
-    status: true,                  // the small progress pill on the video; false hides it
-    identify: true,                // swap in a corpus file that holds the words; false keeps the transcription
-    onState: (s) => {},            // warm, loading, listening, live, paused, complete, identified, error (below)
-    onProgress: (p) => {},         // { phase: 'engine'|'model'|'transcribe', loaded, total }
+    when: 'no-match', // 'no-match' (default), 'always', or 'off'
+    quality: 'balanced', // 'fast', 'balanced' (default), or 'best'
+    language: 'auto', // the audio's language, or 'auto' to detect it
+    task: 'transcribe', // or 'translate', which targets English only
+    model: 'auto', // one whisper.cpp model to run alone, or a URL to a ggml file
+    models: undefined, // where the models come from; default HuggingFace
+    source: undefined, // read the audio from here instead of the element
+    status: true, // the small progress pill on the video; false hides it
+    identify: true, // swap in a corpus file that holds the words; false keeps the transcription
+    onState: (s) => {}, // warm, loading, listening, live, paused, complete, identified, error (below)
+    onProgress: (p) => {}, // { phase: 'engine'|'model'|'transcribe', loaded, total }
   },
 });
 ```
@@ -301,15 +301,15 @@ track off gets an overlay instead.
 ## The handle
 
 ```ts
-handle.player            // { name, label, untested, via } - which binding, and how it was reached
-handle.degraded          // null, or a player seen but not reached
-handle.session           // the session underneath, if you want the client or the counters
-handle.media()           // the element playing right now, read live
-await handle.refresh()   // resolve again, e.g. after you changed the source yourself
-handle.tracks()          // candidates on offer, in menu order
-handle.current()         // the last ResolveResult, or null
-await handle.select(c)   // fetch, convert and show one candidate
-handle.destroy()         // remove tracks, revoke blob URLs, cancel in-flight work
+handle.player; // { name, label, untested, via } - which binding, and how it was reached
+handle.degraded; // null, or a player seen but not reached
+handle.session; // the session underneath, if you want the client or the counters
+handle.media(); // the element playing right now, read live
+await handle.refresh(); // resolve again, e.g. after you changed the source yourself
+handle.tracks(); // candidates on offer, in menu order
+handle.current(); // the last ResolveResult, or null
+await handle.select(c); // fetch, convert and show one candidate
+handle.destroy(); // remove tracks, revoke blob URLs, cancel in-flight work
 ```
 
 The same handle from all four packages. It is declared once, in `@subtitledb/core`,
@@ -369,38 +369,38 @@ object. This is the whole of it.
 
 ```ts
 interface ResolveResult {
-  title: Title | null;   // what we matched to, null if nothing matched
+  title: Title | null; // what we matched to, null if nothing matched
   candidates: Candidate[]; // ranked, best first, already filtered to renderable formats
-  tier: MatchTier;       // which rung matched: see the table below
-  unrenderable: number;  // subtitles dropped because the player cannot render the format
-  blocked?: string;      // a rung applied but the data is not there yet, e.g. tmdb ids
-  hint: MediaHint;       // the identity that was used, whether you passed it or not
+  tier: MatchTier; // which rung matched: see the table below
+  unrenderable: number; // subtitles dropped because the player cannot render the format
+  blocked?: string; // a rung applied but the data is not there yet, e.g. tmdb ids
+  hint: MediaHint; // the identity that was used, whether you passed it or not
   selected?: LoadedSubtitle; // only when autoSelect chose and fetched one
 }
 
 interface Candidate {
-  subtitle: Subtitle;    // the API row: language, format, release_name, cues, bytes, hearing_impaired
-  score: number;         // higher is better, comparable only inside one result
-  reason: string;        // why it ranked there, safe to show in a picker
+  subtitle: Subtitle; // the API row: language, format, release_name, cues, bytes, hearing_impaired
+  score: number; // higher is better, comparable only inside one result
+  reason: string; // why it ranked there, safe to show in a picker
 }
 
 interface LoadedSubtitle {
   candidate: Candidate;
-  text: string;          // the subtitle itself, converted already if it needed it
-  format: string;        // the format of `text`, not what the API stored
+  text: string; // the subtitle itself, converted already if it needed it
+  format: string; // the format of `text`, not what the API stored
   convertedFrom?: string; // set when it was converted, naming the stored format
 }
 ```
 
 `tier` says how confident the match is, best first:
 
-| `tier` | Meaning |
-|---|---|
-| `explicit-imdb` | You gave an IMDb id. Exact. |
-| `explicit-tmdb` | You gave a TMDB id. Exact, but see [Limits](#limits). |
-| `series-imdb` | You gave the series' IMDb id and none for the episode. Exact, with a season and episode. |
-| `title` | Matched by searching a title, and a year when there was one. |
-| `manual` | Nothing matched. `candidates` is whatever a plain search returned, or empty. |
+| `tier`          | Meaning                                                                                  |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| `explicit-imdb` | You gave an IMDb id. Exact.                                                              |
+| `explicit-tmdb` | You gave a TMDB id. Exact, but see [Limits](#limits).                                    |
+| `series-imdb`   | You gave the series' IMDb id and none for the episode. Exact, with a season and episode. |
+| `title`         | Matched by searching a title, and a year when there was one.                             |
+| `manual`        | Nothing matched. `candidates` is whatever a plain search returned, or empty.             |
 
 `unrenderable` is worth surfacing. If it is large and `candidates` is short, subtitles
 exist and your player cannot render them: turn `convert` on, or widen `formats`.
@@ -439,7 +439,7 @@ import { query } from '@subtitledb/core';
 const { results } = await query({
   hint: { imdbId: 'tt0133093' },
   languages: ['en'],
-  convertTo: 'vtt',   // and offsetMs, fps, encoding, cues; all applied on load()
+  convertTo: 'vtt', // and offsetMs, fps, encoding, cues; all applied on load()
 });
 const { text, format } = await results[0].load();
 ```
@@ -502,12 +502,12 @@ Real response, `subtitle_languages` cut after its first rows:
 Every one returns the same `{ title, subtitles }` bundle.
 
 ```js
-await sdb.byImdb('tt0133093');   // 133093, "133093" or "tt0133093"
-await sdb.byTmdb(603, { type: 'movie' });  // GET /v1/by-tmdb/movie/603
+await sdb.byImdb('tt0133093'); // 133093, "133093" or "tt0133093"
+await sdb.byTmdb(603, { type: 'movie' }); // GET /v1/by-tmdb/movie/603
 await sdb.byTitle('the matrix'); // free text, server picks the top title
 await sdb.byReleasename('The.Matrix.1999.1080p.BluRay.x264-AMIABLE');
 await sdb.byInfohash('0123456789abcdef0123456789abcdef01234567');
-await sdb.bySubid(1775434752);   // which title does this one file belong to
+await sdb.bySubid(1775434752); // which title does this one file belong to
 ```
 
 TMDB numbers films and shows separately, so a TMDB id goes with its type:
@@ -593,13 +593,13 @@ Drop `episode` to get the season, drop both to get the series.
 
 ```js
 await sdb.byImdb('tt0133093', {
-  lang: 'en',                  // one code, or up to 16 comma separated
+  lang: 'en', // one code, or up to 16 comma separated
   format: 'srt',
-  sort: 'cues',                // 'lang' | 'cues' | 'newest'
-  limit: 50,                   // API defaults to 20, caps at 100
+  sort: 'cues', // 'lang' | 'cues' | 'newest'
+  limit: 50, // API defaults to 20, caps at 100
   offset: 0,
-  response_class: 'standard',  // 'minimal' | 'standard' | 'detailed' | 'full'
-  season: 1,                   // every lookup except bySubid
+  response_class: 'standard', // 'minimal' | 'standard' | 'detailed' | 'full'
+  season: 1, // every lookup except bySubid
   episode: 1,
   signal: controller.signal,
 });
@@ -685,7 +685,7 @@ Retry spacing is exported, if you are building your own loop:
 import { backoffMs } from '@subtitledb/core';
 
 backoffMs(0, null); // ~150, then ~300, ~600 as the attempt number rises
-backoffMs(0, '5');  // 5000   a Retry-After header wins outright
+backoffMs(0, '5'); // 5000   a Retry-After header wins outright
 ```
 
 ### Fetching the bytes
@@ -694,7 +694,7 @@ backoffMs(0, '5');  // 5000   a Retry-After header wins outright
 const sub = bundle.subtitles.items[0];
 const { text, format } = await sdb.fetchSubtitleText(sub);
 
-format;      // 'srt'
+format; // 'srt'
 text.length; // 110190
 ```
 
@@ -708,7 +708,7 @@ Convert it yourself if the player needs WebVTT:
 import { toVtt } from '@subtitledb/core';
 
 toVtt(text, format); // 'srt', 'ass' and 'ssa' in, WebVTT out
-toVtt(text, 'sub');  // ConvertError: cannot convert sub to vtt
+toVtt(text, 'sub'); // ConvertError: cannot convert sub to vtt
 ```
 
 ### Health and artwork
@@ -718,9 +718,9 @@ await sdb.health();
 // { ok: true, store: 'up',
 //   titles: 519754, indexed_subtitles: 10702424, tmdb_mappings: 160973 }
 
-sdb.posterUrl('/abc.jpg');         // https://api.thesubtitledb.org/p/w342/abc.jpg
+sdb.posterUrl('/abc.jpg'); // https://api.thesubtitledb.org/p/w342/abc.jpg
 sdb.posterUrl('/abc.jpg', 'w780'); // https://api.thesubtitledb.org/p/w780/abc.jpg
-sdb.posterUrl(null);               // null
+sdb.posterUrl(null); // null
 ```
 
 `posterUrl` proxies TMDB artwork through our host, so a page needs no TMDB key and
@@ -732,9 +732,9 @@ leaks no viewer to a third party.
 createClient({
   apiBase: 'https://api.thesubtitledb.org',
   client: 'my-app/1.0', // a query param, not a header: no CORS preflight
-  timeoutMs: 10000,     // per attempt, so the budget is this times retries + 1
+  timeoutMs: 10000, // per attempt, so the budget is this times retries + 1
   retries: 2,
-  fetch: myFetch,       // injected for tests
+  fetch: myFetch, // injected for tests
 });
 ```
 
@@ -776,7 +776,7 @@ cached, so a blip does not become a TTL-long outage for that key.
 The rest is an ordinary map:
 
 ```js
-cache.get('k');     // undefined once the TTL has passed
+cache.get('k'); // undefined once the TTL has passed
 cache.set('k', v);
 cache.pending('k'); // is a call for this key already in the air
 cache.size;
@@ -963,17 +963,17 @@ them, and do not put anything in that callback that must run once.
 
 ## Failure modes
 
-| What happens | What you see |
-|---|---|
-| No player can be identified | `UnknownPlayerError` thrown from `attachSubtitleDb` |
-| A player that renders nothing from a native track is on the page and its instance cannot be reached | `PlayerNotReachableError` thrown, naming the player. A subclass of `UnknownPlayerError` |
-| A player whose subtitles are DOM children is on the page and its instance cannot be reached | Nothing thrown. `handle.degraded` is set and `onDegraded` fires once. `strict: true` makes it throw |
-| A player took the track away, or turned it off, after it was shown | `onError`, about 1.5 seconds after selection, once |
-| Player identified, media never mounts | `UnknownPlayerError` passed to `onError` after 15s |
-| Nothing identifies the media | A resolve with no candidates. `onResolved` still fires |
-| The title has no subtitles in your languages | Same: an empty candidate list, not an error |
-| API down, network error, timeout | `onError`, and an empty result. Nothing throws |
-| Request budget exhausted | `onError`, and no further requests from that session |
+| What happens                                                                                        | What you see                                                                                        |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| No player can be identified                                                                         | `UnknownPlayerError` thrown from `attachSubtitleDb`                                                 |
+| A player that renders nothing from a native track is on the page and its instance cannot be reached | `PlayerNotReachableError` thrown, naming the player. A subclass of `UnknownPlayerError`             |
+| A player whose subtitles are DOM children is on the page and its instance cannot be reached         | Nothing thrown. `handle.degraded` is set and `onDegraded` fires once. `strict: true` makes it throw |
+| A player took the track away, or turned it off, after it was shown                                  | `onError`, about 1.5 seconds after selection, once                                                  |
+| Player identified, media never mounts                                                               | `UnknownPlayerError` passed to `onError` after 15s                                                  |
+| Nothing identifies the media                                                                        | A resolve with no candidates. `onResolved` still fires                                              |
+| The title has no subtitles in your languages                                                        | Same: an empty candidate list, not an error                                                         |
+| API down, network error, timeout                                                                    | `onError`, and an empty result. Nothing throws                                                      |
+| Request budget exhausted                                                                            | `onError`, and no further requests from that session                                                |
 
 Errors never escape `resolve()` or `select()`. A page that ignores `onError` degrades
 to no subtitles rather than to a broken player.

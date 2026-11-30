@@ -49,11 +49,11 @@ on, and Kodi's log says why.
 
 Settings > Add-ons > My add-ons > Subtitles > SubtitleDB > Configure.
 
-| Setting | Default |
-|---|---|
-| Load subtitles when a video starts | off |
-| Subtitles per language, 100 to 2000 | 500 |
-| API address | `https://api.thesubtitledb.org` |
+| Setting                             | Default                         |
+| ----------------------------------- | ------------------------------- |
+| Load subtitles when a video starts  | off                             |
+| Subtitles per language, 100 to 2000 | 500                             |
+| API address                         | `https://api.thesubtitledb.org` |
 
 ## Kodi details it handles
 
