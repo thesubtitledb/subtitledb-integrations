@@ -47,7 +47,7 @@
     "shaka-player": "^5.3.3",
     "theoplayer": "^11.14.1",
     "typescript": "^7.0.2",
-    "video.js": "^10.2.0",
+    "video.js": "^8.24.2",
     "vidstack": "^1.15.7",
     "vitest": "^5.0.5",
     "xgplayer": "^3.0.27"
