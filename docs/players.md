@@ -67,7 +67,8 @@ attachSubtitleDb(videojsPlayer.el().querySelector('video')); // silence
 
 | Player                                                                                    | Licence    | Binding                                 | API used                                                         |
 | ----------------------------------------------------------------------------------------- | ---------- | --------------------------------------- | ---------------------------------------------------------------- |
-| [Video.js](https://videojs.com)                                                           | Apache-2.0 | `videojs`                               | `addRemoteTextTrack`, `remoteTextTracks`                         |
+| [Video.js](https://videojs.com) 8                                                         | Apache-2.0 | `videojs`                               | `addRemoteTextTrack`, `remoteTextTracks`                         |
+| [Video.js](https://videojs.org) 10, `<video-player>`                                      | Apache-2.0 | `videojs10`                             | `player.store.addTextTrack`, `selectSubtitlesTrack`              |
 | [Shaka Player](https://github.com/shaka-project/shaka-player)                             | Apache-2.0 | `shaka`                                 | `addTextTrackAsync`, `selectTextTrack`                           |
 | [Vidstack](https://vidstack.io)                                                           | MIT        | `vidstack`                              | `player.textTracks.add`                                          |
 | [ArtPlayer](https://artplayer.org)                                                        | MIT        | `artplayer`, or `@subtitledb/artplayer` | `subtitle.switch`. The standalone package adds its settings menu |

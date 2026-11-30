@@ -136,6 +136,53 @@ const videojs: PlayerBinding = {
   },
 };
 
+/**
+ * Video.js 10's player store, on its `<video-player>` element or handed directly.
+ *
+ * Video.js 10 shares only the name with 8: no `videojs()`, no tech, one store per
+ * player element. A track added through the store sits in its captions menu and stays
+ * through source changes until removed.
+ */
+function vjsStore(t: unknown): Any | undefined {
+  const own = (t as Any | null)?.store;
+  if (hasFn(own, 'addTextTrack', 'removeTextTrack', 'selectSubtitlesTrack')) return own as Any;
+  return hasFn(t, 'addTextTrack', 'removeTextTrack', 'selectSubtitlesTrack')
+    ? (t as Any)
+    : undefined;
+}
+
+const videojs10: PlayerBinding = {
+  name: 'videojs10',
+  label: 'Video.js 10',
+  detect: (t) => vjsStore(t) !== undefined,
+  media: (t) => innerVideo(t),
+  api: {
+    add(target, spec) {
+      const handle = call(vjsStore(target), 'addTextTrack', {
+        kind: 'subtitles',
+        label: spec.label,
+        language: spec.language,
+        src: spec.url,
+      });
+      return remember(target, handle);
+    },
+    show(target, added) {
+      const id = (added as { id?: unknown } | undefined)?.id;
+      if (typeof id === 'string') call(vjsStore(target), 'selectSubtitlesTrack', id);
+    },
+    clear(target) {
+      // Only ours: each handle removes its own track, never the media's.
+      for (const handle of published(target)) call(handle, 'remove');
+      forget(target);
+    },
+    events(target, onChange) {
+      // Media events do not bubble, but the capture phase passes through the player.
+      call(target, 'addEventListener', 'loadstart', onChange, true);
+      return () => call(target, 'removeEventListener', 'loadstart', onChange, true);
+    },
+  },
+};
+
 const shaka: PlayerBinding = {
   name: 'shaka',
   label: 'Shaka Player',
@@ -562,6 +609,7 @@ const native: PlayerBinding = {
 /** Registration order is detection order. Specific first, `native` last. */
 export const BINDINGS: PlayerBinding[] = [
   videojs,
+  videojs10,
   shaka,
   vidstack,
   bitmovin,
@@ -610,6 +658,7 @@ export {
   shaka,
   theoplayer,
   videojs,
+  videojs10,
   vidstack,
   xgplayer,
 };

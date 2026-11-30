@@ -84,6 +84,22 @@ export const OWNER_CLASSES: readonly string[] = [
 ];
 
 /**
+ * Players whose element is the API, found by tag name. A `<video>` inside Video.js
+ * 10's `<video-player>` carries no class, so only its ancestor's tag shows the player.
+ */
+export const OWNER_TAGS: readonly string[] = [
+  'VIDEO-PLAYER',
+  'AUDIO-PLAYER',
+  'LIVE-VIDEO-PLAYER',
+  'LIVE-AUDIO-PLAYER',
+];
+
+function hasOwnerTag(node: unknown): boolean {
+  const tag = (node as { tagName?: unknown } | null)?.tagName;
+  return typeof tag === 'string' && OWNER_TAGS.includes(tag.toUpperCase());
+}
+
+/**
  * THEOplayer publishes no container class at all, so the only evidence it leaves on
  * the page is its own instance registry. Checking that the registry exists and holds
  * something is as cheap as a class check and is the only way this player is visible
@@ -125,6 +141,7 @@ export function looksOwned(video: unknown): boolean {
   if (!isVideoTag(video)) return true;
   if (theoplayerMounted()) return true;
   for (const node of chain(video)) {
+    if (hasOwnerTag(node)) return true;
     for (const name of OWNER_CLASSES) {
       if (hasClass(node, name)) return true;
     }

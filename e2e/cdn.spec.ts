@@ -473,6 +473,7 @@ test.describe('commercial players, through the CDN loader', () => {
 const OWNED_ELEMENT: Record<string, string> = {
   // Reachable from the element they mounted, so the binding is the player's own.
   videojs: 'videojs',
+  videojs10: 'videojs10',
   plyr: 'plyr',
   // Seen and not reachable. Their subtitles are real DOM children, so the element
   // path renders them and only the player's own captions menu goes missing, which the

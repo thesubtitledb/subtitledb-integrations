@@ -32,6 +32,7 @@
     "@flowplayer/player": "^3.43.2",
     "@playwright/test": "^1.64.1",
     "@types/node": "^26.6.6",
+    "@videojs/cdn": "^10.7.0",
     "artplayer": "^5.2.5",
     "bitmovin-player": "^8.282.0",
     "dashjs": "^5.2.1",

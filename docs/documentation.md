@@ -25,7 +25,7 @@ a page can load a player.
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | binding      | The small piece of code that talks to one player. Detected for you.                                                                                                         |
 | element path | Subtitles are added to the page's `<video>` as `<track>` elements.                                                                                                          |
-| api path     | The player owns its text tracks, so subtitles go through the player's own API. Five players work this way: Video.js, Shaka, Vidstack, Bitmovin, THEOplayer.                 |
+| api path     | The player owns its text tracks, so subtitles go through the player's own API. Six players work this way: Video.js 8 and 10, Shaka, Vidstack, Bitmovin, THEOplayer.         |
 | resolve      | Work out what is playing and ask the API which subtitles exist for it. No subtitle text is downloaded.                                                                      |
 | candidate    | One subtitle that could be shown, with a score and a reason. A resolve returns a list of them.                                                                              |
 | select       | Download one candidate, convert it if needed, and put it on screen.                                                                                                         |
