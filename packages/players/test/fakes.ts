@@ -139,6 +139,39 @@ export const FAKES: Record<string, () => unknown> = {
       off: () => {},
     };
   },
+  // Video.js 10: the <video-player> element and its store. Tracks the app adds are
+  // handles; the store lists them in textTrackList beside the media's own.
+  videojs10: () => {
+    const got: { id: string; kind: string; label: string; language: string; mode: string }[] = [];
+    const media = fakeVideo();
+    let n = 0;
+    const store = {
+      textTrackList: got,
+      addTextTrack(init: { kind: string; label: string; language: string; src: string }) {
+        const track = { ...init, id: `app-${++n}`, mode: 'disabled' };
+        got.push(track);
+        return {
+          id: track.id,
+          remove: () => store.removeTextTrack(track.id),
+        };
+      },
+      removeTextTrack(id: string) {
+        const at = got.findIndex((t) => t.id === id);
+        if (at >= 0) got.splice(at, 1);
+      },
+      selectSubtitlesTrack(id: string | null) {
+        for (const t of got) t.mode = t.id === id ? 'showing' : 'disabled';
+      },
+    };
+    return {
+      __got: got,
+      tagName: 'VIDEO-PLAYER',
+      store,
+      querySelector: (s: string) => (s === 'video' ? media : null),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+  },
   // Shaka 5. It dropped setTextTrackVisibility and kept setTextVisibility, which is
   // the branch the shipped library actually takes. Version 4 is covered separately.
   shaka: () => {

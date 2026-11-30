@@ -6,7 +6,7 @@ import pytest
 from subtitledb import TIER_IMDB, TIER_NONE, TIER_SERIES_IMDB, TIER_TITLE, TIER_TMDB
 from subtitledb.client import SubtitleDbError
 from subtitledb.find import find, per_language
-from subtitledb.match import Hint, Options
+from subtitledb.match import Hint, Options, rank
 
 
 def sub(sid, **kw):
@@ -215,6 +215,16 @@ def test_a_wrong_episode_row_is_filtered_out():
     out = find(c, Hint(imdb_id="tt1", season=5, episode=14), Options(formats=["srt"]))
     assert [x.id for x in out.candidates] == [1]
     assert out.wrong_episode == 1
+
+
+def test_a_partial_subtitle_is_dropped_once_its_language_has_three_rows():
+    # Under a quarter of the median lines covers only the foreign dialogue. Two French
+    # rows say too little to call either one partial.
+    rows = [sub(1, cues=31), sub(2, cues=1605), sub(3, cues=1544),
+            sub(4, cues=36, language="fr"), sub(5, language="fr"), sub(6, cues=0)]
+    out = rank(rows, Hint(), Options(formats=["srt"]))
+    assert sorted(c.id for c in out.candidates) == [2, 3, 4, 5, 6]
+    assert out.partial == 1
 
 
 def test_a_resolved_title_with_no_usable_rows_still_stops_the_ladder():

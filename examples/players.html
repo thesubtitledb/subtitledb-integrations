@@ -239,6 +239,30 @@
           },
         },
         {
+          name: 'videojs10',
+          label: 'Video.js 10',
+          async mount(stage) {
+            css('./vendor/videojs10/video.css');
+            await esm('./vendor/videojs10/video.js');
+            await customElements.whenDefined('video-player');
+            const player = document.createElement('video-player');
+            player.className = 'player';
+            const skin = document.createElement('video-skin');
+            const v = document.createElement('video');
+            v.src = SRC;
+            v.muted = true;
+            v.playsInline = true;
+            skin.append(v);
+            player.append(skin);
+            stage.append(player);
+            await new Promise((resolve) => {
+              v.addEventListener('loadedmetadata', resolve, { once: true });
+              setTimeout(resolve, 8000);
+            });
+            return player;
+          },
+        },
+        {
           name: 'shaka',
           label: 'Shaka Player',
           async mount(stage) {

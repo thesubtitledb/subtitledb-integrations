@@ -25,6 +25,7 @@ export const PLAYERS = [
   'hlsjs',
   'plyr',
   'videojs',
+  'videojs10',
   'shaka',
   'vidstack',
   'dplayer',
@@ -43,6 +44,7 @@ export const EXPECTED_BINDING: Record<string, string> = {
   hlsjs: 'native',
   plyr: 'plyr',
   videojs: 'videojs',
+  videojs10: 'videojs10',
   shaka: 'shaka',
   vidstack: 'vidstack',
   dplayer: 'dplayer',
@@ -75,6 +77,7 @@ export const ELEMENT_TRACK_PLAYERS = [
   'mediaelement',
   'openplayerjs',
   'mediachrome',
+  'videojs10',
 ] as const;
 
 /** The commercial four, and the binding each is detected as with or without a key. */

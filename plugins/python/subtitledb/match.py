@@ -139,6 +139,22 @@ class Ranked:
     unrenderable: int = 0
     #: Dropped because they belong to another episode.
     wrong_episode: int = 0
+    #: Dropped as partial: under a quarter of the usual lines for their language.
+    partial: int = 0
+
+
+#: A row with under a quarter of its language's median line count is partial.
+PARTIAL = 4
+
+
+def _typical_cues(subtitles: list[dict]) -> dict[str, int]:
+    """The median line count per language, over languages with three rows or more."""
+    by: dict[str, list[int]] = {}
+    for sub in subtitles:
+        cues = int(sub.get("cues") or 0)
+        if cues > 0:
+            by.setdefault(str(sub.get("language") or ""), []).append(cues)
+    return {lang: sorted(n)[len(n) // 2] for lang, n in by.items() if len(n) >= 3}
 
 
 def _wrong_episode(sub: dict, hint: Hint) -> bool:
@@ -211,8 +227,15 @@ def rank(subtitles: list[dict], hint: Hint, opts: Options) -> Ranked:
             continue
         usable.append(sub)
 
+    # A file with a fraction of the usual lines covers only the foreign dialogue, and
+    # a release name like the video's would otherwise rank it first.
+    typical = _typical_cues(usable)
     scored = []
     for sub in usable:
+        cues = int(sub.get("cues") or 0)
+        if cues > 0 and cues * PARTIAL < typical.get(str(sub.get("language") or ""), 0):
+            out.partial += 1
+            continue
         score, reason = score_subtitle(sub, hint, opts)
         scored.append(Candidate(subtitle=sub, score=score, reason=reason))
     # The id breaks ties, so two runs of one query return the same order.

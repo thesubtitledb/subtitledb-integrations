@@ -5,13 +5,17 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 2
+    # video.js 10 holds no player (Video.js 10 is @videojs/cdn, its own binding); 8 is what the videojs binding tests.
+    ignore:
+      - dependency-name: video.js
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         applies-to: version-updates
-        patterns: ['*']
+        patterns: ["*"]
       npm-security:
         applies-to: security-updates
-        patterns: ['*']
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directories:
@@ -21,4 +25,4 @@ updates:
     open-pull-requests-limit: 2
     groups:
       actions:
-        patterns: ['*']
+        patterns: ["*"]

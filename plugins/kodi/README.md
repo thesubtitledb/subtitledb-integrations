@@ -24,7 +24,8 @@ add-on looks the video up by the first of these that finds it:
   between episodes
 
 A subtitle recorded against the playing file's release ranks first and gets the star
-rating. Each row shows the language and the release name, or the line count when there
+rating. One with under a quarter of the usual line count for its language, which covers
+only the foreign dialogue, is left out. Each row shows the language and the release name, or the line count when there
 is none.
 
 ## When a video starts
@@ -49,11 +50,11 @@ on, and Kodi's log says why.
 
 Settings > Add-ons > My add-ons > Subtitles > SubtitleDB > Configure.
 
-| Setting | Default |
-|---|---|
-| Load subtitles when a video starts | off |
-| Subtitles per language, 100 to 2000 | 500 |
-| API address | `https://api.thesubtitledb.org` |
+| Setting                             | Default                         |
+| ----------------------------------- | ------------------------------- |
+| Load subtitles when a video starts  | off                             |
+| Subtitles per language, 100 to 2000 | 500                             |
+| API address                         | `https://api.thesubtitledb.org` |
 
 ## Kodi details it handles
 

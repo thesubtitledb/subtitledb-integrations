@@ -44,19 +44,19 @@ Nothing runs on a page until the popup is opened there. The popup then injects
 The content script lives in the extension's isolated world, so the page cannot see or
 call it.
 
-| File | Does |
-|---|---|
-| `src/popup.ts` | the popup: video picker, search and suggestions, seasons and episodes, results, sync, style, settings, AI subtitles |
-| `src/titles.ts` | suggestions (`/app/search/suggest`), a show's seasons (`/v1/by-imdb`), poster addresses |
-| `src/fit.ts` | the match score; pure |
-| `src/hi.ts` | hearing-impaired text out of a line; pure |
-| `src/i18n.ts` | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
-| `src/content.ts` | per frame: lists the videos, guesses the title, draws the overlay |
-| `src/overlay.ts` | a closed shadow root over the video's rectangle, with the bar; a text track when the video itself is fullscreen |
-| `src/sites.ts`, `src/hint.ts` | title, season and episode from each supported site, then page metadata, then the tab title |
-| `src/ai.ts` | SubBot through a core session, as the loader runs it |
-| `src/worker-host.ts` | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin |
-| `src/api.ts` | client name `chrome-extension` or `firefox-extension`, and a User-Agent naming the extension |
+| File                          | Does                                                                                                                                                |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/popup.ts`                | the popup: video picker, search and suggestions, seasons and episodes, results, sync, style, settings, AI subtitles                                 |
+| `src/titles.ts`               | suggestions (`/app/search/suggest`), a show's seasons (`/v1/by-imdb`), poster addresses                                                             |
+| `src/fit.ts`                  | the match score; pure                                                                                                                               |
+| `src/hi.ts`                   | hearing-impaired text out of a line; pure                                                                                                           |
+| `src/i18n.ts`                 | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
+| `src/content.ts`              | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
+| `src/overlay.ts`              | a closed shadow root over the video's rectangle, with the bar; a text track when the video itself is fullscreen                                     |
+| `src/sites.ts`, `src/hint.ts` | title, season and episode from each supported site, then page metadata, then the tab title                                                          |
+| `src/ai.ts`                   | SubBot through a core session, as the loader runs it                                                                                                |
+| `src/worker-host.ts`          | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin                                                                  |
+| `src/api.ts`                  | client name `chrome-extension` or `firefox-extension`, and a User-Agent naming the extension                                                        |
 
 SubBot's workers run in `worker.html` so their fetches carry the extension's host
 access and its model cache is shared by every site. The frame is in the page, so it

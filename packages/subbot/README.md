@@ -64,11 +64,11 @@ q8_0 on purpose: on single-thread WebAssembly it is the fastest quantisation mea
 models come from the whisper.cpp mirror on HuggingFace and are kept in the Cache API;
 `models` points at a self-hosted copy. The Silero VAD model is fetched with them.
 
-| quality | live | behind |
-|---|---|---|
-| `fast` | tiny-q8_0 (43 MB) | none |
-| `balanced` | tiny-q8_0 | base-q8_0 (82 MB) |
-| `best` | base-q8_0 | small-q8_0 (264 MB) |
+| quality    | live              | behind              |
+| ---------- | ----------------- | ------------------- |
+| `fast`     | tiny-q8_0 (43 MB) | none                |
+| `balanced` | tiny-q8_0         | base-q8_0 (82 MB)   |
+| `best`     | base-q8_0         | small-q8_0 (264 MB) |
 
 ## The WebAssembly build
 

@@ -24,6 +24,7 @@ export {
   shaka,
   theoplayer,
   videojs,
+  videojs10,
   vidstack,
   xgplayer,
 } from './bindings.js';

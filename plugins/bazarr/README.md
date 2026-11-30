@@ -32,17 +32,19 @@ To remove it, run `python3 install.py /opt/bazarr --uninstall`.
 
 Set these in Bazarr's environment, for Docker with `-e`:
 
-| Variable | Default |
-|---|---|
+| Variable                  | Default                                                       |
+| ------------------------- | ------------------------------------------------------------- |
 | `SUBTITLEDB_PER_LANGUAGE` | 500 subtitles per language, from 100 to 2000, 100 per request |
-| `SUBTITLEDB_API_BASE` | `https://api.thesubtitledb.org` |
+| `SUBTITLEDB_API_BASE`     | `https://api.thesubtitledb.org`                               |
 
 ## Search
 
 Each language is searched on its own. The provider looks a film up by its IMDb id, and
 an episode by the series' IMDb id or name, drilled to the season and episode, keeping
 only that episode's subtitles. The episode title chooses between episodes, and a
-subtitle recorded against the file's release ranks first.
+subtitle recorded against the file's release ranks first. One with under a quarter of
+the usual line count for its language, which covers only the foreign dialogue, is left
+out.
 
 Bazarr scores only the matches a provider claims, and drops an episode's subtitle
 unless the series, season and episode are among them. This provider claims only what it

@@ -28,27 +28,27 @@ handle.player; // { name: 'plyr', label: 'Plyr', untested: false, via: 'instance
 Hand any of these the `<video>` instead and the subtitle still renders, just
 without the player's own menu entry.
 
-| Player | Licence | Binding | Notes |
-|---|---|---|---|
-| Native `<video>` | - | `native` | The floor. Everything else degrades to this |
-| [Plyr](https://plyr.io) | MIT | `plyr` | `player.currentTrack` and `toggleCaptions` are public API |
-| [MediaElement.js](https://www.mediaelementjs.com) | MIT | `mediaelement` | Wraps the element, keeps native tracks |
-| [Fluid Player](https://fluidplayer.com) | MIT | `native` | Its instance holds no element reference; pass it the `<video>` |
-| [OpenPlayerJS](https://www.openplayerjs.com) | MIT | `openplayerjs` | MediaElement successor. Needs one line of CSS, below |
-| [DPlayer](https://dplayer.diygod.dev) | MIT | `dplayer` | One subtitle at a time by design |
-| [Clappr](https://github.com/clappr/clappr) | BSD-3 | `clappr` | Element lives under `player.core`. Told which track is on |
-| [xgplayer](https://h5player.bytedance.com) | MIT | `xgplayer` | ByteDance |
-| [Oplayer](https://github.com/shiyiya/oplayer) | MIT | `native` | Exposes `player.$video` |
-| [Media Chrome](https://media-chrome.mux.dev) | MIT | `mediachrome` | Controls only; slots a real `<video>` |
-| [Mux Player](https://docs.mux.com/guides/player) | MIT | `mediachrome` | Media Chrome plus hls.js |
-| [hls.js](https://github.com/video-dev/hls.js) | Apache-2.0 | `native` | A playback engine, not a UI. `findVideo` reaches `hls.media` |
-| [dash.js](https://github.com/Dash-Industry-Forum/dash.js) | BSD-3 | `native` | Also an engine. `findVideo` calls `getVideoElement()` |
-| [Video-React](https://video-react.js.org) | MIT | `native` | Pass `player.video.video` |
-| [jPlayer](https://jplayer.org) | MIT | `native` | Legacy jQuery, still deployed |
-| [Griffith](https://zhihu.github.io/griffith) | MIT | `native` | Zhihu |
-| [Chimee](https://github.com/Chimeejs/chimee) | MIT | `native` | Legacy |
-| [Afterglow](https://github.com/moritzraguschat/afterglow) | MIT | `videojs` | A Video.js skin |
-| Jellyfin, Emby, Plex web | mixed | `native` | Web clients are a `<video>` and a custom UI |
+| Player                                                    | Licence    | Binding        | Notes                                                          |
+| --------------------------------------------------------- | ---------- | -------------- | -------------------------------------------------------------- |
+| Native `<video>`                                          | -          | `native`       | The floor. Everything else degrades to this                    |
+| [Plyr](https://plyr.io)                                   | MIT        | `plyr`         | `player.currentTrack` and `toggleCaptions` are public API      |
+| [MediaElement.js](https://www.mediaelementjs.com)         | MIT        | `mediaelement` | Wraps the element, keeps native tracks                         |
+| [Fluid Player](https://fluidplayer.com)                   | MIT        | `native`       | Its instance holds no element reference; pass it the `<video>` |
+| [OpenPlayerJS](https://www.openplayerjs.com)              | MIT        | `openplayerjs` | MediaElement successor. Needs one line of CSS, below           |
+| [DPlayer](https://dplayer.diygod.dev)                     | MIT        | `dplayer`      | One subtitle at a time by design                               |
+| [Clappr](https://github.com/clappr/clappr)                | BSD-3      | `clappr`       | Element lives under `player.core`. Told which track is on      |
+| [xgplayer](https://h5player.bytedance.com)                | MIT        | `xgplayer`     | ByteDance                                                      |
+| [Oplayer](https://github.com/shiyiya/oplayer)             | MIT        | `native`       | Exposes `player.$video`                                        |
+| [Media Chrome](https://media-chrome.mux.dev)              | MIT        | `mediachrome`  | Controls only; slots a real `<video>`                          |
+| [Mux Player](https://docs.mux.com/guides/player)          | MIT        | `mediachrome`  | Media Chrome plus hls.js                                       |
+| [hls.js](https://github.com/video-dev/hls.js)             | Apache-2.0 | `native`       | A playback engine, not a UI. `findVideo` reaches `hls.media`   |
+| [dash.js](https://github.com/Dash-Industry-Forum/dash.js) | BSD-3      | `native`       | Also an engine. `findVideo` calls `getVideoElement()`          |
+| [Video-React](https://video-react.js.org)                 | MIT        | `native`       | Pass `player.video.video`                                      |
+| [jPlayer](https://jplayer.org)                            | MIT        | `native`       | Legacy jQuery, still deployed                                  |
+| [Griffith](https://zhihu.github.io/griffith)              | MIT        | `native`       | Zhihu                                                          |
+| [Chimee](https://github.com/Chimeejs/chimee)              | MIT        | `native`       | Legacy                                                         |
+| [Afterglow](https://github.com/moritzraguschat/afterglow) | MIT        | `videojs`      | A Video.js skin                                                |
+| Jellyfin, Emby, Plex web                                  | mixed      | `native`       | Web clients are a `<video>` and a custom UI                    |
 
 ## Group 2: the player owns its own text-track engine
 
@@ -62,26 +62,27 @@ on screen and no error, which is why the group matters:
 
 ```js
 attachSubtitleDb(videojsPlayer, { hint: { imdbId: 'tt0133093' } }); // menu, styling
-attachSubtitleDb(videojsPlayer.el().querySelector('video'));        // silence
+attachSubtitleDb(videojsPlayer.el().querySelector('video')); // silence
 ```
 
-| Player | Licence | Binding | API used |
-|---|---|---|---|
-| [Video.js](https://videojs.com) | Apache-2.0 | `videojs` | `addRemoteTextTrack`, `remoteTextTracks` |
-| [Shaka Player](https://github.com/shaka-project/shaka-player) | Apache-2.0 | `shaka` | `addTextTrackAsync`, `selectTextTrack` |
-| [Vidstack](https://vidstack.io) | MIT | `vidstack` | `player.textTracks.add` |
-| [ArtPlayer](https://artplayer.org) | MIT | `artplayer`, or `@subtitledb/artplayer` | `subtitle.switch`. The standalone package adds its settings menu |
-| [JW Player](https://jwplayer.com) | commercial | `jwplayer` | Native tracks, then `setCurrentCaptions` to pick ours |
-| [THEOplayer](https://theoplayer.com) | commercial | `theoplayer` | `player.source.textTracks`, rewritten on select |
-| [Bitmovin](https://bitmovin.com) | commercial | `bitmovin` | `player.subtitles.add` |
-| [Flowplayer](https://flowplayer.com) | commercial | `flowplayer` | Native tracks. Its own menu lists them |
-| [Brightcove](https://www.brightcove.com) | commercial | `videojs` | Video.js underneath |
-| [Cloudinary Video Player](https://cloudinary.com/documentation/video_player_how_to_embed) | commercial | `videojs` | Video.js underneath |
-| [PeerTube](https://joinpeertube.org) | AGPL-3.0 | `videojs` | Video.js underneath |
-| [Kaltura Playkit](https://github.com/kaltura/kaltura-player-js) | AGPL-3.0 | `native` | Playkit renders into a `<video>` |
-| [Radiant Media Player](https://www.radiantmediaplayer.com) | commercial | `native` | |
-| [Playerjs](https://playerjs.com) | commercial | `native` | `api('subtitle')` is undocumented |
-| [Vime](https://vimejs.com) | MIT | `vidstack` | Deprecated in favour of Vidstack |
+| Player                                                                                    | Licence    | Binding                                 | API used                                                         |
+| ----------------------------------------------------------------------------------------- | ---------- | --------------------------------------- | ---------------------------------------------------------------- |
+| [Video.js](https://videojs.com) 8                                                         | Apache-2.0 | `videojs`                               | `addRemoteTextTrack`, `remoteTextTracks`                         |
+| [Video.js](https://videojs.org) 10, `<video-player>`                                      | Apache-2.0 | `videojs10`                             | `player.store.addTextTrack`, `selectSubtitlesTrack`              |
+| [Shaka Player](https://github.com/shaka-project/shaka-player)                             | Apache-2.0 | `shaka`                                 | `addTextTrackAsync`, `selectTextTrack`                           |
+| [Vidstack](https://vidstack.io)                                                           | MIT        | `vidstack`                              | `player.textTracks.add`                                          |
+| [ArtPlayer](https://artplayer.org)                                                        | MIT        | `artplayer`, or `@subtitledb/artplayer` | `subtitle.switch`. The standalone package adds its settings menu |
+| [JW Player](https://jwplayer.com)                                                         | commercial | `jwplayer`                              | Native tracks, then `setCurrentCaptions` to pick ours            |
+| [THEOplayer](https://theoplayer.com)                                                      | commercial | `theoplayer`                            | `player.source.textTracks`, rewritten on select                  |
+| [Bitmovin](https://bitmovin.com)                                                          | commercial | `bitmovin`                              | `player.subtitles.add`                                           |
+| [Flowplayer](https://flowplayer.com)                                                      | commercial | `flowplayer`                            | Native tracks. Its own menu lists them                           |
+| [Brightcove](https://www.brightcove.com)                                                  | commercial | `videojs`                               | Video.js underneath                                              |
+| [Cloudinary Video Player](https://cloudinary.com/documentation/video_player_how_to_embed) | commercial | `videojs`                               | Video.js underneath                                              |
+| [PeerTube](https://joinpeertube.org)                                                      | AGPL-3.0   | `videojs`                               | Video.js underneath                                              |
+| [Kaltura Playkit](https://github.com/kaltura/kaltura-player-js)                           | AGPL-3.0   | `native`                                | Playkit renders into a `<video>`                                 |
+| [Radiant Media Player](https://www.radiantmediaplayer.com)                                | commercial | `native`                                |                                                                  |
+| [Playerjs](https://playerjs.com)                                                          | commercial | `native`                                | `api('subtitle')` is undocumented                                |
+| [Vime](https://vimejs.com)                                                                | MIT        | `vidstack`                              | Deprecated in favour of Vidstack                                 |
 
 Two of the rows above are in this group because of the player, not because of
 the binding: JW Player and Flowplayer both render through the element's own text
@@ -150,12 +151,12 @@ with a public build load and construct without a key, so detection is checked
 against the real object rather than a fake shaped from the documentation, and
 that is where every binding bug so far has been. What a key gates is playback:
 
-| Player | Without a licence | Needs a key for |
-|---|---|---|
-| Bitmovin | Everything. `subtitles.add`, `enable` and `list` are not gated | Nothing this adapter does |
-| Flowplayer | Everything. It renders through native tracks, 790 cues | Nothing this adapter does |
+| Player     | Without a licence                                                     | Needs a key for           |
+| ---------- | --------------------------------------------------------------------- | ------------------------- |
+| Bitmovin   | Everything. `subtitles.add`, `enable` and `list` are not gated        | Nothing this adapter does |
+| Flowplayer | Everything. It renders through native tracks, 790 cues                | Nothing this adapter does |
 | THEOplayer | Loads, detects, and resolves from the page hint. Refuses every source | Publishing a track at all |
-| JW Player | Nothing. No library is fetchable without an account | Loading the library |
+| JW Player  | Nothing. No library is fetchable without an account                   | Loading the library       |
 
 So bitmovin and flowplayer have lost the untested marker. THEOplayer and JW keep
 it. Nothing in the suite passes while asserting nothing: JW skips both of its
@@ -264,22 +265,22 @@ Every binding above detects a **player instance**, structurally, from its own
 properties. A page that builds its player itself has one. A page using a framework
 wrapper never does:
 
-| What the page holds | Library |
-|---|---|
-| `{ plyr }` | plyr-react |
-| `{ player }` | @videojs-player/vue |
-| `{ player, videoElement }` | shaka-player-react |
-| `{ current }` | any React `useRef` |
-| `{ value }` | any Vue `ref`, holding any of the above |
-| a container element | a component that keeps its player private |
+| What the page holds        | Library                                   |
+| -------------------------- | ----------------------------------------- |
+| `{ plyr }`                 | plyr-react                                |
+| `{ player }`               | @videojs-player/vue                       |
+| `{ player, videoElement }` | shaka-player-react                        |
+| `{ current }`              | any React `useRef`                        |
+| `{ value }`                | any Vue `ref`, holding any of the above   |
+| a container element        | a component that keeps its player private |
 
 ```js
-attachSubtitleDb({ plyr });                  // plyr-react
-attachSubtitleDb({ player });                // @videojs-player/vue
-attachSubtitleDb({ player, videoElement });  // shaka-player-react
-attachSubtitleDb(useRef());                  // { current }
-attachSubtitleDb(vueRef);                    // { value }, holding any of the above
-attachSubtitleDb(containerEl);               // player kept private
+attachSubtitleDb({ plyr }); // plyr-react
+attachSubtitleDb({ player }); // @videojs-player/vue
+attachSubtitleDb({ player, videoElement }); // shaka-player-react
+attachSubtitleDb(useRef()); // { current }
+attachSubtitleDb(vueRef); // { value }, holding any of the above
+attachSubtitleDb(containerEl); // player kept private
 ```
 
 None of those is a player instance, so every one of them missed all fifteen bindings
@@ -306,7 +307,7 @@ framework wrapper cannot disagree about what a target is:
 5. Up, from the media element, to whatever owns it. This crosses a shadow boundary
    now, which is what reaches Vidstack and Media Chrome: `parentElement` is null at
    the top of a shadow root, so the climb used to stop one node short of the two
-   players whose element *is* the API.
+   players whose element _is_ the API.
 6. `native`.
 
 `handle.player.via` reports which step answered. It is on the handle because after
@@ -354,14 +355,14 @@ package is structural, on the object.
 Every marker below was grepped out of the builds in `examples/vendor`. Three of five
 first guesses were wrong.
 
-| Player | Marker, verified | Recovered by | Refuses |
-|---|---|---|---|
-| Video.js | `vjs-tech` on the element **and** a `.video-js` ancestor | `videojs.getPlayer(el)`, then the id, then a scan of `videojs.getPlayers()` | yes |
-| Bitmovin | `.bitmovinplayer-container` ancestor | nothing published | yes |
-| Shaka | `shaka-video`, or a `.shaka-video-container` ancestor | `video.ui.getControls().getPlayer()` | yes |
-| THEOplayer | none exists | a scan of `THEOplayer.players` | no |
-| JW Player | `.jwplayer` ancestor | `jwplayer(id)` | no |
-| Plyr, DPlayer, xgplayer, OpenPlayerJS, Flowplayer | their own container class | already reached by the climb when the page exposes a back reference | no, reported |
+| Player                                            | Marker, verified                                         | Recovered by                                                                | Refuses      |
+| ------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------- | ------------ |
+| Video.js                                          | `vjs-tech` on the element **and** a `.video-js` ancestor | `videojs.getPlayer(el)`, then the id, then a scan of `videojs.getPlayers()` | yes          |
+| Bitmovin                                          | `.bitmovinplayer-container` ancestor                     | nothing published                                                           | yes          |
+| Shaka                                             | `shaka-video`, or a `.shaka-video-container` ancestor    | `video.ui.getControls().getPlayer()`                                        | yes          |
+| THEOplayer                                        | none exists                                              | a scan of `THEOplayer.players`                                              | no           |
+| JW Player                                         | `.jwplayer` ancestor                                     | `jwplayer(id)`                                                              | no           |
+| Plyr, DPlayer, xgplayer, OpenPlayerJS, Flowplayer | their own container class                                | already reached by the climb when the page exposes a back reference         | no, reported |
 
 Three of those rows are corrections worth stating, because each one is a false
 refusal avoided:
@@ -424,11 +425,11 @@ invisible to it, and so is every player released after this was written. So the
 second half of reachability is behavioural, in `@subtitledb/html5`: one look, 1.5
 seconds after a subtitle was shown, at whether the track survived.
 
-| Observed | Reported |
-|---|---|
-| the element is no longer connected | the player removed the track it was given |
-| the track's mode is no longer `showing` | the player turned it off after it was shown |
-| the track loaded and holds no cues | the bytes were not readable as WebVTT, which is a conversion problem and is worded as one |
+| Observed                                | Reported                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------------------------- |
+| the element is no longer connected      | the player removed the track it was given                                                 |
+| the track's mode is no longer `showing` | the player turned it off after it was shown                                               |
+| the track loaded and holds no cues      | the bytes were not readable as WebVTT, which is a conversion problem and is worded as one |
 
 It reports through `options.onError` and never throws, and it adds no option. A page
 with no `onError` sees nothing new, so this costs every existing consumer nothing.
@@ -442,16 +443,16 @@ The video is an iframe on someone else's origin. Cross-origin isolation means
 there is no element to attach to and no caption API reachable from the embedding
 page. This is not a gap to close later, it is the security boundary working.
 
-| Player | Why not | What would work instead |
-|---|---|---|
-| YouTube | IFrame API exposes no caption injection | Upload captions to the video |
-| Vimeo | Player API can list text tracks, not add them | Vimeo API upload |
-| Dailymotion | Same | Their API |
-| Twitch | Live, no caption API | - |
-| Wistia | Captions are account-side | Wistia API upload |
-| Cloudflare Stream | Captions attach to the video object | Stream API upload |
-| Bunny Stream | Same | Bunny API upload |
-| Loom, Streamable, social embeds | No caption surface at all | - |
+| Player                          | Why not                                       | What would work instead      |
+| ------------------------------- | --------------------------------------------- | ---------------------------- |
+| YouTube                         | IFrame API exposes no caption injection       | Upload captions to the video |
+| Vimeo                           | Player API can list text tracks, not add them | Vimeo API upload             |
+| Dailymotion                     | Same                                          | Their API                    |
+| Twitch                          | Live, no caption API                          | -                            |
+| Wistia                          | Captions are account-side                     | Wistia API upload            |
+| Cloudflare Stream               | Captions attach to the video object           | Stream API upload            |
+| Bunny Stream                    | Same                                          | Bunny API upload             |
+| Loom, Streamable, social embeds | No caption surface at all                     | -                            |
 
 A browser extension can reach inside some of these, which is why extensions are
 a different product with a different threat model. They were explicitly out of
@@ -465,7 +466,7 @@ player, it is the format:
 
 ```js
 attachSubtitleDb(player, { convert: false }); // 2,487 subtitles of 6.86 million
-attachSubtitleDb(player);                     // convert: true, about 94%
+attachSubtitleDb(player); // convert: true, about 94%
 ```
 
 - With conversion off, only a player with its own srt or ass parser can be

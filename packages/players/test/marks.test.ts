@@ -64,6 +64,16 @@ describe('looksOwned never misses what ownerOf catches', () => {
   });
 });
 
+describe('players whose element is the API', () => {
+  it('sees a video inside a Video.js 10 player by its tag, with no class on the way', () => {
+    const video = mounted(['']) as { parentElement: Record<string, unknown> };
+    // <video> in <video-skin> in <video-player>.
+    video.parentElement.tagName = 'VIDEO-SKIN';
+    video.parentElement.parentElement = { tagName: 'video-player', parentElement: null };
+    expect(looksOwned(video)).toBe(true);
+  });
+});
+
 describe('and says no to a page with no player on it', () => {
   it('a bare video element', () => {
     const video = mounted([]);

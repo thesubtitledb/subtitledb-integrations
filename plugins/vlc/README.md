@@ -8,11 +8,11 @@ Copy `subtitledb.lua`, from the newest `vlc-v`
 [release](https://github.com/thesubtitledb/subtitledb-integrations/releases) or from this
 directory, into VLC's extensions directory (create it if it is missing) and restart VLC.
 
-| System | Directory |
-|---|---|
-| Windows | `%APPDATA%\vlc\lua\extensions\` |
-| macOS | `~/Library/Application Support/org.videolan.vlc/lua/extensions/` |
-| Linux | `~/.local/share/vlc/lua/extensions/` |
+| System  | Directory                                                        |
+| ------- | ---------------------------------------------------------------- |
+| Windows | `%APPDATA%\vlc\lua\extensions\`                                  |
+| macOS   | `~/Library/Application Support/org.videolan.vlc/lua/extensions/` |
+| Linux   | `~/.local/share/vlc/lua/extensions/`                             |
 
 To install it for every user, use `lua/extensions/` under VLC's own install directory.
 Open it from View > SubtitleDB while something is playing.
@@ -43,13 +43,13 @@ SubtitleDB's own addresses, and a web page or an empty file is refused.
 The Settings button (or View > SubtitleDB > Settings) saves to `subtitledb.conf` in
 VLC's data directory:
 
-| Setting | Default |
-|---|---|
-| Language, second and third language | English, none, none |
-| Save beside the video | yes; no keeps it with VLC's settings |
-| Overwrite an existing file | no: the new file gets `.subtitledb` before its extension |
-| Subtitles per language, 100 to 2000 | 500 |
-| API address | `https://api.thesubtitledb.org` |
+| Setting                             | Default                                                  |
+| ----------------------------------- | -------------------------------------------------------- |
+| Language, second and third language | English, none, none                                      |
+| Save beside the video               | yes; no keeps it with VLC's settings                     |
+| Overwrite an existing file          | no: the new file gets `.subtitledb` before its extension |
+| Subtitles per language, 100 to 2000 | 500                                                      |
+| API address                         | `https://api.thesubtitledb.org`                          |
 
 ## Tests
 

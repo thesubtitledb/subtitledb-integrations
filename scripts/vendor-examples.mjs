@@ -36,6 +36,7 @@ const COPIES = [
   ['node_modules/artplayer/dist', 'artplayer', true],
   ['node_modules/plyr/dist', 'plyr', false],
   ['node_modules/video.js/dist', 'videojs', false],
+  ['node_modules/@videojs/cdn', 'videojs10', false],
   [
     'node_modules/shaka-player/dist/shaka-player.compiled.js',
     'shaka/shaka-player.compiled.js',

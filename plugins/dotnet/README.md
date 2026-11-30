@@ -27,13 +27,13 @@ Then tick TSDb (Jellyfin) or SubtitleDB (Emby) and pick the download languages i
 On the plugin's page, under Dashboard > Plugins in Jellyfin or Settings > Plugins in
 Emby:
 
-| Setting | Default |
-|---|---|
-| Get latest subtitles on play | on |
-| Sync subtitles with other subtitle tracks (Jellyfin) | off |
-| Sync subtitles with audio (uses CPU/GPU) (Jellyfin) | off |
-| Subtitles per language, 100 to 2000 | 500 |
-| API address | `https://api.thesubtitledb.org` |
+| Setting                                              | Default                         |
+| ---------------------------------------------------- | ------------------------------- |
+| Get latest subtitles on play                         | on                              |
+| Sync subtitles with other subtitle tracks (Jellyfin) | off                             |
+| Sync subtitles with audio (uses CPU/GPU) (Jellyfin)  | off                             |
+| Subtitles per language, 100 to 2000                  | 500                             |
+| API address                                          | `https://api.thesubtitledb.org` |
 
 [src/SubtitleDb.Jellyfin](src/SubtitleDb.Jellyfin/README.md) says what each Jellyfin
 setting does.
@@ -79,7 +79,9 @@ up by the first of these that finds it:
 A subtitle recorded against the playing file's release ranks first. A file named only
 for its title, year or episode, such as `The Matrix (1999).mkv`, names no release, so
 nothing is matched to it by release name. Subtitles filed
-under another episode, or in a format the host cannot show, are left out. Each result
+under another episode, or in a format the host cannot show, are left out, and so is one
+with under a quarter of the usual line count for its language, which covers only the
+foreign dialogue. Each result
 shows the release name (or the line count when there is none) and its language, and a
 same-release subtitle is marked as matching your file. The result's comment says why it
 ranked where it did. The file reaches the host in UTF-8, typed by its stored format.
@@ -124,13 +126,13 @@ python3 tools/build-plugins.py --repo <url>       # also dist/repo/, a Jellyfin 
 
 Needs the .NET 8 SDK.
 
-| Output | Use |
-|---|---|
-| `dist/jellyfin/TSDb_<version>/` | copy into Jellyfin's `plugins` directory |
-| `dist/subtitledb-jellyfin-<version>.zip` | the same files, zipped |
-| `dist/emby/SubtitleDb.Emby.dll` | copy into Emby's `plugins` directory |
-| `dist/subtitledb-emby-<version>.zip` | the same file, zipped |
-| `dist/repo/` | with `--repo`: the zip and a `manifest.json` naming it at `<url>/<zip>` |
+| Output                                   | Use                                                                     |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| `dist/jellyfin/TSDb_<version>/`          | copy into Jellyfin's `plugins` directory                                |
+| `dist/subtitledb-jellyfin-<version>.zip` | the same files, zipped                                                  |
+| `dist/emby/SubtitleDb.Emby.dll`          | copy into Emby's `plugins` directory                                    |
+| `dist/subtitledb-emby-<version>.zip`     | the same file, zipped                                                   |
+| `dist/repo/`                             | with `--repo`: the zip and a `manifest.json` naming it at `<url>/<zip>` |
 
 `--history <manifest>` keeps every version an earlier manifest lists. No host assembly
 ships, since a bundled copy would shadow the server's own. Emby resolves a plugin's

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -33,6 +34,44 @@ namespace SubtitleDb.Tests
                 Languages = languages.ToList(),
                 Formats = new List<string> { "srt" },
             };
+        }
+
+        [Fact]
+        public async Task APartialSubtitleIsNotOffered()
+        {
+            // Four Lions (2010): a 31-line English file that covers only the foreign
+            // dialogue ranked first because its release name matched the video's.
+            const string exact = "Four.Lions.2010.1080p.BluRay.x264";
+            var rows = string.Join(",", new[] { 31, 1605, 1544, 1591, 36 }.Select((cues, i) => string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\"id\":{0},\"language\":\"en\",\"format\":\"srt\",\"cues\":{1},\"release_name\":\"{2}\"}}",
+                i + 1,
+                cues,
+                cues < 100 ? exact : string.Empty)));
+            var handler = new StubHandler().On("by-imdb", Movie(rows));
+
+            var result = await Finder.FindAsync(
+                Client(handler),
+                new Hint { ImdbId = "tt1341167", Title = "Four Lions", Release = exact },
+                Options("en"),
+                CancellationToken.None);
+
+            Assert.Equal(new long[] { 2, 3, 4 }, result.Candidates.Select(c => c.Subtitle.Id));
+        }
+
+        [Fact]
+        public void TwoRowsSayTooLittleToCallOnePartial()
+        {
+            var rows = new[]
+            {
+                new SubtitleRow { Id = 1, Language = "en", Format = "srt", Cues = 31 },
+                new SubtitleRow { Id = 2, Language = "en", Format = "srt", Cues = 1605 },
+            };
+
+            var ranked = Matcher.Rank(rows, new Hint(), Options("en"));
+
+            Assert.Equal(2, ranked.Candidates.Count);
+            Assert.Equal(0, ranked.Partial);
         }
 
         [Fact]
