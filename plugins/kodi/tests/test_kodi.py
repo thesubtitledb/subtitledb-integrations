@@ -494,6 +494,19 @@ def test_a_subtitle_with_no_lines_is_never_loaded_on_play():
     assert item["id"] == 2
 
 
+def test_a_partial_subtitle_is_neither_listed_nor_loaded():
+    # Four Lions (2010): a 31-line English file that covers only the foreign dialogue
+    # ranked first because its release name matched the video's.
+    film = {"path": "/films/Four.Lions.2010.1080p.BluRay.x264.mkv", "imdb": "tt1341167",
+            "title": "Four Lions", "year": "2010"}
+    exact = "Four.Lions.2010.1080p.BluRay.x264"
+    rows = [row(id=i + 1, language="en", cues=cues, release_name=exact if cues < 100 else "")
+            for i, cues in enumerate([31, 1605, 1544, 1591, 36])]
+    client = Lookups({"en": rows}, title={"name": "Four Lions", "year": 2010, "imdb": "tt1341167"})
+    assert [item["id"] for item in logic.search(client, film, ["English"])] == [2, 3, 4]
+    assert logic.instant(client, film, ["English"], [])[0]["id"] == 2
+
+
 def test_a_language_with_no_code_is_skipped_rather_than_asked_unfiltered():
     # An empty language list asks for every language, and the viewer would get one
     # they cannot read.

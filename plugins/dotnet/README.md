@@ -79,7 +79,9 @@ up by the first of these that finds it:
 A subtitle recorded against the playing file's release ranks first. A file named only
 for its title, year or episode, such as `The Matrix (1999).mkv`, names no release, so
 nothing is matched to it by release name. Subtitles filed
-under another episode, or in a format the host cannot show, are left out. Each result
+under another episode, or in a format the host cannot show, are left out, and so is one
+with under a quarter of the usual line count for its language, which covers only the
+foreign dialogue. Each result
 shows the release name (or the line count when there is none) and its language, and a
 same-release subtitle is marked as matching your file. The result's comment says why it
 ranked where it did. The file reaches the host in UTF-8, typed by its stored format.

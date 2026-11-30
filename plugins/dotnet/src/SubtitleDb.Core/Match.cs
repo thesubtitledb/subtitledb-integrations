@@ -106,6 +106,9 @@ namespace SubtitleDb.Core
 
         /// <summary>Dropped because sub_meta files them under another episode.</summary>
         public int WrongEpisode { get; set; }
+
+        /// <summary>Dropped as partial: under a quarter of the usual lines for their language.</summary>
+        public int Partial { get; set; }
     }
 
     /// <summary>
@@ -124,6 +127,9 @@ namespace SubtitleDb.Core
     {
         /// <summary>How close two release names must be before we call it one encode.</summary>
         public const double ExactRelease = 0.95;
+
+        /// <summary>A row with under a quarter of its language's median line count is partial.</summary>
+        public const int PartialRatio = 4;
 
         /// <summary>Fold case, accents and punctuation, so two spellings compare equal.</summary>
         public static string Normalise(string? value)
@@ -329,7 +335,7 @@ namespace SubtitleDb.Core
             var renderable = new HashSet<string>(
                 options.Formats.Select(f => (f ?? string.Empty).ToLowerInvariant()), StringComparer.Ordinal);
 
-            var kept = new List<Candidate>();
+            var usable = new List<SubtitleRow>();
             foreach (var row in rows)
             {
                 var format = (row.Format ?? string.Empty).ToLowerInvariant();
@@ -345,6 +351,23 @@ namespace SubtitleDb.Core
                     continue;
                 }
 
+                usable.Add(row);
+            }
+
+            // A file with a fraction of the usual lines covers only the foreign dialogue,
+            // and a release name like the video's would otherwise rank it first.
+            var typical = TypicalCues(usable);
+            var kept = new List<Candidate>();
+            foreach (var row in usable)
+            {
+                if (row.Cues > 0
+                    && typical.TryGetValue(row.Language ?? string.Empty, out var median)
+                    && row.Cues * PartialRatio < median)
+                {
+                    result.Partial++;
+                    continue;
+                }
+
                 var score = ScoreSubtitle(row, hint, options, out var reason);
                 kept.Add(new Candidate(row, score, reason));
             }
@@ -357,6 +380,22 @@ namespace SubtitleDb.Core
                 .ToList();
 
             return result;
+        }
+
+        /// <summary>The median line count per language, over languages with three rows or more.</summary>
+        private static Dictionary<string, int> TypicalCues(List<SubtitleRow> rows)
+        {
+            var typical = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var group in rows.Where(r => r.Cues > 0).GroupBy(r => r.Language ?? string.Empty, StringComparer.Ordinal))
+            {
+                var cues = group.Select(r => r.Cues).OrderBy(n => n).ToList();
+                if (cues.Count >= 3)
+                {
+                    typical[group.Key] = cues[cues.Count / 2];
+                }
+            }
+
+            return typical;
         }
 
         /// <summary>

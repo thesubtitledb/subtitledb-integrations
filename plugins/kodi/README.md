@@ -24,7 +24,8 @@ add-on looks the video up by the first of these that finds it:
   between episodes
 
 A subtitle recorded against the playing file's release ranks first and gets the star
-rating. Each row shows the language and the release name, or the line count when there
+rating. One with under a quarter of the usual line count for its language, which covers
+only the foreign dialogue, is left out. Each row shows the language and the release name, or the line count when there
 is none.
 
 ## When a video starts
