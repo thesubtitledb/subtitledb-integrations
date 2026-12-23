@@ -316,7 +316,12 @@ export class SubtitleSession {
 
       // autoSelect only ever considers real corpus candidates, never the synthetic
       // one: transcription is opt-in per click, not something to start unbidden.
-      const pick = this.pickAuto(match.candidates);
+      let pick = this.pickAuto(match.candidates);
+      if (!pick) {
+        const pinned = await this.findPinned(match, hint, langs, ac.signal);
+        pick = pinned[0] ?? null;
+        result.candidates = [...pinned, ...result.candidates];
+      }
       if (pick) {
         const loaded = await this.load(pick);
         if (loaded) result.selected = loaded;
@@ -345,6 +350,48 @@ export class SubtitleSession {
       return locale.length ? locale : undefined;
     }
     return undefined;
+  }
+
+  /**
+   * The pinned language's own subtitles, when the list stopped before reaching them.
+   * With no `languages` every language is listed, and the API sends a popular title's
+   * first rows only, by language code: 'en' may not be among them.
+   */
+  private async findPinned(
+    match: MatchResult,
+    hint: MediaHint,
+    langs: string[] | undefined,
+    signal: AbortSignal,
+  ): Promise<Candidate[]> {
+    const auto = this.opts.autoSelect;
+    if (typeof auto !== 'string' || auto === 'locale' || langs !== undefined) return [];
+    const limit = this.opts.limit ?? PAGE;
+    const read = match.candidates.length + match.unrenderable + match.wrongEpisode + match.partial;
+    if (!match.title || read < limit) return [];
+
+    const want = [corpusLanguage(auto)];
+    const key = hintKey(hint, want);
+    const free = this.cache.get(key) !== undefined || this.cache.pending(key);
+    if (!free && !this.budget(1 + Math.max(1, Math.ceil(limit / PAGE)))) {
+      this.report(
+        new SubtitleDbError({ message: 'request budget exhausted', code: 'budget_exhausted' }),
+      );
+      return [];
+    }
+    const found = await this.cache.resolve(key, () =>
+      findSubtitles({
+        client: this.client,
+        hint,
+        formats: this.renderable(),
+        languages: want,
+        ...(this.opts.hearingImpaired !== undefined
+          ? { hearingImpaired: this.opts.hearingImpaired }
+          : {}),
+        limit,
+        signal,
+      }),
+    );
+    return found.candidates.filter((c) => baseLanguage(c.subtitle.language) === want[0]);
   }
 
   private pickAuto(candidates: Candidate[]): Candidate | null {
@@ -455,7 +502,7 @@ export class SubtitleSession {
   /**
    * Run the media's own audio through the wired transcription engine and return the
    * WebVTT it produces. Cached in the text cache the same as a download, keyed by the
-   * engine and model, so re-selecting the row is instant within a session and the
+   * engine, model and source, so re-selecting the row is instant within a session and the
    * expensive part happens exactly once.
    *
    * Charges nothing against the request budget: transcription touches the engine CDN
@@ -482,7 +529,9 @@ export class SubtitleSession {
 
     const onProgress =
       typeof this.opts.transcribe === 'object' ? this.opts.transcribe.onProgress : undefined;
-    const key = `transcribe:${cfg.engine}:${cfg.model}`;
+    // The source is in the key: the same row on the next film is another transcription.
+    const src = media.currentSrc || media.src;
+    const key = `transcribe:${cfg.engine}:${cfg.model}:${src}`;
     try {
       const got = await this.textCache.resolve(key, () =>
         run({

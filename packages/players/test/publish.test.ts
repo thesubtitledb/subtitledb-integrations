@@ -187,6 +187,50 @@ describe('what the player ends up holding', () => {
     expect(remote).toEqual([page]);
   });
 
+  it('videojs: the events of one load add one track, and the next film takes it back', async () => {
+    installDom();
+    const { client: api } = client();
+    const remote: { srclang?: string; track: { mode: string } }[] = [];
+    const media = fakeVideo() as unknown as { currentSrc: string };
+    media.currentSrc = 'https://cdn.test/a.mp4';
+    const events = new Map<string, () => void>();
+    const player = {
+      addRemoteTextTrack: (opts: object) => {
+        const entry = { ...opts, track: { mode: 'disabled' } };
+        remote.push(entry);
+        return entry;
+      },
+      removeRemoteTextTrack: (t: never) => {
+        const at = remote.indexOf(t);
+        if (at >= 0) remote.splice(at, 1);
+      },
+      remoteTextTracks: () => remote,
+      textTracks: () => remote.map((r) => r.track),
+      el: () => ({ querySelector: () => media }),
+      on: (type: string, fn: () => void) => events.set(type, fn),
+      off: () => {},
+    };
+    const handle = attachSubtitleDb(player, {
+      client: api,
+      autoSelect: true,
+      languages: ['en'],
+      hint: { imdbId: 'tt0133093' },
+    });
+    events.get('loadstart')?.();
+    await handle.refresh();
+    events.get('loadedmetadata')?.();
+    await handle.refresh();
+    expect(remote).toHaveLength(1);
+
+    media.currentSrc = 'https://cdn.test/b.mp4';
+    events.get('loadstart')?.();
+    await handle.refresh();
+    expect(remote).toHaveLength(1);
+    expect(remote[0]?.track.mode).toBe('showing');
+    handle.destroy();
+    expect(remote).toHaveLength(0);
+  });
+
   it('shaka: side-loads the track as a subtitle, not as whatever it defaults to', async () => {
     installDom();
     const { client: api } = client();

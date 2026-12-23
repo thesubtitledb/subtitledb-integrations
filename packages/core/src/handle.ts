@@ -87,6 +87,39 @@ export interface SubtitleDbHandle {
 }
 
 /**
+ * One resolve at a time, for an adapter whose resolve rebuilds tracks and selects one.
+ * A call while one runs gets that one, unless `source` changed since it started: then
+ * it runs again when it ends, so the new video is not left with the old one's list.
+ */
+export function oneAtATime<T>(source: () => string, once: () => Promise<T>): () => Promise<T> {
+  let running: Promise<T> | null = null;
+  let from = '';
+  let again = false;
+  const run = async (): Promise<T> => {
+    let result: T;
+    do {
+      again = false;
+      from = source();
+      result = await once();
+    } while (again);
+    return result;
+  };
+  return () => {
+    if (running) again ||= source() !== from;
+    else
+      running = run().finally(() => {
+        running = null;
+      });
+    return running;
+  };
+}
+
+/** True when both lists offer the same subtitles in the same order. */
+export function sameOffer(a: Candidate[], b: Candidate[]): boolean {
+  return a.length === b.length && a.every((c, i) => c.subtitle.id === b[i]?.subtitle.id);
+}
+
+/**
  * What a handle answers with when there is nothing to resolve against: no media, a
  * destroyed handle, or an event that arrived during teardown.
  *

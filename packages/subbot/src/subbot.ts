@@ -38,7 +38,7 @@ import { quietestAt } from './audio/pcm.js';
 import { RATE } from './audio/resample.js';
 import { CueStore, held, type Segment, segmentsToCues, type Tier, trimToSpeech } from './cues.js';
 import { SubbotError } from './errors.js';
-import { type Plan, planFor } from './players.js';
+import { type Plan, planFor, sourceOf } from './players.js';
 import { TrackRenderer } from './render.js';
 import {
   FAR,
@@ -63,6 +63,11 @@ export interface RunDeps {
   /** Test seam: how a worker is made. */
   spawn?: Spawn;
   cacheName?: string;
+  /**
+   * No adapter takes over the finished file, so the run's own track keeps showing it
+   * until the signal aborts or the source changes.
+   */
+  keepTrack?: boolean;
 }
 
 export type SubbotState =
@@ -286,9 +291,31 @@ export class Subbot {
     this.stop();
   }
 
-  private finishSwap(r: IdentifiedText): { text: string; format: 'vtt'; identified: Identified } {
+  /** The run is over: an adapter shows the file from here, or the run's track does. */
+  private finish(word: string, source: string): void {
+    if (!this.deps.keepTrack) {
+      this.renderer.handover(word);
+      return;
+    }
+    this.renderer.finish(word);
+    const end = () => {
+      this.renderer.dispose();
+      this.signal?.removeEventListener('abort', end);
+      this.media.removeEventListener('loadstart', onSource);
+    };
+    const onSource = () => {
+      if (sourceOf(this.media, this.req.player) !== source) end();
+    };
+    this.signal?.addEventListener('abort', end, { once: true });
+    this.media.addEventListener('loadstart', onSource);
+  }
+
+  private finishSwap(
+    r: IdentifiedText,
+    source: string,
+  ): { text: string; format: 'vtt'; identified: Identified } {
     this.emit({ state: 'identified', identified: r.identified });
-    this.renderer.handover('Matched');
+    this.finish('Matched', source);
     return { text: r.text, format: 'vtt', identified: r.identified };
   }
 
@@ -605,6 +632,12 @@ export class Subbot {
     if (this.signal?.aborted) throw new SubbotError('transcription was cancelled', 'aborted');
     const onAbort = () => this.fail(new SubbotError('transcription was cancelled', 'aborted'));
     this.signal?.addEventListener('abort', onAbort, { once: true });
+    const source = sourceOf(this.media, this.req.player);
+    const onSource = () => {
+      if (sourceOf(this.media, this.req.player) !== source)
+        this.fail(new SubbotError('the video changed', 'aborted'));
+    };
+    this.media.addEventListener('loadstart', onSource);
     try {
       this.renderer.status('Starting');
       // The model download and the audio open overlap; whichever is slower sets the
@@ -622,21 +655,21 @@ export class Subbot {
       // the cores with the one window that decides how soon a cue appears.
       const first = this.firstWindow();
       if (first) await this.work(this.live, first, 'live');
-      if (this.swapped) return this.finishSwap(this.swapped);
+      if (this.swapped) return this.finishSwap(this.swapped, source);
       this.throwIfFailed();
       this.startPool();
       await Promise.all([this.liveLoop(), ...this.pool.map((w) => this.qualityLoop(w))]);
       // A short file can be covered while its lookup is still out; the answer decides.
       while (this.lookup && !this.swapped) await this.lookup;
       this.verify(true);
-      if (this.swapped) return this.finishSwap(this.swapped);
+      if (this.swapped) return this.finishSwap(this.swapped, source);
       this.throwIfFailed();
       if (!this.complete())
         throw new SubbotError('the audio could not all be read', 'audio_unreadable');
 
       const text = cuesToVtt(held(this.store.cues));
       this.emit({ state: 'complete', cues: this.store.cues.length });
-      this.renderer.handover();
+      this.finish('Ready', source);
       return { text, format: 'vtt' };
     } catch (e) {
       const err =
@@ -646,6 +679,7 @@ export class Subbot {
       throw err;
     } finally {
       this.signal?.removeEventListener('abort', onAbort);
+      this.media.removeEventListener('loadstart', onSource);
       this.stop();
     }
   }

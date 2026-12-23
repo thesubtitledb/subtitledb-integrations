@@ -166,6 +166,8 @@ export interface FakeTextTrack {
 
 /** What the browser's captions menu does: Off, or one track by its label. */
 export interface CaptionsMenu {
+  /** Another video in the same element. */
+  play(src: string): void;
   pick(label: string | null): void;
 }
 
@@ -211,6 +213,10 @@ export function fakeMedia(
     },
     removeEventListener(type: string, fn: () => void) {
       listeners.get(type)?.delete(fn);
+    },
+    play(src: string) {
+      el.currentSrc = src;
+      for (const fn of listeners.get('loadstart') ?? []) fn();
     },
     seek(t: number) {
       el.currentTime = t;

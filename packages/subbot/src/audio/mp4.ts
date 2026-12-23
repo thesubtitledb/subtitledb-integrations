@@ -395,7 +395,13 @@ export interface FragmentRun {
  * The sample runs of one `moof`. Offsets are into `u8`, which must hold the `moof` and
  * the `mdat` that follows it, as every segment file does.
  */
-export function parseMoof(u8: Uint8Array, moof: Box, tracks: Map<number, Mp4Track>): FragmentRun[] {
+/** `at` is where `u8` starts in the file: a tfhd can name its data by file offset. */
+export function parseMoof(
+  u8: Uint8Array,
+  moof: Box,
+  tracks: Map<number, Mp4Track>,
+  at = 0,
+): FragmentRun[] {
   const out: FragmentRun[] = [];
   for (const traf of children(u8, moof).filter((c) => c.type === 'traf')) {
     const tfhd = child(u8, traf, 'tfhd');
@@ -406,7 +412,7 @@ export function parseMoof(u8: Uint8Array, moof: Box, tracks: Map<number, Mp4Trac
     let p = th.body + 4;
     let base = moof.start;
     if (th.flags & 0x1) {
-      base = be.u64(u8, p);
+      base = be.u64(u8, p) - at;
       p += 8;
     }
     if (th.flags & 0x2) p += 4;

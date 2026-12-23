@@ -10,6 +10,7 @@ import {
   type MediaHint,
   type MediaRef,
   menuOrder,
+  oneAtATime,
   type PlayerInfo,
   type PlayerVia,
   type ResolveResult,
@@ -17,6 +18,7 @@ import {
   type SessionOptions,
   type SubtitleDbHandle,
   type SubtitleSession,
+  sameOffer,
   UnknownPlayerError,
 } from '@subtitledb/core';
 
@@ -163,15 +165,17 @@ export function attachSubtitleDb(
   let latest: ResolveResult | null = null;
   let offered: Candidate[] = [];
   let chosen: Candidate | null = null;
+  /** Counts selections, so a slow one that ends after a later one is dropped. */
+  let selection = 0;
   let destroyed = false;
   let lastSrc = '';
-  let inflight: Promise<ResolveResult> | null = null;
-
-  const sameSet = (a: Candidate[], b: Candidate[]): boolean =>
-    a.length === b.length && a.every((c, i) => c.subtitle.id === b[i]?.subtitle.id);
+  /** The source the offered tracks were built for. */
+  let builtFor = '';
+  const source = (): string => video.currentSrc || video.src;
 
   function clearTracks(): void {
     chosen = null;
+    selection++;
     for (const t of added) t.remove();
     added.length = 0;
     placeholders.clear();
@@ -263,13 +267,20 @@ export function attachSubtitleDb(
   }
 
   async function select(c: Candidate): Promise<void> {
+    const mine = ++selection;
+    const before = chosen;
+    chosen = c;
     // Pass the element for a synthetic candidate: transcription reads the audio from
     // it. A real candidate ignores it and downloads as before.
     const loaded = await session.load(c, {
       media: video,
       ...(options.owner !== undefined ? { player: options.owner } : {}),
     });
-    if (!loaded || destroyed) return;
+    if (destroyed || mine !== selection) return;
+    if (!loaded) {
+      chosen = before;
+      return;
+    }
 
     const idx = offered.indexOf(c);
     const el = added[idx] ?? addTrack(c);
@@ -297,7 +308,6 @@ export function attachSubtitleDb(
     clearTimeout(verifyTimer);
     verifyTimer = setTimeout(() => verify(el), VERIFY_MS);
 
-    chosen = c;
     // A player hook that throws is the player's problem, not the host page's. These
     // run inside whatever the page was doing when it called select(), and a binding
     // that hands a track to a player mid-teardown can throw from deep inside it.
@@ -310,7 +320,7 @@ export function attachSubtitleDb(
   }
 
   /**
-   * One resolve at a time.
+   * One resolve at a time: see oneAtATime.
    *
    * The session already collapses duplicate requests, but the work here is a DOM
    * rebuild and a selection, and two of those interleaved left the element with two
@@ -318,16 +328,14 @@ export function attachSubtitleDb(
    * loadedmetadata while a resolve started by readyState is still in flight, so this
    * is the ordinary case, not a corner.
    */
-  async function resolveNow(): Promise<ResolveResult> {
-    if (!inflight) inflight = resolveOnce().finally(() => (inflight = null));
-    return inflight;
-  }
+  const resolveNow = oneAtATime(source, resolveOnce);
 
   async function resolveOnce(): Promise<ResolveResult> {
     // Destroyed handles answer rather than throw. A media element fires events during
     // teardown, and the session rejects every call once disposed.
     if (destroyed) return EMPTY_RESULT;
 
+    const src = source();
     const result = await session.resolve(options.hint ?? elementIdentity(video));
     if (destroyed) return result;
 
@@ -337,14 +345,17 @@ export function attachSubtitleDb(
     // Rebuilding the track elements throws away the one the viewer is watching, so
     // only do it when the offer actually changed. Players fire loadedmetadata after
     // a selection often enough that always rebuilding makes a chosen subtitle vanish
-    // a second after it appeared, which is what this guard is for.
-    if (added.length > 0 && sameSet(next, offered)) {
+    // a second after it appeared, which is what this guard is for. The transcription
+    // row looks the same for every film, so with one on offer the source counts too.
+    const same = src === builtFor || !next.some((c) => c.synthetic);
+    if (added.length > 0 && same && sameOffer(next, offered)) {
       if (result.selected && !chosen) await select(result.selected.candidate);
       options.onResolved?.(result);
       return result;
     }
 
     clearTracks();
+    builtFor = src;
     offered = next;
     for (const c of offered) addTrack(c);
     options.onTracks?.([...added], offered);
@@ -394,7 +405,7 @@ export function attachSubtitleDb(
   // without touching the element fires nothing at all. The session caches by identity,
   // so a duplicate trigger is free and needs no debouncing.
   const onEmptied = () => {
-    const src = video.currentSrc || video.src;
+    const src = source();
     if (src === lastSrc) return;
     lastSrc = src;
     void resolveNow();

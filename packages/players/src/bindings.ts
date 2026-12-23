@@ -265,6 +265,13 @@ const vidstack: PlayerBinding = {
       for (const track of published(target)) call(tracks, 'remove', track);
       forget(target);
     },
+    events(target, onChange) {
+      const types = ['load-start', 'loaded-metadata'];
+      for (const type of types) call(target, 'addEventListener', type, onChange);
+      return () => {
+        for (const type of types) call(target, 'removeEventListener', type, onChange);
+      };
+    },
   },
 };
 
@@ -297,6 +304,12 @@ const bitmovin: PlayerBinding = {
       for (const track of list) {
         if (track.id?.startsWith('subtitledb-')) call(subs, 'remove', track.id);
       }
+    },
+    events(target, onChange) {
+      call(target, 'on', 'sourceloaded', onChange);
+      return () => {
+        call(target, 'off', 'sourceloaded', onChange);
+      };
     },
   },
 };
@@ -527,7 +540,7 @@ const theoplayer: PlayerBinding = {
  * Everything below is read off the shipped build, not the docs. ArtPlayer keeps
  * exactly one subtitle, in `template.$track`, and `subtitle.url` is that element's
  * src. `switch('')` is a no-op, so there is no published removal call and clear()
- * takes back the element instead.
+ * has it build an empty one instead.
  */
 const artplayer: PlayerBinding = {
   name: 'artplayer',
@@ -570,7 +583,11 @@ const artplayer: PlayerBinding = {
       // clear() must not do.
       if (published(target).length === 0) return;
       const template = (target as Any).template as Any | undefined;
-      call(template?.$track, 'remove');
+      // An empty track in its place, not none: with no text track ArtPlayer ignores
+      // every later switch().
+      const sub = (target as Any).subtitle as Any | undefined;
+      if (hasFn(sub, 'createTrack')) call(sub, 'createTrack', 'metadata', '');
+      else call(template?.$track, 'remove');
       // The <track> was the only thing feeding cuechange, so without this the last
       // line ArtPlayer painted stays on screen with nothing left to clear it.
       const box = template?.$subtitle as { innerHTML?: string } | undefined;

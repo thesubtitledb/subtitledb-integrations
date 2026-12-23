@@ -33,7 +33,7 @@ export type {
   PlayerVia,
   SubtitleDbHandle,
 } from './handle.js';
-export { EMPTY_RESULT } from './handle.js';
+export { EMPTY_RESULT, oneAtATime, sameOffer } from './handle.js';
 export type { HintSource, IdentifyOptions, MediaHint } from './identify.js';
 export { elementIdentity, identify, isResolvable } from './identify.js';
 export type { LocaleSource } from './languages.js';

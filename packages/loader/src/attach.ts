@@ -119,13 +119,13 @@ export function attach(
     opts.transcriber = run;
   }
 
-  const handle = deferHandle(async (): Promise<AttachHandle> => {
+  const handle = deferHandle(async (): Promise<() => AttachHandle> => {
     if (needsBindings(target, options)) {
       const players = await chunk('players', moduleUrl);
-      return players.attachSubtitleDb(target, opts);
+      return () => players.attachSubtitleDb(target, opts);
     }
     const engine = await chunk('engine', moduleUrl);
-    return engine.attachSubtitleDb(target as HTMLVideoElement, opts);
+    return () => engine.attachSubtitleDb(target as HTMLVideoElement, opts);
   });
   debugging?.(handle);
   return handle;

@@ -244,6 +244,42 @@ describe('html5 track adapter', () => {
     handle.destroy();
   });
 
+  it('shows the last subtitle picked, not the last to arrive', async () => {
+    const { video, tracks } = installDom();
+    const { handle } = attach(video);
+    const [first, second] = (await handle.refresh()).candidates;
+    if (!first || !second) throw new Error('expected two candidates');
+    const waits = new Map<number, (v: unknown) => void>();
+    vi.spyOn(handle.session, 'load').mockImplementation(
+      (c) => new Promise((r) => waits.set(c.subtitle.id, r as (v: unknown) => void)),
+    );
+    const slow = handle.select(first);
+    const quick = handle.select(second);
+    waits.get(second.subtitle.id)?.({ candidate: second, text: 'WEBVTT\n\n', format: 'vtt' });
+    await quick;
+    waits.get(first.subtitle.id)?.({ candidate: first, text: 'WEBVTT\n\n', format: 'vtt' });
+    await slow;
+    const showing = tracks.filter((t) => t.track.mode === 'showing');
+    expect(showing.map((t) => t.srclang)).toEqual([second.subtitle.language]);
+    handle.destroy();
+  });
+
+  it('starts AI subtitles afresh on the next film, whose list looks the same', async () => {
+    const { video } = installDom();
+    const transcriber = vi.fn(async () => ({ text: 'WEBVTT\n', format: 'vtt' as const }));
+    const { handle } = attach(video, { transcribe: { when: 'always' }, transcriber });
+    const ai = (await handle.refresh()).candidates.find((c) => c.synthetic);
+    if (!ai) throw new Error('expected the AI row');
+    await handle.select(ai);
+    const old = video.children[0];
+    (video as { currentSrc: string }).currentSrc = 'https://cdn.test/another.mkv';
+    await handle.refresh();
+    expect(video.children[0]?.label).toBe('AI subtitles');
+    expect(video.children[0]).not.toBe(old);
+    expect(video.children[0]?.track.mode).toBe('disabled');
+    handle.destroy();
+  });
+
   it('reports the conversion through onSelected', async () => {
     const { video } = installDom();
     let seen: { format: string; convertedFrom?: string } | null = null;

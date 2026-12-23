@@ -163,7 +163,7 @@ export class Mp4Source implements Source {
       if (next <= t0 || f.t >= t1) continue;
       const bytes = await this.r.src.read(f.start, f.end);
       for (const moof of mp4.boxes(bytes).filter((b) => b.type === 'moof')) {
-        for (const run of mp4.parseMoof(bytes, moof, this.tracks)) {
+        for (const run of mp4.parseMoof(bytes, moof, this.tracks, f.start)) {
           if (run.trackId !== track.id) continue;
           for (const c of mp4.chunksOf(run.samples, track, bytes))
             if (c.ts < t1 && c.ts + c.dur > t0) out.push(c);
@@ -186,6 +186,8 @@ export class MkvSource implements Source {
   container = 'mkv';
   random = true;
   private h!: ebml.MkvHeader;
+  /** Clusters read so far, by time: a file without Cues has no other index. */
+  private readonly seen = new Map<number, number>();
   private track!: ebml.MkvTrack;
 
   constructor(private readonly r: Reader) {}
@@ -205,6 +207,7 @@ export class MkvSource implements Source {
   async chunks(t0: number, t1: number): Promise<EncodedChunk[]> {
     const out: EncodedChunk[] = [];
     let p = ebml.clusterFor(this.h, t0);
+    for (const [at, t] of this.seen) if (t <= t0 && at > p) p = at;
     const end = this.h.segmentEnd ?? this.r.size ?? Number.POSITIVE_INFINITY;
     for (let guard = 0; guard < 100000 && p < end; guard++) {
       const head = await this.r.read(p, p + 16);
@@ -224,6 +227,7 @@ export class MkvSource implements Source {
         start: e.start,
         size: e.size === ebml.EBML_UNKNOWN ? ebml.EBML_UNKNOWN : e.size,
       });
+      this.seen.set(p, (cluster.time * this.h.timestampScale) / 1e9);
       const chunks = ebml.chunksOfCluster(this.h, this.track, cluster);
       for (const c of chunks) if (c.ts < t1 && c.ts >= t0 - 0.5) out.push(c);
       const first = chunks[0]?.ts;
@@ -458,7 +462,7 @@ export class SegmentedSource implements Source {
         );
       chunks = [];
       for (const moof of mp4.boxes(bytes).filter((b) => b.type === 'moof')) {
-        for (const run of mp4.parseMoof(bytes, moof, init.tracks)) {
+        for (const run of mp4.parseMoof(bytes, moof, init.tracks, seg.byteRange?.[0])) {
           if (run.trackId === init.track.id)
             chunks.push(...mp4.chunksOf(run.samples, init.track, bytes));
         }
