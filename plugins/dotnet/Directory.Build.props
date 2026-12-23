@@ -9,10 +9,10 @@
     <Version>0.5.3</Version>
     <!-- What changed in this version, in a sentence or two, for both hosts. Stamped
          into the assemblies; change it with the version. -->
-    <PackageReleaseNotes>A subtitle with under a quarter of the usual lines for its language covers only the foreign dialogue, and is no longer offered or picked. Jellyfin 12.4 and Emby 4.10.3 tested.</PackageReleaseNotes>
+    <PackageReleaseNotes>When a language has three or more subtitles, one with under a quarter of the usual lines is left out: it covers only the foreign dialogue. Jellyfin 12.4 and Emby 4.10.3 tested.</PackageReleaseNotes>
     <!-- What Jellyfin shows in its plugin catalog beside the update. Jellyfin only:
          an Emby-only change does not belong here. -->
-    <JellyfinReleaseNotes>A subtitle that covers only the foreign dialogue is no longer offered or picked, even when its name matches your file. Tested on Jellyfin 12.4.</JellyfinReleaseNotes>
+    <JellyfinReleaseNotes>When a language has three or more subtitles, one with under a quarter of the usual lines is left out: it covers only the foreign dialogue. Tested on Jellyfin 12.4.</JellyfinReleaseNotes>
     <Authors>SubtitleDB</Authors>
     <Company>SubtitleDB</Company>
     <Product>SubtitleDB</Product>

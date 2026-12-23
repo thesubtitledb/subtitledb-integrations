@@ -44,7 +44,10 @@ grep -iE 'subtitledb.lua (has the following capability|went)|(Error loading|Erro
 grep -q 'subtitledb.lua has the following capability flags' "$log" \
   || fail "VLC's scan could not read the extension, so the View menu does not list it"
 
-command -v xdotool > /dev/null 2>&1 || exit 0
+if ! command -v xdotool > /dev/null 2>&1; then
+  [ "$(uname -s)" != Linux ] || fail "xdotool is missing, so the windows went unopened"
+  exit 0
+fi
 
 # shown <title>: wait for a window of exactly that title.
 shown() {
@@ -74,3 +77,9 @@ echo "  the window opened from the View menu"
 view Up Right Down Return
 shown 'SubtitleDB settings' || fail "its Settings entry opened no window"
 echo "  the settings window opened"
+# VLC draws a window whose code failed halfway, so its title is not enough.
+sleep 1
+pkill -P $! 2> /dev/null
+sleep 1
+! grep -iE 'Error while running script .*subtitledb' "$log" \
+  || fail "a window opened, and its code failed"
