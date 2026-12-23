@@ -3,10 +3,12 @@ import {
   candidateLabel,
   createSession,
   type DegradedInfo,
+  EMPTY_RESULT,
   handleFor,
   type LoadedSubtitle,
   type MediaHint,
   type MediaRef,
+  oneAtATime,
   type PlayerInfo,
   type PlayerVia,
   type ResolveResult,
@@ -14,6 +16,7 @@ import {
   type SessionOptions,
   type SubtitleDbHandle,
   type SubtitleSession,
+  sameOffer,
   subtitleMime,
   UnknownPlayerError,
 } from '@subtitledb/core';
@@ -39,6 +42,7 @@ export interface ArtplayerLike {
     add(item: Record<string, unknown>): void;
     update?(item: Record<string, unknown>): void;
   };
+  isReady?: boolean;
   notice?: { show: string };
   video?: HTMLVideoElement;
   template?: { $video?: HTMLVideoElement };
@@ -144,6 +148,11 @@ export function attachSubtitleDb(
   const objectUrls: string[] = [];
   let latest: ResolveResult | null = null;
   let offered: Candidate[] = [];
+  let chosen: Candidate | null = null;
+  /** Counts selections, so a slow one that ends after a later one is dropped. */
+  let selection = 0;
+  /** The source the subtitle on screen was chosen for. */
+  let builtFor = '';
   let destroyed = false;
 
   const videoEl = () => art.template?.$video ?? art.video ?? null;
@@ -153,11 +162,24 @@ export function attachSubtitleDb(
     return el?.currentSrc || el?.src || art.url || undefined;
   };
 
+  // ArtPlayer throws when a setting's name is added twice.
+  const putSetting = (item: Record<string, unknown>): void => {
+    if (art.setting.update) art.setting.update(item);
+    else art.setting.add(item);
+  };
+
   async function selectCandidate(c: Candidate): Promise<void> {
+    const mine = ++selection;
+    const before = chosen;
+    chosen = c;
     // Read the element live for a synthetic candidate: transcription reads its audio,
     // and ArtPlayer replaces template.$video on a source switch.
     const loaded = await session.load(c, { media: videoEl() });
-    if (!loaded || destroyed) return;
+    if (destroyed || mine !== selection) return;
+    if (!loaded) {
+      chosen = before;
+      return;
+    }
     const url = blobUrlFor(loaded.text, loaded.format);
     objectUrls.push(url);
     await art.subtitle.switch(url, {
@@ -169,8 +191,6 @@ export function attachSubtitleDb(
   }
 
   function buildMenu(result: ResolveResult): void {
-    const max = options.maxTracks ?? 30;
-    offered = result.candidates.slice(0, max);
     const selector = offered.map((c, i) => ({
       html: candidateLabel(c),
       default: i === 0 && Boolean(options.autoSelect),
@@ -185,11 +205,11 @@ export function attachSubtitleDb(
         result.unrenderable > 0
           ? `no renderable subtitles (${result.unrenderable} in unsupported formats)`
           : 'no subtitles found';
-      art.setting.add({ name: SETTING_NAME, html: 'SubtitleDB', tooltip: why, selector: [] });
+      putSetting({ name: SETTING_NAME, html: 'SubtitleDB', tooltip: why, selector: [] });
       return;
     }
 
-    art.setting.add({
+    putSetting({
       name: SETTING_NAME,
       html: 'SubtitleDB',
       tooltip: result.title?.name ?? 'Subtitles',
@@ -201,7 +221,11 @@ export function attachSubtitleDb(
     });
   }
 
-  async function resolveNow(): Promise<ResolveResult> {
+  const resolveNow = oneAtATime(() => currentSrc() ?? '', resolveOnce);
+
+  async function resolveOnce(): Promise<ResolveResult> {
+    if (destroyed) return EMPTY_RESULT;
+    const src = currentSrc() ?? '';
     const result = await session.resolve(
       options.hint ?? {
         ...(videoEl() ? { element: videoEl() } : {}),
@@ -211,17 +235,19 @@ export function attachSubtitleDb(
     if (destroyed) return result;
 
     latest = result;
-    buildMenu(result);
-    if (result.selected) {
-      const url = blobUrlFor(result.selected.text, result.selected.format);
-      objectUrls.push(url);
-      await art.subtitle.switch(url, {
-        name: candidateLabel(result.selected.candidate),
-        type: artType(result.selected.format),
-      });
-      art.subtitle.show = true;
-      options.onSelected?.(result.selected);
+    const next = result.candidates.slice(0, options.maxTracks ?? 30);
+    // ArtPlayer keeps its subtitle through a source change. The same title, as after a
+    // quality switch, keeps the menu and the pick; a transcription is of one source.
+    const same = sameOffer(next, offered) && (src === builtFor || !next.some((c) => c.synthetic));
+    if (!same || next.length === 0) {
+      if (chosen) art.subtitle.show = false;
+      chosen = null;
+      selection++;
+      builtFor = src;
+      offered = next;
+      buildMenu(result);
     }
+    if (result.selected && !chosen) await selectCandidate(result.selected.candidate);
     options.onResolved?.(result);
     return result;
   }
@@ -237,6 +263,8 @@ export function attachSubtitleDb(
 
   art.on('ready', onReady);
   art.on('restart', onRestart);
+  // Attached after `ready`, which does not fire again.
+  if (art.isReady) void resolveNow();
 
   const handle: SubtitleDbHandle = {
     player: ARTPLAYER,

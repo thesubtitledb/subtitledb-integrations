@@ -47,11 +47,18 @@ export interface DeferredHandle {
   destroy(): void;
 }
 
-export function deferHandle(load: () => Promise<AttachHandle>): DeferredHandle {
+/**
+ * `load` fetches the code and answers with the attach itself, still to be run. A
+ * destroy() that came first is applied in the same step as the attach, before anything
+ * else on the page can run: attaching the same video again, as React StrictMode does,
+ * would otherwise be answered with the handle about to be destroyed.
+ */
+export function deferHandle(load: () => Promise<() => AttachHandle>): DeferredHandle {
   let real: AttachHandle | null = null;
   let dead = false;
 
-  const ready = load().then((handle) => {
+  const ready = load().then((attach) => {
+    const handle = attach();
     real = handle;
     // Ordering, not tidiness. destroy() may have been called while this was in
     // flight, when the handle it was meant for did not exist yet.

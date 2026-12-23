@@ -49,6 +49,20 @@ function start(
   return { bot, log, media, states, run: bot.run() };
 }
 
+/** The browser's cue class: with it the renderer writes to a text track, not an overlay. */
+function stubCue(): void {
+  vi.stubGlobal(
+    'VTTCue',
+    class {
+      constructor(
+        readonly startTime: number,
+        readonly endTime: number,
+        readonly text: string,
+      ) {}
+    },
+  );
+}
+
 beforeEach(() => {
   vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
 });
@@ -199,16 +213,7 @@ describe('the whole file', () => {
 
 describe('captions off in the browser menu', () => {
   it('pauses the transcription, and resumes at the playhead when AI subtitles is picked', async () => {
-    vi.stubGlobal(
-      'VTTCue',
-      class {
-        constructor(
-          readonly startTime: number,
-          readonly endTime: number,
-          readonly text: string,
-        ) {}
-      },
-    );
+    stubCue();
     const { log, media, states, run } = start(
       { truth: lines(60), duration: 60, msPerSec: { 'tiny-q8_0': 20 } },
       {},
@@ -279,6 +284,44 @@ describe('failure', () => {
     await expect(run).rejects.toThrow('unsafe-eval is not allowed');
     expect(states.at(-1)).toMatchObject({ state: 'error' });
     expect(log.terminated).toBe(log.spawned);
+  });
+
+  it('stops when another video is put in the element', async () => {
+    const { run, media, log } = start({
+      truth: lines(60),
+      duration: 60,
+      msPerSec: { 'tiny-q8_0': 200 },
+    });
+    await vi.waitFor(() => expect(log.windows.length).toBe(1));
+    media.play('https://x.test/a.mp4');
+    media.play('https://x.test/b.mp4');
+    await expect(run).rejects.toMatchObject({ code: 'aborted' });
+    expect(log.terminated).toBe(log.spawned);
+  });
+
+  it('keeps its own track when no adapter takes the file, until it is told to stop', async () => {
+    stubCue();
+    const ac = new AbortController();
+    const media = fakeMedia(0, 10);
+    const { spawn } = fakeSpawn({ truth: lines(10), duration: 10 });
+    const bot = new Subbot(
+      { media, config: config(), signal: ac.signal },
+      { ...DEPS, spawn, keepTrack: true },
+    );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await bot.run();
+      vi.setSystemTime(Date.now() + 60_000);
+      await new Promise((r) => setTimeout(r, 600));
+      const track = media.textTracks[0] as unknown as { mode: string; cues: unknown[] };
+      expect(track.mode).toBe('showing');
+      expect(track.cues.length).toBe(lines(10).length);
+      ac.abort();
+      expect(track.mode).toBe('disabled');
+      expect(track.cues).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is cancelled by the signal', async () => {

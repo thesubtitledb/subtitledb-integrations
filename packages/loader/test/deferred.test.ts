@@ -38,7 +38,7 @@ function later() {
   });
   const handle = deferHandle(async () => {
     await arrived;
-    return real as unknown as AttachHandle;
+    return () => real as unknown as AttachHandle;
   });
   return { handle, calls, release, real };
 }
@@ -124,6 +124,36 @@ describe('destroy before it lands', () => {
     await handle.ready;
     handle.destroy();
     expect(calls).toEqual(['destroy', 'destroy']);
+  });
+});
+
+describe('attach, destroy, attach again', () => {
+  it('gives the second attach a handle of its own', async () => {
+    // What React StrictMode does on every mount. The attach answers a video it already
+    // knows with the handle it has, so the second must not run before the first's destroy.
+    let held: { alive: boolean } | null = null;
+    const attach = (): AttachHandle => {
+      if (!held) {
+        const made = { alive: true, destroy: () => {} };
+        made.destroy = () => {
+          made.alive = false;
+          held = null;
+        };
+        held = made;
+      }
+      return held as unknown as AttachHandle;
+    };
+    const chunk = Promise.resolve();
+    const load = async () => {
+      await chunk;
+      return attach;
+    };
+    const first = deferHandle(load);
+    first.destroy();
+    const second = deferHandle(load);
+    expect(await second.ready).toMatchObject({ alive: true });
+    await first.ready;
+    expect(await second.ready).toMatchObject({ alive: true });
   });
 });
 

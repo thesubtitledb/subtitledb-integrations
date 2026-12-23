@@ -104,6 +104,47 @@ test.describe('ArtPlayer example', () => {
     expect(preview?.startsWith('WEBVTT')).toBe(false);
   });
 
+  for (const name of ['@subtitledb/artplayer', '@subtitledb/players']) {
+    test(`${name}: a second attach to the same player lists and shows subtitles`, async ({
+      page,
+    }) => {
+      await page.goto('/artplayer.html');
+      await expect(page.locator('body')).toHaveAttribute('data-resolved', 'true', {
+        timeout: 30_000,
+      });
+      const got = await page.evaluate(async (name) => {
+        const { default: Artplayer } = await import('artplayer' as string);
+        const { attachSubtitleDb } = await import(name);
+        const box = document.createElement('div');
+        box.style.cssText = 'width:640px;height:360px';
+        document.body.append(box);
+        const art = new Artplayer({ container: box, url: 'media/sample.webm', setting: true });
+        await new Promise((r) => art.on('ready', r));
+
+        const shown: number[] = [];
+        const errors: string[] = [];
+        for (let i = 0; i < 2; i++) {
+          const handle = attachSubtitleDb(art, {
+            hint: { imdbId: 'tt0133093' },
+            languages: ['en'],
+            clientName: 'example-artplayer/0.1.0',
+            onError: (e: unknown) => errors.push(String(e)),
+          });
+          await handle.refresh();
+          const loaded = new Promise((r) => art.once('subtitleLoad', r));
+          await handle.select(handle.tracks()[0]);
+          await Promise.race([loaded, new Promise((r) => setTimeout(r, 5000))]);
+          shown.push(art.subtitle.cues.length);
+          handle.destroy();
+        }
+        return { shown, errors };
+      }, name);
+      expect(got.errors).toEqual([]);
+      expect(got.shown[0]).toBeGreaterThan(100);
+      expect(got.shown[1]).toBeGreaterThan(100);
+    });
+  }
+
   test('reports no console errors while doing all of that', async ({ page }) => {
     const errors: string[] = [];
     page.on('console', (m) => {

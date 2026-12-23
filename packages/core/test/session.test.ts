@@ -70,6 +70,28 @@ describe('eager resolve, lazy load', () => {
     expect(r2.selected).toBeUndefined();
     expect(calls).toHaveLength(1);
   });
+
+  it('asks for a pinned language by name when the list stopped before it', async () => {
+    const page = Array.from({ length: 4 }, (_, i) =>
+      bundleSubtitle({ id: 10 + i, language: 'ar' }),
+    );
+    const { s, calls } = session(
+      [
+        {
+          match: /by-imdb.*lang=en/,
+          body: movieBundle([bundleSubtitle({ id: 2, language: 'en' })]),
+        },
+        { match: /by-imdb/, body: movieBundle(page) },
+        { match: /\/get\/2$/, text: 'english' },
+      ],
+      { autoSelect: 'en', limit: 4 },
+    );
+    const r = await s.resolve({ imdbId: 'tt0133093' });
+    expect(r.selected?.candidate.subtitle.id).toBe(2);
+    // The other languages stay on offer.
+    expect(r.candidates.map((c) => c.subtitle.language)).toEqual(['en', 'ar', 'ar', 'ar', 'ar']);
+    expect(calls.filter((c) => c.url.includes('by-imdb'))).toHaveLength(2);
+  });
 });
 
 describe('caching and repeated attaches', () => {
@@ -564,6 +586,18 @@ describe('on-device transcription', () => {
     await s.load(syn, { media });
     await s.load(syn, { media });
     expect(transcriber).toHaveBeenCalledOnce();
+  });
+
+  it('transcribes the next film again rather than answer with the last one', async () => {
+    const transcriber = vi.fn(vtt);
+    const { s } = session([EMPTY], { transcribe: true, transcriber });
+    const syn = (await s.resolve({ imdbId: 'tt0133093' })).candidates[0];
+    if (!syn) throw new Error('expected a synthetic candidate');
+    const playing = { currentSrc: 'https://x.test/a.mp4' };
+    await s.load(syn, { media: playing as HTMLMediaElement });
+    playing.currentSrc = 'https://x.test/b.mp4';
+    await s.load(syn, { media: playing as HTMLMediaElement });
+    expect(transcriber).toHaveBeenCalledTimes(2);
   });
 
   it('does not report a run that dispose() stopped', async () => {

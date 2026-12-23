@@ -140,7 +140,7 @@ async function run(player: string, warm: boolean, at?: number) {
   console.log(`${player}: notice ${JSON.stringify(done.notice)}`);
   expect(done.notice.some((t) => /^Transcribing\d+%$/.test(t))).toBe(true);
   if (!warm) expect(done.notice.some((t) => /^Downloading\d+%$/.test(t))).toBe(true);
-  expect(done.notice).toContain('Ready');
+  await expect.poll(async () => (await report()).notice).toContain('Ready');
   await expect(page.locator(NOTICE)).toHaveCount(0, { timeout: 5_000 });
 }
 
@@ -168,7 +168,7 @@ test('hls.js, reading the playlist', async () => {
 
 type Driver = {
   __subbot: {
-    mount: (p: string) => Promise<void>;
+    mount: (p: string, src?: string) => Promise<void>;
     select: (at?: number) => Promise<void>;
     setNotice: (on: boolean) => void;
   };
@@ -211,6 +211,37 @@ test('status: false, the lines come and no notice is drawn', async () => {
   expect((await report()).notice).toEqual([]);
   await expect(page.locator(NOTICE)).toHaveCount(0);
 });
+
+/**
+ * The excerpt twice over, as one two-minute HLS stream: the first fifteen segments, then
+ * the same again with their times a minute on. A match is checked against words heard
+ * 30 s past the lookup's first line, and the minute alone has two lines there, which
+ * the model does not always hear.
+ */
+async function serveTwice(): Promise<string> {
+  const dir = join(process.cwd(), 'packages/subbot/test/media/hls-opus');
+  const head = '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI="init.mp4"\n';
+  const list = Array.from({ length: 30 }, (_, i) => `#EXTINF:4.0,\n${i}.m4s\n`).join('');
+  await page.route(/\/twice\/[^/]+$/, async (r) => {
+    const name = r.request().url().split('/').pop() ?? '';
+    if (name === 'audio.m3u8') {
+      return r.fulfill({ headers: CORS, body: `${head}${list}#EXT-X-ENDLIST\n` });
+    }
+    if (name === 'init.mp4') {
+      return r.fulfill({ headers: CORS, body: await readFile(join(dir, name)) });
+    }
+    const n = Number.parseInt(name, 10);
+    const b = await readFile(join(dir, `seg${String(n % 15).padStart(3, '0')}.m4s`));
+    if (n >= 15) {
+      // Both boxes are version 1, 64 bits, in 48 kHz ticks.
+      for (const at of [b.indexOf('sidx') + 16, b.indexOf('tfdt') + 8]) {
+        b.writeBigUInt64BE(b.readBigUInt64BE(at) + 60n * 48_000n, at);
+      }
+    }
+    return r.fulfill({ headers: CORS, body: b });
+  });
+  return 'twice/audio.m3u8';
+}
 
 test('identify: the first lines find a corpus file, which replaces the transcription', async () => {
   type Page = Driver;
@@ -257,20 +288,22 @@ test('identify: the first lines find a corpus file, which replaces the transcrip
     join(process.cwd(), 'packages/subbot/test/media/sintel-excerpt.en.srt'),
     'utf8',
   );
-  const early = srt.replace(/(\d\d):(\d\d):(\d\d),(\d\d\d)/g, (_, h, m, sec, ms) => {
-    const t = ((+h * 60 + +m) * 60 + +sec) * 1000 + +ms - 1500;
-    const pad = (n: number, w = 2) => String(n).padStart(w, '0');
-    return `${pad(Math.floor(t / 3_600_000))}:${pad(Math.floor(t / 60_000) % 60)}:${pad(Math.floor(t / 1000) % 60)},${pad(t % 1000, 3)}`;
-  });
+  const moved = (by: number) =>
+    srt.replace(/(\d\d):(\d\d):(\d\d),(\d\d\d)/g, (_, h, m, sec, ms) => {
+      const t = ((+h * 60 + +m) * 60 + +sec) * 1000 + +ms + by;
+      const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+      return `${pad(Math.floor(t / 3_600_000))}:${pad(Math.floor(t / 60_000) % 60)}:${pad(Math.floor(t / 1000) % 60)},${pad(t % 1000, 3)}`;
+    });
+  const early = `${moved(-1500).trim()}\n\n${moved(58_500)}`;
   await page.route(/\/get\/501\b/, (r) =>
     r.fulfill({ headers: CORS, contentType: 'text/plain', body: early }),
   );
   try {
     await page.evaluate(() => (window as unknown as Page).__subbot.setNotice(true));
-    await page.evaluate(async () => (window as unknown as Page).__subbot.mount('native'));
-    // From 0 s. A match is only shown once the words heard 30 s past the lookup's first
-    // line agree with the file. From 17 s, a lookup the model reaches late (30 words
-    // only by 49 s) leaves nothing after it in the minute to check, and no swap comes.
+    await page.evaluate(
+      async (src) => (window as unknown as Page).__subbot.mount('hlsjs', src),
+      await serveTwice(),
+    );
     await page.evaluate(async () => (window as unknown as Page).__subbot.select(0));
     await expect
       .poll(async () => (await report()).identified, { timeout: 180_000, message: 'no swap' })
@@ -287,7 +320,8 @@ test('identify: the first lines find a corpus file, which replaces the transcrip
     expect(r.vtt).toContain('00:00:48.850 --> 00:00:51.750');
     expect(r.vtt).toContain('A dangerous quest for a lone hunter.');
     expect(r.complete).toBe(false);
-    expect(r.notice).toContain('Matched');
+    // The page looks at the notice on a timer, so it can be a moment behind.
+    await expect.poll(async () => (await report()).notice).toContain('Matched');
     // The lookup carried what the model heard, in the language it detected.
     const first = asked[0];
     expect(first?.lang).toBe('en');

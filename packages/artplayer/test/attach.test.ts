@@ -9,12 +9,15 @@ interface FakeArt {
   art: ArtplayerLike;
   emit(event: string): void;
   settings: Record<string, unknown>[];
+  /** Every menu handed to the player, in order. */
+  updates: Record<string, unknown>[];
   switched: Array<{ url: string; opts?: { name?: string; type?: string } }>;
 }
 
 function fakeArtplayer(src = 'https://cdn.test/The.Matrix.1999.1080p.mkv'): FakeArt {
   const handlers = new Map<string, Handler[]>();
   const settings: Record<string, unknown>[] = [];
+  const updates: Record<string, unknown>[] = [];
   const switched: Array<{ url: string; opts?: { name?: string; type?: string } }> = [];
 
   const art: ArtplayerLike = {
@@ -37,8 +40,16 @@ function fakeArtplayer(src = 'https://cdn.test/The.Matrix.1999.1080p.mkv'): Fake
       show: false,
     },
     setting: {
+      // As ArtPlayer 5: add() throws on a name it has, update() replaces it.
       add(item) {
+        if (settings.some((s) => s.name === item.name)) throw new Error('already exists');
         settings.push(item);
+      },
+      update(item) {
+        updates.push(item);
+        const at = settings.findIndex((s) => s.name === item.name);
+        if (at < 0) settings.push(item);
+        else settings[at] = { ...settings[at], ...item };
       },
     },
     video: { currentSrc: src, src } as unknown as HTMLVideoElement,
@@ -51,6 +62,7 @@ function fakeArtplayer(src = 'https://cdn.test/The.Matrix.1999.1080p.mkv'): Fake
       for (const fn of handlers.get(event) ?? []) fn();
     },
     settings,
+    updates,
     switched,
   };
 }
@@ -232,19 +244,54 @@ describe('ArtPlayer adapter', () => {
   });
 
   it('re-resolves on a source change but reuses the cache for the same media', async () => {
-    const { art, emit, settings } = fakeArtplayer();
+    const { art, emit, updates } = fakeArtplayer();
     const { client, calls } = wire(RESOLVE_TITLE);
+    const onResolved = vi.fn();
 
-    const handle = attachSubtitleDb(art, { client });
+    const handle = attachSubtitleDb(art, { client, onResolved });
     emit('ready');
-    await vi.waitFor(() => expect(settings.length).toBe(1));
+    await vi.waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
     const after = calls.length;
 
     // A duplicate event must not cost another round trip. The session caches by
     // identity, which is why the adapter needs no debouncing of its own.
     emit('restart');
-    await vi.waitFor(() => expect(settings.length).toBe(2));
+    await vi.waitFor(() => expect(onResolved).toHaveBeenCalledTimes(2));
     expect(calls.length).toBe(after);
+    // The same list again: the menu, and what is picked in it, stays.
+    expect(updates).toHaveLength(1);
+    handle.destroy();
+  });
+
+  it('replaces its menu and takes the old subtitle down when another film starts', async () => {
+    const { art, emit, settings } = fakeArtplayer();
+    const { client } = wire([
+      { match: /by-title.*Matrix/, body: movieBundle(SUBS) },
+      { match: /by-title/, body: movieBundle([bundleSubtitle({ id: 9, language: 'fr' })]) },
+      { match: /\/get\/1$/, text: '1\n00:00:01,000 --> 00:00:02,000\nHi\n' },
+    ]);
+    const onError = vi.fn();
+    const handle = attachSubtitleDb(art, { client, onError });
+    const first = (await handle.refresh()).candidates.find((c) => c.subtitle.id === 1);
+    if (!first) throw new Error('expected a candidate');
+    await handle.select(first);
+    expect(art.subtitle.show).toBe(true);
+
+    Object.assign(art.video as object, { currentSrc: 'https://cdn.test/Amelie.2001.1080p.mkv' });
+    emit('restart');
+    await vi.waitFor(() => expect(handle.tracks().map((c) => c.subtitle.id)).toEqual([9]));
+    expect(settings).toHaveLength(1);
+    expect(settings[0]?.selector).toHaveLength(1);
+    expect(art.subtitle.show).toBe(false);
+    handle.destroy();
+  });
+
+  it('resolves at once when the player is already past ready', async () => {
+    const { art, settings } = fakeArtplayer();
+    art.isReady = true;
+    const { client } = wire(RESOLVE_TITLE);
+    const handle = attachSubtitleDb(art, { client });
+    await vi.waitFor(() => expect(settings).toHaveLength(1));
     handle.destroy();
   });
 

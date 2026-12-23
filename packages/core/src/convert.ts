@@ -69,7 +69,12 @@ function escapeCueText(s: string): string {
  * truncating this cue and inventing the next one.
  */
 function cueText(s: string): string {
-  return escapeCueText(stripAssOverrides(s)).replace(/-->/g, '--&gt;');
+  // A line that held only an override block is empty now, and an empty line ends a cue.
+  const text = stripAssOverrides(s)
+    .split('\n')
+    .filter((l) => l.trim() !== '')
+    .join('\n');
+  return escapeCueText(text).replace(/-->/g, '--&gt;');
 }
 
 /** `1:2:3,40` and `01:02:03.400` both become `01:02:03.400`. */
@@ -96,25 +101,31 @@ export function srtToVtt(input: string): string {
 
   for (const block of blocks) {
     const lines = block.split('\n').filter((l) => l.trim() !== '');
-    if (lines.length === 0) continue;
+    // More than one when the line between two cues holds a space.
+    const at = lines.flatMap((l, i) => (SRT_CUE.test(l) ? [i] : []));
 
-    const idx = lines.findIndex((l) => SRT_CUE.test(l));
-    if (idx === -1) continue;
+    for (const [n, idx] of at.entries()) {
+      const m = SRT_CUE.exec(lines[idx] as string);
+      if (!m) continue;
+      const [, h1, m1, s1, f1, h2, m2, s2, f2] = m as unknown as string[];
 
-    const m = SRT_CUE.exec(lines[idx] as string);
-    if (!m) continue;
-    const [, h1, m1, s1, f1, h2, m2, s2, f2] = m as unknown as string[];
+      // Anything before the first timing line is a sequence number. After one comes
+      // text, up to the next cue and its number.
+      const next = at[n + 1];
+      let end = next ?? lines.length;
+      if (next !== undefined && end > idx + 1 && /^\s*\d+\s*$/.test(lines[end - 1] as string))
+        end--;
+      const body = lines.slice(idx + 1, end).filter((l) => !/^X1:\d/.test(l));
+      const text = cueText(body.join('\n'));
+      if (text === '') continue;
 
-    // Anything before the timing line is a sequence number; anything after is text.
-    const body = lines.slice(idx + 1).filter((l) => !/^X1:\d/.test(l));
-    if (body.length === 0) continue;
-
-    out.push(
-      `${vttTime(h1 as string, m1 as string, s1 as string, f1 as string)} --> ${vttTime(h2 as string, m2 as string, s2 as string, f2 as string)}`,
-    );
-    out.push(cueText(body.join('\n')));
-    out.push('');
-    cues++;
+      out.push(
+        `${vttTime(h1 as string, m1 as string, s1 as string, f1 as string)} --> ${vttTime(h2 as string, m2 as string, s2 as string, f2 as string)}`,
+      );
+      out.push(text);
+      out.push('');
+      cues++;
+    }
   }
 
   if (cues === 0) throw new ConvertError('no cues found in srt input');

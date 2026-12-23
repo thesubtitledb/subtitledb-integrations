@@ -107,6 +107,7 @@ function create(): AiApi {
             workerUrl: chrome.runtime.getURL('subbot-worker.js'),
             wasmUrl: chrome.runtime.getURL('subbot.wasm'),
             spawn: bridge(),
+            keepTrack: true,
             cacheName: 'tsdb-subbot',
           }),
         onError: (err) => live({ phase: 'error', message: explain(err) }),

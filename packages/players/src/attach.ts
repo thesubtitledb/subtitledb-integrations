@@ -8,12 +8,14 @@ import {
   handleForAny,
   type LoadedSubtitle,
   menuOrder,
+  oneAtATime,
   type PlayerInfo,
   PlayerNotReachableError,
   type ResolveResult,
   registerHandle,
   type SessionOptions,
   type SubtitleSession,
+  sameOffer,
   subtitleMime,
   UnknownPlayerError,
 } from '@subtitledb/core';
@@ -285,7 +287,16 @@ function attachViaApi(
   const objectUrls: string[] = [];
   let latest: ResolveResult | null = null;
   let offered: Candidate[] = [];
+  let chosen: Candidate | null = null;
+  /** Counts selections, so a slow one that ends after a later one is dropped. */
+  let selection = 0;
+  /** The source the subtitle on screen was chosen for. */
+  let builtFor = '';
   let destroyed = false;
+  const source = (): string => {
+    const video = media();
+    return video?.currentSrc || video?.src || '';
+  };
 
   function release(): void {
     api?.clear(target);
@@ -294,6 +305,9 @@ function attachViaApi(
   }
 
   async function select(candidate: Candidate): Promise<void> {
+    const mine = ++selection;
+    const before = chosen;
+    chosen = candidate;
     // The element is read live for a synthetic candidate, whose audio is transcribed
     // on the device. These players mount and swap their element late, so this is the
     // same live lookup resolve uses, not a reference captured at attach.
@@ -301,7 +315,11 @@ function attachViaApi(
       media: media(),
       player: options.owner ?? target,
     });
-    if (!loaded || destroyed) return;
+    if (destroyed || mine !== selection) return;
+    if (!loaded) {
+      chosen = before;
+      return;
+    }
 
     // Blob rather than the API URL for the same reason as the element path: the
     // bytes are already in memory, and a same-origin URL sidesteps the whole class
@@ -328,7 +346,7 @@ function attachViaApi(
     // refresh() calls this, and refresh() is called from an event handler.
     try {
       const added = await api?.add(target, spec);
-      if (destroyed) return;
+      if (destroyed || mine !== selection) return;
       api?.show(target, added, spec);
     } catch (err) {
       options.onError?.(err);
@@ -337,7 +355,10 @@ function attachViaApi(
     options.onSelected?.(loaded);
   }
 
-  async function refresh(): Promise<ResolveResult> {
+  // These players report one load as two or three events.
+  const refresh = oneAtATime(source, refreshOnce);
+
+  async function refreshOnce(): Promise<ResolveResult> {
     // A handle whose player is gone answers instead of throwing, which is what the
     // documentation promises and what an event that arrives during teardown needs.
     if (destroyed) return EMPTY_RESULT;
@@ -347,16 +368,32 @@ function attachViaApi(
     // the same helper, because the option set is meant to mean one thing everywhere.
     // Passing {} here, which is what this did, left Video.js, Shaka, Vidstack and
     // Bitmovin identifying nothing at all unless the host page named the title.
+    const src = source();
     const result = await session.resolve(options.hint ?? elementIdentity(media()));
     if (destroyed) return result;
 
     latest = result;
-    offered = menuOrder(result.candidates).slice(0, options.maxTracks ?? 30);
+    const next = menuOrder(result.candidates).slice(0, options.maxTracks ?? 30);
+    let pick = result.selected?.candidate ?? null;
+    const same = offered.length > 0 && sameOffer(next, offered);
+    if (same && src === builtFor) {
+      if (chosen) pick = null;
+    } else {
+      // Another source. The same title keeps the subtitle picked for it, added again
+      // because some players drop theirs; a transcription was of the old source.
+      const kept = same && !chosen?.synthetic ? chosen?.subtitle.id : undefined;
+      if (kept !== undefined) pick = next.find((c) => c.subtitle.id === kept) ?? pick;
+      if (objectUrls.length > 0) release();
+      chosen = null;
+      selection++;
+      builtFor = src;
+      offered = next;
+    }
 
     // Nothing is published to the player until it is chosen. These players fetch a
     // track the moment it is registered, so registering all of them would download
     // every language on load, which is exactly what the eager/lazy split prevents.
-    if (result.selected) await select(result.selected.candidate);
+    if (pick) await select(pick);
     options.onResolved?.(result);
     return result;
   }
@@ -365,8 +402,8 @@ function attachViaApi(
     void refresh();
   });
 
-  // Resolve on attach, exactly like the element path does for a ready element. Three
-  // of the five api bindings have no event to subscribe to at all, so without this
+  // Resolve on attach, exactly like the element path does for a ready element. A
+  // binding may have no event to subscribe to at all, so without this
   // they never resolved unless the host page called refresh() by hand, which is what
   // the example page was quietly doing.
   void refresh();

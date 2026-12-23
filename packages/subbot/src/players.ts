@@ -72,6 +72,15 @@ function bytesOf(data: ArrayBuffer | ArrayBufferView): Uint8Array {
     : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 }
 
+/** What is playing, to tell a new film from the same one attached again. */
+export function sourceOf(media: HTMLMediaElement, player: unknown): string {
+  let url: string | null | undefined;
+  if (isHls(player)) url = player.url;
+  else if (isDash(player)) url = player.getSource();
+  else if (isShaka(player)) url = player.getAssetUri();
+  return url || media.currentSrc || media.src;
+}
+
 /** Work out how to read the audio of `media` played by `player`. */
 export function planFor(media: HTMLMediaElement, player: unknown, override?: string): Plan {
   if (override) return { spec: manifestSpec(override) };

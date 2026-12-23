@@ -37,6 +37,20 @@ describe('srt to vtt', () => {
     expect(vtt).toContain('The Matrix has you.\nFollow the white rabbit.');
   });
 
+  it('keeps the dialogue under a line that held only a position tag', () => {
+    const vtt = srtToVtt('1\n00:00:01,000 --> 00:00:02,000\n{\\an8}\nWake up, Neo.\n');
+    expect(vtt).toContain('00:00:01.000 --> 00:00:02.000\nWake up, Neo.\n');
+  });
+
+  it('separates cues whose blank line holds a space', () => {
+    const vtt = srtToVtt(
+      '1\n00:00:01,000 --> 00:00:02,000\nOne\n \n2\n00:00:03,000 --> 00:00:04,000\nTwo\n',
+    );
+    expect(vtt).toBe(
+      'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOne\n\n00:00:03.000 --> 00:00:04.000\nTwo\n',
+    );
+  });
+
   it('keeps WebVTT tags and escapes everything else', () => {
     const vtt = srtToVtt(SRT);
     expect(vtt).toContain('<i>Neo</i>');
