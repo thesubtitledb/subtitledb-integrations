@@ -466,7 +466,8 @@ def run(url, root: pathlib.Path, log: pathlib.Path) -> int:
     case("embedded subtitles with no language",
          str(root / "und/The.Matrix.1999.1080p.BluRay.x264-UND.mkv"), unasked)
     case("embedded French only, English wanted",
-         str(root / "fre/The.Matrix.1999.1080p.BluRay.x264-FRE.mkv"), loaded, check=shows("eng", "en"))
+         str(root / "fre/The.Matrix.1999.1080p.BluRay.x264-FRE.mkv"), loaded,
+         check=shows("eng", "en"))
     case("an .en.srt beside the video",
          str(root / "ext/The.Matrix.1999.1080p.BluRay.x264-EXT.mkv"), unasked)
     case("a 60 s trailer", str(root / "clip/The.Matrix.1999.Trailer.1080p.mkv"), unasked)
@@ -477,7 +478,8 @@ def run(url, root: pathlib.Path, log: pathlib.Path) -> int:
     def es_then_en():
         H.rpc(url, "Settings.SetSettingValue",
               {"setting": "subtitles.languages", "value": ["Spanish", "English"]})
-    case("Spanish first, only English held", film, loaded, setup=es_then_en, check=shows("eng", "en"))
+    case("Spanish first, only English held", film, loaded, setup=es_then_en,
+         check=shows("eng", "en"))
 
     def es_only():
         H.rpc(url, "Settings.SetSettingValue",
