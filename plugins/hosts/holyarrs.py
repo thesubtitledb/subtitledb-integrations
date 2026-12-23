@@ -255,11 +255,10 @@ def main() -> int:
     for fid, _ in pending:
         failed.append("file %d: no %s subtitle saved" % (fid, langs[0]))
     # On disk, beside each video: the first language's file, with a whole film's lines.
-    # HolyArrs records a fetch a moment before the file is written.
-    for _ in range(18):
-        short = on_disk(args, langs[0], quiet=True)
-        if not short:
-            break
+    # HolyArrs records a fetch before it writes the file, and writes one about every
+    # 25 seconds.
+    deadline = time.time() + 60 * len(files) * len(langs)
+    while on_disk(args, langs[0], quiet=True) and time.time() < deadline:
         time.sleep(5)
     failed += on_disk(args, langs[0], quiet=False)
     for f in failed:
