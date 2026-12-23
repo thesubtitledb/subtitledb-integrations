@@ -231,17 +231,19 @@ def main() -> int:
     for fid, tid in sorted(files):
         ha.call("POST", "/api/v1/subtitles/search", {"file_id": fid})
         deadline = time.time() + 90
+        # The other languages may have nothing to offer, so they get less time.
+        others = time.time() + 20
         while True:
             view = next(
                 f
                 for f in ha.call("GET", "/api/v1/titles/%d/subtitles" % tid)["files"]
                 if f["file_id"] == fid
             )
-            # A "wish" is a language still looked for; it says "fetched" too.
-            rows = view["subtitles"]
-            saved = {s["language"]: s for s in rows if s["place"] == "beside"}
-            waiting = [s for s in rows if s["place"] == "wish" and s["state"] == "wanted"]
-            if not waiting or time.time() > deadline:
+            # Not the "wish" rows, languages still looked for: they say "fetched" too.
+            saved = {s["language"]: s for s in view["subtitles"] if s["place"] == "beside"}
+            if all(lang in saved for lang in langs):
+                break
+            if time.time() > (others if langs[0] in saved else deadline):
                 break
             time.sleep(1)
         say(
