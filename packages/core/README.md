@@ -60,12 +60,12 @@ const { results } = await client.search('breaking bad', { lang: 'en' });
 
 The key goes in a request header, and only over https: with a key, an `http://` `apiBase` or `download_url` is refused with `bad_request`. Use it on a server, not in page code, where anyone can read it. A key that is wrong or revoked is refused with `bad_key`, never ignored. Every refusal is a `SubtitleDbError` whose `code` is the API's: `bad_key` on a lookup or download, `key_required` where a key is needed (`search()` throws it before sending anything). An overloaded API answers 503, which is retried after its Retry-After. A download that answers with something other than a subtitle is `download_failed`.
 
-The playback debugger for your own site takes its own debug key, from the Debugger tab at [thesubtitledb.org/developer](https://thesubtitledb.org/developer). It reports startup time, stalls and errors from your viewers.
+The playback debugger for your own site takes its own debug key, from the Debugger tab at [api.thesubtitledb.org/docs](https://api.thesubtitledb.org/docs). It reports startup time, stalls and errors from your viewers.
 
 ## More
 
-- API reference: [thesubtitledb.org/developer](https://thesubtitledb.org/developer)
-- Plugins for Kodi, Stremio, Bazarr, VLC, Jellyfin and Emby: [thesubtitledb.org/developer/integrations](https://thesubtitledb.org/developer/integrations)
+- API reference: [api.thesubtitledb.org/docs](https://api.thesubtitledb.org/docs)
+- Plugins for Kodi, Stremio, Bazarr, VLC, Jellyfin and Emby: [api.thesubtitledb.org/docs/integrations](https://api.thesubtitledb.org/docs/integrations)
 - Discord: [discord.gg/KyaGQ4jNx7](https://discord.gg/KyaGQ4jNx7)
 
 MIT licence.

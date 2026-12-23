@@ -192,7 +192,7 @@ apart. A page's own `clientName` replaces the name on queries, never on download
 
 The debugger reports how video plays on your own site: how long each play takes to
 start, where it stalls, which errors it hits and how much was watched. You read it in
-the [Debugger tab](https://thesubtitledb.org/developer/debugger) of the developer
+the [Debugger tab](https://api.thesubtitledb.org/docs/debugger) of the developer
 portal, which is also where you enroll your domains and get a key. It needs 0.7.0 or
 later.
 
