@@ -679,8 +679,8 @@ function renderTitle(): void {
   b.dir = 'auto';
   b.textContent = `${ti.name}${ti.year ? ` (${ti.year})` : ''}`;
   heroLine(result?.hint ?? {});
-  ($('site') as HTMLAnchorElement).href =
-    `${SITE}/${ti.media_type === 'tv' ? 'tv' : 'movie'}/${ti.imdb}`;
+  // A title page's address changes every month; the site's search opens it by its id.
+  ($('site') as HTMLAnchorElement).href = `${SITE}/search?q=${ti.imdb}`;
   void paintPoster(ti);
   fillLanguages(ti.subtitle_languages ?? null);
   if (isShow(ti)) void renderEps(ti.imdb);
