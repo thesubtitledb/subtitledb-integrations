@@ -14,6 +14,7 @@ which the server sees as /media/edge. It reads the newest file in <log dir>. The
 - a film that starts playing gets SubtitleDB's subtitle saved beside it in the
   library's download language, also when it has subtitles of its own, and the server
   lists it; when that same file is there already, nothing is saved;
+- on Jellyfin that subtitle is in the track list the player is given before it starts;
 - a subtitle saved on play is downloaded once, on both hosts;
 - under the library's perfect-match rule only a subtitle made for that release is
   saved, and nothing is asked when the lookup on play is off, the library has no
@@ -341,6 +342,9 @@ class Edge:
             if setup:
                 setup()
             self.log.mark()
+            # Every Jellyfin player asks for the tracks first. The plugin saves before
+            # the answer, and never while a film plays.
+            self.given = self.tracks_given(item) if self.server.kind == "jellyfin" else None
             self.server.call("POST", "/Sessions/Playing", {
                 "ItemId": item["Id"], "PlaySessionId": session, "PositionTicks": 0,
                 "IsPaused": False, "CanSeek": True, "PlayMethod": "DirectPlay"})
@@ -360,6 +364,13 @@ class Edge:
             except M.Failure as err:
                 print("  could not stop %s: %s" % (session, err))
             reset()
+
+    def tracks_given(self, item):
+        """The subtitle files in the list Jellyfin gives a player before it starts."""
+        info = self.server.call("POST", "/Items/%s/PlaybackInfo" % item["Id"], {}) or {}
+        return [s.get("Path") or "" for source in info.get("MediaSources") or []
+                for s in source.get("MediaStreams") or []
+                if s.get("Type") == "Subtitle" and s.get("IsExternal")]
 
     def new_file(self, key, before, seconds):
         end = time.time() + seconds
@@ -383,13 +394,15 @@ class Edge:
             problems.append("not the bytes the API sent")
         if not any(tag in path.name.lower() for tag in tags):
             problems.append("not named for English")
-        if not self.log.wait_for("started playing, saved SubtitleDB's", 15):
+        if not self.log.wait_for(", saved SubtitleDB's", 15):
             problems.append("no 'saved' line from the lookup")
         # Emby saves by asking the provider for the subtitle again; the plugin hands
         # back the bytes it fetched rather than downloading the file a second time.
         fetched = len(downloads(asked_for(key, since)))
         if fetched != 1:
             problems.append("downloaded %d times" % fetched)
+        if self.given is not None and not any(p.endswith("/" + path.name) for p in self.given):
+            problems.append("not in the list the player was given")
         listed, end = False, time.time() + 60
         while not listed and time.time() < end:
             listed = any((s.get("Path") or "").endswith("/" + path.name)
