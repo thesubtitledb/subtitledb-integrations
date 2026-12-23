@@ -40,7 +40,7 @@ export function manifest(target) {
     version,
     description: '__MSG_appDescription__',
     default_locale: 'en',
-    homepage_url: 'https://thesubtitledb.org/developer/integrations',
+    homepage_url: 'https://api.thesubtitledb.org/docs/integrations',
     icons: { 16: 'icons/16.png', 32: 'icons/32.png', 48: 'icons/48.png', 128: 'icons/128.png' },
     action: {
       default_title: 'TheSubtitleDB',

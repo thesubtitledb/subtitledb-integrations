@@ -34,7 +34,7 @@
     "api",
     "captions"
   ],
-  "homepage": "https://thesubtitledb.org/developer",
+  "homepage": "https://api.thesubtitledb.org/docs",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/thesubtitledb/subtitledb-integrations.git",

@@ -1,7 +1,7 @@
 # TSDb for Jellyfin
 
 TSDb adds SubtitleDB to Jellyfin 10.10 and later as a subtitle provider. The install
-steps are also on the [developer portal](https://thesubtitledb.org/developer/integrations#jellyfin).
+steps are also on the [developer portal](https://api.thesubtitledb.org/docs/integrations#jellyfin).
 
 ## Install
 
