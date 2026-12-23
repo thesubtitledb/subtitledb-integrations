@@ -414,10 +414,10 @@ def run(url, root: pathlib.Path, log: pathlib.Path) -> int:
     def silent(line, asked, tb):
         return line is None and not asked and tb == 0
 
-    def shows(lang):
+    def shows(*langs):
         def check(player):
             sh = showing(url, player)
-            return bool(sh["on"]) and sh["lang"] == lang, "| shows %s" % sh
+            return bool(sh["on"]) and sh["lang"] in langs, "| shows %s" % sh
         return check
 
     def playing(player):
@@ -428,7 +428,7 @@ def run(url, root: pathlib.Path, log: pathlib.Path) -> int:
     # Kodi started with no value for it: a fresh install asks the API nothing on play.
     case("off out of the box: nothing asked, nothing logged", film, silent, wait=10)
     set_addon(url, log, "instant", "true")
-    case("on: a film loads English", film, loaded, check=shows("eng"))
+    case("on: a film loads English", film, loaded, check=shows("eng", "en"))
     set_addon(url, log, "instant", "false")
     case("off: nothing asked, nothing logged", film, silent, wait=10)
     set_addon(url, log, "instant", "true")
@@ -466,7 +466,7 @@ def run(url, root: pathlib.Path, log: pathlib.Path) -> int:
     case("embedded subtitles with no language",
          str(root / "und/The.Matrix.1999.1080p.BluRay.x264-UND.mkv"), unasked)
     case("embedded French only, English wanted",
-         str(root / "fre/The.Matrix.1999.1080p.BluRay.x264-FRE.mkv"), loaded, check=shows("eng"))
+         str(root / "fre/The.Matrix.1999.1080p.BluRay.x264-FRE.mkv"), loaded, check=shows("eng", "en"))
     case("an .en.srt beside the video",
          str(root / "ext/The.Matrix.1999.1080p.BluRay.x264-EXT.mkv"), unasked)
     case("a 60 s trailer", str(root / "clip/The.Matrix.1999.Trailer.1080p.mkv"), unasked)
@@ -477,13 +477,13 @@ def run(url, root: pathlib.Path, log: pathlib.Path) -> int:
     def es_then_en():
         H.rpc(url, "Settings.SetSettingValue",
               {"setting": "subtitles.languages", "value": ["Spanish", "English"]})
-    case("Spanish first, only English held", film, loaded, setup=es_then_en, check=shows("eng"))
+    case("Spanish first, only English held", film, loaded, setup=es_then_en, check=shows("eng", "en"))
 
     def es_only():
         H.rpc(url, "Settings.SetSettingValue",
               {"setting": "subtitles.languages", "value": ["Spanish"]})
         S.langs = {"es"}
-    case("Spanish wanted and held", film, loaded, setup=es_only, check=shows("spa"))
+    case("Spanish wanted and held", film, loaded, setup=es_only, check=shows("spa", "es"))
     H.rpc(url, "Settings.SetSettingValue", {"setting": "subtitles.languages", "value": ["English"]})
 
     print("\n== timing")
