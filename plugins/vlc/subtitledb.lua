@@ -21,10 +21,14 @@
  tested against alongside the Python, C# and TypeScript ones.
 --]]
 
+-- VLC lists its extensions by running each file in a Lua state with no libraries at
+-- all: no string, no ipairs, no setmetatable. So nothing outside a function here may
+-- call anything, or VLC leaves the extension out of the View menu.
+
 SubtitleDb = {}
 local S = SubtitleDb
 
-S.VERSION = "0.3.5"
+S.VERSION = "0.3.6"
 S.API_BASE = "https://api.thesubtitledb.org"
 S.FORMATS = { srt = true, ass = true, ssa = true, sub = true, vtt = true }
 
@@ -149,7 +153,7 @@ end
 
 -- null has to be a value rather than nil, or a key that is present and null and a
 -- key that is absent become the same thing.
-json.null = setmetatable({}, { __tostring = function() return "null" end })
+json.null = {}
 
 parse_value = function(str, pos)
   local c = string.sub(str, pos, pos)
@@ -223,21 +227,31 @@ end
 -- numbers, and this reads the same four things packages/core/src/filename.ts does
 -- and stops there.
 
-local TAGS = {}
-for tag in string.gmatch([[2160p 1080p 1080i 720p 576p 480p 4k uhd bluray blu-ray brrip
-bdrip bdremux remux webrip web-dl webdl web hdtv pdtv dvdrip dvdscr dvd hdrip cam camrip
-telesync telecine workprint r5 vodrip hdcam x264 x265 h264 h265 hevc avc xvid divx vp9 av1
-10bit 8bit hdr hdr10 hdr10plus dovi dv sdr hlg aac aac2 ac3 eac3 dts dtshd truehd atmos flac
-mp3 opus ddp5 ddp dd5 dd commentary proper repack internal limited extended uncut unrated
-remastered directors imax theatrical criterion anniversary multi dual subbed dubbed subs sub
-hardsub raw complete amzn nf netflix dsnp hmax max atvp hulu pcok stan crav ma]], "%S+") do
-  TAGS[tag] = true
-end
+local TAGS = {
+  ["2160p"] = true, ["1080p"] = true, ["1080i"] = true, ["720p"] = true, ["576p"] = true,
+  ["480p"] = true, ["4k"] = true, uhd = true, bluray = true, ["blu-ray"] = true,
+  brrip = true, bdrip = true, bdremux = true, remux = true, webrip = true,
+  ["web-dl"] = true, webdl = true, web = true, hdtv = true, pdtv = true, dvdrip = true,
+  dvdscr = true, dvd = true, hdrip = true, cam = true, camrip = true, telesync = true,
+  telecine = true, workprint = true, r5 = true, vodrip = true, hdcam = true, x264 = true,
+  x265 = true, h264 = true, h265 = true, hevc = true, avc = true, xvid = true, divx = true,
+  vp9 = true, av1 = true, ["10bit"] = true, ["8bit"] = true, hdr = true, hdr10 = true,
+  hdr10plus = true, dovi = true, dv = true, sdr = true, hlg = true, aac = true, aac2 = true,
+  ac3 = true, eac3 = true, dts = true, dtshd = true, truehd = true, atmos = true,
+  flac = true, mp3 = true, opus = true, ddp5 = true, ddp = true, dd5 = true, dd = true,
+  commentary = true, proper = true, repack = true, internal = true, limited = true,
+  extended = true, uncut = true, unrated = true, remastered = true, directors = true,
+  imax = true, theatrical = true, criterion = true, anniversary = true, multi = true,
+  dual = true, subbed = true, dubbed = true, subs = true, sub = true, hardsub = true,
+  raw = true, complete = true, amzn = true, nf = true, netflix = true, dsnp = true,
+  hmax = true, max = true, atvp = true, hulu = true, pcok = true, stan = true, crav = true,
+  ma = true,
+}
 
-local CONTAINERS = {}
-for ext in string.gmatch("mkv mp4 avi m4v mov wmv flv webm mpg mpeg ts m2ts ogv", "%S+") do
-  CONTAINERS[ext] = true
-end
+local CONTAINERS = {
+  mkv = true, mp4 = true, avi = true, m4v = true, mov = true, wmv = true, flv = true,
+  webm = true, mpg = true, mpeg = true, ts = true, m2ts = true, ogv = true,
+}
 
 function S.basename(input)
   if not input or input == "" then return "" end
@@ -494,9 +508,32 @@ function S.score_subtitle(row, hint, opts)
   return score, table.concat(reasons, ", ")
 end
 
+--- A row with under a quarter of its language's median line count is partial: it
+--- covers only the foreign dialogue, and its release name would rank it first.
+S.PARTIAL = 4
+
+--- The median line count per language, over languages with three rows or more.
+local function typical_cues(rows)
+  local by, out = {}, {}
+  for _, row in ipairs(rows) do
+    local cues, language = S.get(row, "cues") or 0, S.get(row, "language") or ""
+    if cues > 0 then
+      by[language] = by[language] or {}
+      table.insert(by[language], cues)
+    end
+  end
+  for language, counts in pairs(by) do
+    if #counts >= 3 then
+      table.sort(counts)
+      out[language] = counts[math.floor(#counts / 2) + 1]
+    end
+  end
+  return out
+end
+
 --- Filter to what VLC can render, then order best first.
 function S.rank(rows, hint, opts)
-  local kept, unrenderable, wrong = {}, 0, 0
+  local usable, kept, unrenderable, wrong = {}, {}, 0, 0
   -- Whatever the caller can render, defaulting to what VLC can. A hard filter,
   -- not a preference: a player handed a format it cannot parse shows an empty
   -- track, which is the most confusing failure a subtitle plugin has.
@@ -512,6 +549,13 @@ function S.rank(rows, hint, opts)
     elseif wrong_episode(row, hint) then
       wrong = wrong + 1
     else
+      usable[#usable + 1] = row
+    end
+  end
+  local typical = typical_cues(usable)
+  for _, row in ipairs(usable) do
+    local cues = S.get(row, "cues") or 0
+    if cues == 0 or cues * S.PARTIAL >= (typical[S.get(row, "language") or ""] or 0) then
       local score, reason = S.score_subtitle(row, hint, opts)
       kept[#kept + 1] = { row = row, score = score, reason = reason,
                           id = S.get(row, "id") or 0 }
@@ -668,13 +712,6 @@ function S.get_json(url)
   return value
 end
 
---- A miss that may be a path the API has no route for: its message, or VLC's empty
---- stream for any 404.
-function S.no_route(err)
-  err = err or ""
-  return string.sub(err, 1, 8) == "no route" or string.sub(err, 1, #S.NO_ANSWER) == S.NO_ANSWER
-end
-
 --- The most rows the API returns for one request. More takes an offset.
 S.PAGE = 100
 --- What a search reads per language when the settings do not say.
@@ -765,19 +802,12 @@ function S.search(hint, opts)
     -- type, else "tv" for an episode. With neither, the untyped path prefers the film.
     local kind = hint.tmdb_type or ((hint.season or hint.episode) and "tv") or nil
     local id = tostring(hint.tmdb_id)
-    local bare = kind == "movie" and "/v1/by-tmdb/" .. id or drill("/v1/by-tmdb/" .. id)
     if kind == "movie" then
       pages, err, title = via("/v1/by-tmdb/movie/" .. id)
     elseif kind == "tv" then
       pages, err, title = via(drill("/v1/by-tmdb/tv/" .. id))
     else
-      pages, err, title = via(bare)
-    end
-    -- An API without the typed paths answers "no route", which VLC may show only as no
-    -- answer: ask the untyped path with ?type= instead. Remove once the typed paths
-    -- are live.
-    if not pages and kind and S.no_route(err) then
-      pages, err, title = via(bare, { { "type", kind } })
+      pages, err, title = via("/v1/by-tmdb/" .. id)
     end
     if pages then tier = "explicit-tmdb" end
   end
@@ -985,12 +1015,24 @@ function show_main()
   dlg:add_button("Help", show_help, 6, 10, 1, 1)
 end
 
-function fill_languages(dropdown, selected, empty_label)
-  dropdown:add_value(empty_label, 1)
-  for i, pair in ipairs(S.LANGUAGES) do
-    dropdown:add_value(pair[2], i + 1)
-    if pair[1] == selected then dropdown:set_value(i + 1) end
+--- Fill a dropdown from { label, id } pairs. VLC shows the first value added and has
+--- no call to select another, so the selected one goes in first.
+local function add_choices(dropdown, choices, selected)
+  for _, choice in ipairs(choices) do
+    if choice[2] == selected then dropdown:add_value(choice[1], choice[2]) end
   end
+  for _, choice in ipairs(choices) do
+    if choice[2] ~= selected then dropdown:add_value(choice[1], choice[2]) end
+  end
+end
+
+function fill_languages(dropdown, selected, empty_label)
+  local choices, id = { { empty_label, 1 } }, 1
+  for i, pair in ipairs(S.LANGUAGES) do
+    choices[i + 1] = { pair[2], i + 1 }
+    if pair[1] == selected then id = i + 1 end
+  end
+  add_choices(dropdown, choices, id)
 end
 
 local function chosen_languages()
@@ -1201,15 +1243,12 @@ function show_config()
 
   dlg:add_label("Save beside the video:", 1, 4, 1, 1)
   widgets.save_next_to_video = dlg:add_dropdown(2, 4, 3, 1)
-  widgets.save_next_to_video:add_value("Yes", 1)
-  widgets.save_next_to_video:add_value("No, keep it with VLC's settings", 2)
-  widgets.save_next_to_video:set_value(config.save_next_to_video and 1 or 2)
+  add_choices(widgets.save_next_to_video,
+    { { "Yes", 1 }, { "No, keep it with VLC's settings", 2 } }, config.save_next_to_video and 1 or 2)
 
   dlg:add_label("Overwrite an existing file:", 1, 5, 1, 1)
   widgets.overwrite = dlg:add_dropdown(2, 5, 3, 1)
-  widgets.overwrite:add_value("No", 1)
-  widgets.overwrite:add_value("Yes", 2)
-  widgets.overwrite:set_value(config.overwrite and 2 or 1)
+  add_choices(widgets.overwrite, { { "No", 1 }, { "Yes", 2 } }, config.overwrite and 2 or 1)
 
   dlg:add_label("Subtitles per language:", 1, 6, 1, 1)
   widgets.per_language = dlg:add_text_input(tostring(S.per_language(config.per_language)), 2, 6, 3, 1)

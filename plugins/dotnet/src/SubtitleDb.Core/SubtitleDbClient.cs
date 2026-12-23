@@ -126,7 +126,7 @@ namespace SubtitleDb.Core
         /// episode means "tv". With neither, the untyped path, kept for existing callers,
         /// prefers the film.
         /// </summary>
-        public async Task<LookupBundle> ByTmdbAsync(
+        public Task<LookupBundle> ByTmdbAsync(
             long tmdb,
             int? season,
             int? episode,
@@ -136,37 +136,14 @@ namespace SubtitleDb.Core
             int offset,
             CancellationToken cancellationToken)
         {
-            var id = tmdb.ToString(CultureInfo.InvariantCulture);
             var type = mediaType ?? (season.HasValue || episode.HasValue ? "tv" : null);
             var drill = type == "movie" ? string.Empty : Drill(season, episode);
-            var bare = "/v1/by-tmdb/" + id + drill;
-            if (type != "movie" && type != "tv")
-            {
-                return await GetAsync<LookupBundle>(bare, PageParameters(language, limit, offset), cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            try
-            {
-                return await GetAsync<LookupBundle>(
-                    "/v1/by-tmdb/" + type + "/" + id + drill,
-                    PageParameters(language, limit, offset),
-                    cancellationToken).ConfigureAwait(false);
-            }
-            catch (SubtitleDbException err) when (NoRoute(err))
-            {
-                // An API without the typed paths answers "no route": ask the untyped path
-                // with ?type= instead. Remove once the typed paths are live.
-                var parameters = PageParameters(language, limit, offset);
-                parameters["type"] = type;
-                return await GetAsync<LookupBundle>(bare, parameters, cancellationToken).ConfigureAwait(false);
-            }
+            var typed = type == "movie" || type == "tv" ? type + "/" : string.Empty;
+            return GetAsync<LookupBundle>(
+                "/v1/by-tmdb/" + typed + tmdb.ToString(CultureInfo.InvariantCulture) + drill,
+                PageParameters(language, limit, offset),
+                cancellationToken);
         }
-
-        /// <summary>A 404 for a path the API has no route for, not an id it has no title for.</summary>
-        private static bool NoRoute(SubtitleDbException err) =>
-            err.Status == HttpStatusCode.NotFound
-            && err.Message.StartsWith("no route", StringComparison.Ordinal);
 
         public Task<LookupBundle> ByImdbAsync(
             string imdb,

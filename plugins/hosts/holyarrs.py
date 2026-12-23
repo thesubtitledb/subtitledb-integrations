@@ -222,45 +222,41 @@ def main() -> int:
             % {k: p.get(k) for k in ("enabled", "running", "error", "last_error")}
         )
 
-    # Every file: an automatic search, then the subtitles HolyArrs saved.
+    # Every file: an automatic search, then the subtitles HolyArrs saved. One file at a
+    # time, since HolyArrs has a plugin make three subtitles at once and leaves the rest
+    # of a search for six hours later.
     missing = ha.call("GET", "/api/v1/subtitles/missing")["missing"]
     files = {(m["file_id"], m["title_id"]) for m in missing}
-    for fid, _ in sorted(files):
+    failed = []
+    for fid, tid in sorted(files):
         ha.call("POST", "/api/v1/subtitles/search", {"file_id": fid})
-    failed, deadline = [], time.time() + 300
-    pending = set(files)
-    while pending and time.time() < deadline:
-        for fid, tid in sorted(pending):
+        deadline = time.time() + 90
+        # The other languages may have nothing to offer, so they get less time.
+        others = time.time() + 20
+        while True:
             view = next(
                 f
                 for f in ha.call("GET", "/api/v1/titles/%d/subtitles" % tid)["files"]
                 if f["file_id"] == fid
             )
-            saved = {s["language"]: s for s in view["subtitles"] if s.get("origin") == "fetched"}
-            if langs[0] in saved:
-                pending.discard((fid, tid))
-                say(
-                    "file %d %s: %s"
-                    % (
-                        fid,
-                        view["relative_path"],
-                        {
-                            lang: (v.get("origin"), v.get("made"), v.get("score"))
-                            for lang, v in saved.items()
-                        },
-                    )
-                )
-        if pending:
-            time.sleep(5)
-    for fid, _ in pending:
-        failed.append("file %d: no %s subtitle saved" % (fid, langs[0]))
+            # Not the "wish" rows, languages still looked for: they say "fetched" too.
+            saved = {s["language"]: s for s in view["subtitles"] if s["place"] == "beside"}
+            if all(lang in saved for lang in langs):
+                break
+            if time.time() > (others if langs[0] in saved else deadline):
+                break
+            time.sleep(1)
+        say(
+            "file %d %s: %s"
+            % (
+                fid,
+                view["relative_path"],
+                {lang: (s.get("site"), s.get("score")) for lang, s in saved.items()},
+            )
+        )
+        if saved.get(langs[0], {}).get("site") != "SubtitleDB":
+            failed.append("file %d: no %s subtitle from SubtitleDB" % (fid, langs[0]))
     # On disk, beside each video: the first language's file, with a whole film's lines.
-    # HolyArrs records a fetch a moment before the file is written.
-    for _ in range(18):
-        short = on_disk(args, langs[0], quiet=True)
-        if not short:
-            break
-        time.sleep(5)
     failed += on_disk(args, langs[0], quiet=False)
     for f in failed:
         say("FAIL", f)

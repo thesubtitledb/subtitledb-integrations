@@ -127,10 +127,11 @@ namespace SubtitleDb.Tests
                 "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=eng", video);
             var ffmpeg = new Ffmpeg("ffmpeg", "ffprobe");
 
-            // Only the start of the track is read. ffmpeg writes in chunks, so a few cues
-            // past the limit can arrive with the last one before it is stopped.
+            // Only the start of the track is read. How many cues past the limit arrive before
+            // ffmpeg is stopped depends on the machine; the next test has the stop itself.
             var head = SubtitleDoc.Parse(await ffmpeg.SubtitleAsync(video, new ProbeStream { Index = 2 }, Syncer.ReferenceCues, Syncer.ReferenceSeconds, CancellationToken.None), "srt");
-            Assert.InRange(head.Cues.Count, Syncer.ReferenceCues, Syncer.ReferenceCues + 10);
+            Assert.True(head.Cues.Count >= Syncer.ReferenceCues, head.Cues.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Assert.All(head.Cues, c => Assert.InRange(c.Start, 0, Syncer.ReferenceSeconds));
             Assert.True(cues.Count > 150, cues.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
             var late = Encoding.UTF8.GetBytes(Srts(cues, 3.2));
@@ -143,6 +144,20 @@ namespace SubtitleDb.Tests
             Assert.InRange(synced.Cues[10].Start - cues[10].Start, -0.05, 0.05);
             Assert.InRange(synced.Cues[150].Start - cues[150].Start, -0.05, 0.05);
             Assert.DoesNotContain("(syncing)", Encoding.UTF8.GetString(outcome.Bytes!), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task Ffmpeg_is_stopped_once_there_is_enough()
+        {
+            // Silence without end: only the stop ends it, or the minute runs out and this throws.
+            using var minute = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            var output = await Ffmpeg.RunAsync(
+                "ffmpeg",
+                new[] { "-nostdin", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-f", "s16le", "-" },
+                minute.Token,
+                o => o.Length > 100000);
+
+            Assert.True(output.Length > 100000);
         }
 
         [Fact]

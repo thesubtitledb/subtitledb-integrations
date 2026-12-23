@@ -17,6 +17,11 @@ HolyArrs scores a plugin site's subtitles at 45 at most and uses them only when 
 subtitle from one of its own sites passes, so SubtitleDB fills the gaps the other
 sites leave. **Choose a subtitle** lists every SubtitleDB file it offers.
 
+HolyArrs has all plugin sites together make at most three subtitles at once in automatic
+searches, a limit meant for plugins that transcribe. The rest of a large search waits for
+a later one, six hours on, so a big library fills in over several searches. A file picked
+under **Choose a subtitle** is never held back.
+
 ## What it does
 
 For each search HolyArrs sends the title, year, season, episode, TMDB and IMDb ids,

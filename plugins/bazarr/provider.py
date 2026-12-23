@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 #: This provider's release, sent in the User-Agent. build.py names the zip and the
 #: bazarr-v tag after it. The shared client has its own version, which is not this one.
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 
 #: What Bazarr can use. The API never converts, so this is a hard filter.
 FORMATS = ["srt", "ass", "ssa", "vtt", "sub"]

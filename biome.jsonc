@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.11/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   // useIgnoreFile is off deliberately: biome resolves it relative to this config and
   // the excludes below are explicit, so `biome ci .` behaves the same from any cwd.
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": false },

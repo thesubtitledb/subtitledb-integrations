@@ -66,7 +66,8 @@ jobs:
   # not the others fails in one of the jobs below rather than in somebody's player.
 
   python:
-    runs-on: ubuntu-latest
+    # The last image setup-python has a 3.9 for.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
@@ -200,7 +201,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: plugins/holyarrs/go.mod
           cache-dependency-path: plugins/holyarrs/go.sum

@@ -154,12 +154,43 @@ func score(s sub, h hint, langs []string) (float64, string) {
 	return total, strings.Join(reasons, ", ")
 }
 
-// rank drops formats HolyArrs cannot save and other episodes' rows, then orders the
-// rest best first; the id breaks ties so one query always answers the same.
-func rank(subs []sub, h hint, langs, formats []string) []candidate {
-	var out []candidate
+// partial: a row with under a quarter of its language's median lines covers only the
+// foreign parts.
+const partial = 4
+
+// typicalCues is the median line count per language, over languages with three
+// rows or more; fewer rows say too little.
+func typicalCues(subs []sub) map[string]int {
+	by := map[string][]int{}
 	for _, s := range subs {
-		if !contains(formats, strings.ToLower(s.Format)) || wrongEpisode(s, h) {
+		if s.Cues > 0 {
+			by[s.Language] = append(by[s.Language], s.Cues)
+		}
+	}
+	out := map[string]int{}
+	for lang, n := range by {
+		if len(n) >= 3 {
+			sort.Ints(n)
+			out[lang] = n[len(n)/2]
+		}
+	}
+	return out
+}
+
+// rank drops formats HolyArrs cannot save, other episodes' rows and partial files,
+// then orders the rest best first; the id breaks ties so one query always answers the
+// same.
+func rank(subs []sub, h hint, langs, formats []string) []candidate {
+	var usable []sub
+	for _, s := range subs {
+		if contains(formats, strings.ToLower(s.Format)) && !wrongEpisode(s, h) {
+			usable = append(usable, s)
+		}
+	}
+	typical := typicalCues(usable)
+	var out []candidate
+	for _, s := range usable {
+		if s.Cues > 0 && s.Cues*partial < typical[s.Language] {
 			continue
 		}
 		sc, why := score(s, h, langs)

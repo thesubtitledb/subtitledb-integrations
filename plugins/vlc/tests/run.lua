@@ -343,25 +343,6 @@ test("the tmdb rung takes the typed path", function()
   ok(asked[3]:find("/v1/by-tmdb/603?", 1, true) ~= nil, "no type took a typed path")
 end)
 
-test("the tmdb rung falls back to the untyped path while the typed one has no route", function()
-  local asked = {}
-  local saved = S.fetch
-  S.fetch = function(url)
-    asked[#asked + 1] = url
-    if url:find("/v1/by-tmdb/tv/", 1, true) then
-      return '{"error":"not_found","message":"no route for GET /v1/by-tmdb/tv/1396"}'
-    end
-    return '{"title":{},"subtitles":{"items":[{"id":3,"language":"en","format":"srt","cues":900}]}}'
-  end
-  local found, _, info = S.search({ tmdb_id = 1396, season = 2, episode = 3 }, { languages = { "en" } })
-  S.fetch = saved
-  equal(#found, 1)
-  equal(info.tier, "explicit-tmdb")
-  equal(#asked, 2)
-  ok(asked[2]:find("/v1/by-tmdb/1396/season/2/episode/3?", 1, true) ~= nil, "no untyped retry")
-  ok(asked[2]:find("type=tv", 1, true) ~= nil, "the retry lost the type")
-end)
-
 test("a title missing on the typed path is not asked again", function()
   local asked = {}
   local saved = S.fetch
@@ -673,8 +654,9 @@ local function fake_vlc(uri)
   function Widget:get_text() return self.text end
   function Widget:clear() self.values = {} end
   function Widget:add_value(label, id) self.values[#self.values + 1] = { label = label, id = id } end
-  function Widget:set_value(value) self.value = value end
-  function Widget:get_value() return self.value or 1 end
+  -- Only the calls VLC's own widgets have, so a call to one it lacks fails here too.
+  -- A dropdown starts on the first value added, and only the user moves it.
+  function Widget:get_value() return self.picked or (self.values[1] and self.values[1].id) or -1 end
   function Widget:get_selection() return self.selection end
   local function add(kind)
     return function(_, text)
@@ -802,6 +784,65 @@ window_test("an address off the API's hosts is not asked at all", function()
   download_selected()
   equal(#state.asked, before, "the address was fetched")
   equal(state.message(), "Not a SubtitleDB address: https://evil.example/5.srt")
+end)
+
+window_test("the window opens on the languages in the settings", function()
+  local state = fake_vlc("file:///tv/Show.S01E01.mkv")
+  local saved_open = state.vlc.io.open
+  state.vlc.io.open = function(path, mode)
+    if mode == "wb" then return saved_open(path, mode) end
+    local text = "language=fr\nlanguage2=pb\nsave_next_to_video=false\noverwrite=true\n"
+    return { read = function() return text end, close = function() end }
+  end
+  vlc = state.vlc
+  activate()
+  local function first(nth) return state.find("dropdown", nth).values[1].label end
+  equal(first(1), "French")
+  equal(first(2), "Portuguese (Brazil)")
+  equal(first(3), "None")
+  equal(#state.find("dropdown", 1).values, #S.LANGUAGES + 1, "a language is missing or listed twice")
+  show_config()
+  equal(first(1), "French")
+  equal(first(4), "No, keep it with VLC's settings")
+  equal(first(5), "Yes")
+end)
+
+window_test("a language picked in the window is the one searched", function()
+  local state = fake_vlc("file:///tv/Show.S01E01.mkv")
+  vlc = state.vlc
+  state.asked = {}
+  S.fetch = serving(state.asked, SUBTITLE)
+  activate()
+  local dropdown = state.find("dropdown", 1)
+  for _, value in ipairs(dropdown.values) do
+    if value.label == "German" then dropdown.picked = value.id end
+  end
+  search_this_file()
+  ok(state.asked[1]:find("lang=de", 1, true) ~= nil, "asked " .. state.asked[1])
+end)
+
+test("VLC's scan can read it, in a Lua state with no libraries", function()
+  -- To list the extension, VLC runs the file and calls descriptor() in a state it
+  -- opened no libraries in (ScanLuaCallback, modules/lua/extension.c). Strings lose
+  -- their methods here too, as they have none there.
+  local env = {}
+  local source = read_file(here .. "/../subtitledb.lua")
+  local chunk
+  if setfenv then
+    chunk = setfenv(assert(loadstring(source, "@subtitledb.lua")), env)
+  else
+    chunk = assert(load(source, "@subtitledb.lua", "t", env))
+  end
+  local meta = getmetatable("")
+  local methods = meta.__index
+  meta.__index = nil
+  local loaded, err = pcall(chunk)
+  local described, d
+  if loaded then described, d = pcall(env.descriptor) end
+  meta.__index = methods
+  ok(loaded, "the file fails to load: " .. tostring(err))
+  ok(described, "descriptor() fails: " .. tostring(d))
+  equal(type(d) == "table" and d.title, "SubtitleDB")
 end)
 
 test("it stays inside the Lua VLC actually embeds", function()

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -137,16 +136,14 @@ func pick(subs []sub, a ask, langs, holy []string) []offer {
 		h.season, h.episode = &a.Season, &a.Episode
 	}
 	ranked := rank(subs, h, langs, saves)
-	typical := typicalCues(ranked)
 	each := max(1, min(perLang, maxOffers/len(langs)))
 	count := map[string]int{}
 	out := []offer{}
 	for _, c := range ranked {
 		s := c.sub
 		i := indexOf(langs, s.Language)
-		// A file with no lines would be saved as an empty track, and one with a
-		// fraction of the usual lines covers only the foreign parts.
-		if i < 0 || s.Cues <= 0 || s.Cues*partial < typical[s.Language] || count[s.Language] >= each || len(out) >= maxOffers {
+		// A file with no lines would be saved as an empty track.
+		if i < 0 || s.Cues <= 0 || count[s.Language] >= each || len(out) >= maxOffers {
 			continue
 		}
 		key := strings.ToLower(s.Format) + "|" + s.DownloadURL
@@ -155,28 +152,6 @@ func pick(subs []sub, a ask, langs, holy []string) []offer {
 		}
 		count[s.Language]++
 		out = append(out, offer{Key: key, Language: holy[i], HearingImpaired: s.HearingImpaired, Format: strings.ToLower(s.Format)})
-	}
-	return out
-}
-
-// partial: a row with under a quarter of its language's median lines is partial.
-const partial = 4
-
-// typicalCues is the median line count per language, over languages with three
-// rows or more; fewer rows say too little.
-func typicalCues(ranked []candidate) map[string]int {
-	by := map[string][]int{}
-	for _, c := range ranked {
-		if c.sub.Cues > 0 {
-			by[c.sub.Language] = append(by[c.sub.Language], c.sub.Cues)
-		}
-	}
-	out := map[string]int{}
-	for lang, n := range by {
-		if len(n) >= 3 {
-			sort.Ints(n)
-			out[lang] = n[len(n)/2]
-		}
 	}
 	return out
 }

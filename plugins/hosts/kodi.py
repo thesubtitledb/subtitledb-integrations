@@ -60,8 +60,8 @@ STARTED = "lookup on play started"
 ON_PLAY = "on play: "
 LOADED = re.compile(r"^loaded (\S+), (.+?), for ")
 #: The subtitle language Kodi asks for until told otherwise, as its settings and its
-#: player name it.
-DEFAULT_LANGUAGE = ("English", "eng")
+#: player name it: Kodi 21 and before answer "eng", 22 answers "en".
+DEFAULT_LANGUAGE = ("English", ("eng", "en"))
 
 
 def by_library(sample: media.Sample) -> tuple[str, ...]:
@@ -206,7 +206,7 @@ def check_instant(url, player, video, sample, log, tiers, seen, subs, seconds=90
         showing = rpc(url, "Player.GetProperties", {
             "playerid": player, "properties": ["subtitleenabled", "currentsubtitle"]})
         current = showing.get("currentsubtitle") or {}
-        if showing.get("subtitleenabled") and current.get("language") == DEFAULT_LANGUAGE[1]:
+        if showing.get("subtitleenabled") and current.get("language") in DEFAULT_LANGUAGE[1]:
             print("  Kodi shows %s" % current)
             return
         time.sleep(1)
