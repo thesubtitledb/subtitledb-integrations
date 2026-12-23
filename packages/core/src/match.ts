@@ -73,6 +73,8 @@ export interface MatchResult {
    * rather than shown: the wrong episode's lines are worse than no lines.
    */
   wrongEpisode: number;
+  /** Subtitles dropped as partial: under a quarter of the usual lines for their language. */
+  partial: number;
 }
 
 /** Everything ranking needs. No client, because ranking issues no requests. */
@@ -245,6 +247,27 @@ function wrongEpisode(s: BundleSubtitle, hint: MediaHint): boolean {
   return s.season !== hint.season || s.episode !== hint.episode;
 }
 
+/** A row with under a quarter of its language's median line count is partial. */
+const PARTIAL = 4;
+
+/** The median line count per language, over languages with three rows or more. */
+function typicalCues(subs: BundleSubtitle[]): Map<string, number> {
+  const by = new Map<string, number[]>();
+  for (const s of subs) {
+    if (!(s.cues > 0)) continue;
+    const cues = by.get(s.language);
+    if (cues) cues.push(s.cues);
+    else by.set(s.language, [s.cues]);
+  }
+  const typical = new Map<string, number>();
+  for (const [language, cues] of by) {
+    if (cues.length < 3) continue;
+    cues.sort((a, b) => a - b);
+    typical.set(language, cues[Math.floor(cues.length / 2)] as number);
+  }
+  return typical;
+}
+
 /**
  * Filter, score and order. Ties break on the id, so two runs of the same query agree
  * on the order.
@@ -252,7 +275,7 @@ function wrongEpisode(s: BundleSubtitle, hint: MediaHint): boolean {
 export function rank(
   subs: BundleSubtitle[],
   opts: RankOptions,
-): { candidates: Candidate[]; dropped: number; wrong: number } {
+): { candidates: Candidate[]; dropped: number; wrong: number; partial: number } {
   const renderable = opts.formats ? new Set(opts.formats.map((f) => f.toLowerCase())) : null;
   const playable = renderable ? subs.filter((s) => renderable.has(s.format.toLowerCase())) : subs;
   const dropped = subs.length - playable.length;
@@ -260,8 +283,16 @@ export function rank(
   // The wrong episode is not a worse match, it is the wrong file: showing it is how
   // a viewer ends up watching episode 14 with episode 15's lines. So it is a filter,
   // the same as a format the player cannot parse.
-  const usable = playable.filter((s) => !wrongEpisode(s, opts.hint));
-  const wrong = playable.length - usable.length;
+  const ofEpisode = playable.filter((s) => !wrongEpisode(s, opts.hint));
+  const wrong = playable.length - ofEpisode.length;
+
+  // A file with a fraction of the usual lines covers only the foreign dialogue, and a
+  // release name like the video's would otherwise rank it first.
+  const typical = typicalCues(ofEpisode);
+  const usable = ofEpisode.filter(
+    (s) => !(s.cues > 0 && s.cues * PARTIAL < (typical.get(s.language) ?? 0)),
+  );
+  const partial = ofEpisode.length - usable.length;
 
   const candidates = usable
     .map((subtitle) => {
@@ -271,7 +302,7 @@ export function rank(
     .sort((a, b) => b.score - a.score || a.subtitle.id - b.subtitle.id)
     .slice(0, opts.limit ?? DEFAULT_LIMIT);
 
-  return { candidates, dropped, wrong };
+  return { candidates, dropped, wrong, partial };
 }
 
 /**
@@ -365,8 +396,8 @@ export async function findSubtitles(input: MatchOptions): Promise<MatchResult> {
     subs: BundleSubtitle[],
     tier: MatchTier,
   ): MatchResult => {
-    const { candidates, dropped, wrong } = rank(subs, keep);
-    return { title, candidates, tier, unrenderable: dropped, wrongEpisode: wrong };
+    const { candidates, dropped, wrong, partial } = rank(subs, keep);
+    return { title, candidates, tier, unrenderable: dropped, wrongEpisode: wrong, partial };
   };
 
   // The drill shared by every verb on every rung. A series narrows to exactly

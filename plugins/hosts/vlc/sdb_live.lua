@@ -56,7 +56,9 @@ local function open_file(path, mode)
 end
 
 -- The window. Widgets keep what the extension puts in them, and the buttons keep
--- their callbacks so the script can press them.
+-- their callbacks so the script can press them. A widget has only the calls VLC's own
+-- have, so the extension cannot lean on one VLC lacks: what the user picks in a
+-- dropdown is its picked field, and before that it holds the first value added.
 local Widget = {}
 Widget.__index = Widget
 
@@ -67,8 +69,7 @@ end
 function Widget:get_text() return self.text end
 function Widget:set_text(text) self.text = text end
 function Widget:add_value(label, id) self.values[#self.values + 1] = { id = id, label = label } end
-function Widget:set_value(id) self.value = id end
-function Widget:get_value() return self.value or (self.values[1] and self.values[1].id) end
+function Widget:get_value() return self.picked or (self.values[1] and self.values[1].id) or -1 end
 function Widget:clear() self.values = {} end
 function Widget:get_selection() return self.selection end
 function Widget:get_checked() return self.checked end
@@ -147,7 +148,7 @@ local function choose_language(code)
   local dropdown = window.dropdowns[1]
   for _, value in ipairs(dropdown and dropdown.values or {}) do
     if value.label == name then
-      dropdown:set_value(value.id)
+      dropdown.picked = value.id
       return name
     end
   end
@@ -288,7 +289,7 @@ local function run()
 
   -- Any language, which once asked the API nothing at all and said "no answer".
   if expect ~= "nothing" then
-    window.dropdowns[1]:set_value(1)
+    window.dropdowns[1].picked = 1
     local list = search()
     if not list then return false end
     if #list.values == 0 then

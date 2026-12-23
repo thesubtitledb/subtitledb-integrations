@@ -249,6 +249,7 @@ export class SubtitleSession {
       tier: 'manual',
       unrenderable: 0,
       wrongEpisode: 0,
+      partial: 0,
     };
 
     if (!isResolvable(hint)) return empty;

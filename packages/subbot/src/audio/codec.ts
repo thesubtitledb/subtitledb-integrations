@@ -4,17 +4,7 @@
  * record (AudioSpecificConfig, OpusHead, the FLAC STREAMINFO block) where one exists.
  */
 export type CodecKind =
-  | 'aac'
-  | 'opus'
-  | 'flac'
-  | 'mp3'
-  | 'vorbis'
-  | 'ac3'
-  | 'eac3'
-  | 'alac'
-  | 'pcm'
-  | 'dts'
-  | 'unknown';
+  'aac' | 'opus' | 'flac' | 'mp3' | 'vorbis' | 'ac3' | 'eac3' | 'alac' | 'pcm' | 'dts' | 'unknown';
 
 export interface AudioCodec {
   kind: CodecKind;

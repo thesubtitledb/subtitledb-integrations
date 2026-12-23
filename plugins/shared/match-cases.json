@@ -1,8 +1,8 @@
 {
   "_": [
-    "One set of cases, read by all five test suites: TypeScript, Python, C# and Lua.",
+    "One set of cases, read by every test suite: TypeScript, Python, C#, Lua and Go.",
     "",
-    "Five plugins in four languages have to agree on which subtitle is the right one.",
+    "Every plugin, in five languages, has to agree on which subtitle is the right one.",
     "Nothing enforces that except this file: each suite loads it and asserts the same",
     "answers, so a rule changed in one language fails the others' CI job rather than",
     "quietly giving Kodi users a different pick from Jellyfin users.",
@@ -202,6 +202,34 @@
         { "id": 3, "language": "en", "format": "srt", "cues": 900 }
       ],
       "expect_order": [3, 7]
+    },
+    {
+      "why": "a file with under a quarter of the usual lines covers only the foreign dialogue, whatever its name",
+      "options": {
+        "languages": ["en"],
+        "formats": ["srt"],
+        "title": "Four Lions",
+        "release": "Four.Lions.2010.1080p.BluRay.x264-GRP"
+      },
+      "subtitles": [
+        { "id": 1, "language": "en", "format": "srt", "cues": 31, "release_name": "Four.Lions.2010.1080p.BluRay.x264-GRP" },
+        { "id": 2, "language": "en", "format": "srt", "cues": 1605 },
+        { "id": 3, "language": "en", "format": "srt", "cues": 1544 },
+        { "id": 4, "language": "en", "format": "srt", "cues": 386 }
+      ],
+      "expect_order": [2, 3, 4]
+    },
+    {
+      "why": "two rows say too little to call either one partial, and each language is counted alone",
+      "options": { "languages": ["en", "fr"], "formats": ["srt"] },
+      "subtitles": [
+        { "id": 1, "language": "en", "format": "srt", "cues": 1600 },
+        { "id": 2, "language": "en", "format": "srt", "cues": 1500 },
+        { "id": 3, "language": "en", "format": "srt", "cues": 1400 },
+        { "id": 4, "language": "fr", "format": "srt", "cues": 36 },
+        { "id": 5, "language": "fr", "format": "srt", "cues": 1500 }
+      ],
+      "expect_order": [1, 2, 3, 4, 5]
     }
   ]
 }

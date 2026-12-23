@@ -127,26 +127,6 @@ namespace SubtitleDb.Tests
         }
 
         [Fact]
-        public async Task TheTmdbRungFallsBackToTheUntypedPathWhileTheTypedOneHasNoRoute()
-        {
-            var handler = new StubHandler()
-                .On("by-tmdb/tv/", "{\"error\":\"not_found\",\"message\":\"no route for GET /v1/by-tmdb/tv/1396\"}", HttpStatusCode.NotFound)
-                .On("by-tmdb/1396", Movie(SrtRow));
-
-            var result = await Finder.FindAsync(
-                Client(handler),
-                new Hint { TmdbId = 1396, Season = 2, Episode = 3 },
-                Options(),
-                CancellationToken.None);
-
-            Assert.Equal(MatchTier.ExplicitTmdb, result.Tier);
-            Assert.Equal(2, handler.Calls.Count);
-            Assert.StartsWith("https://api.example.test/v1/by-tmdb/tv/1396/season/2/episode/3?", handler.Calls[0]);
-            Assert.StartsWith("https://api.example.test/v1/by-tmdb/1396/season/2/episode/3?", handler.Calls[1]);
-            Assert.Contains("type=tv", handler.Calls[1]);
-        }
-
-        [Fact]
         public async Task AMissingTitleOnTheTypedPathIsNotRetried()
         {
             var handler = new StubHandler()

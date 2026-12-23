@@ -35,8 +35,9 @@ Open it from View > SubtitleDB while something is playing.
 
 A subtitle recorded against the playing release ranks first, then earlier languages
 before later ones, then files with cues before files without. Subtitles for another
-episode, or in a format VLC cannot read, are left out. Downloads come only from
-SubtitleDB's own addresses, and a web page or an empty file is refused.
+episode, in a format VLC cannot read, or with under a quarter of the usual line count for
+their language, which cover only the foreign dialogue, are left out. Downloads come only
+from SubtitleDB's own addresses, and a web page or an empty file is refused.
 
 ## Settings
 
@@ -58,8 +59,9 @@ tests/get-lua.sh && tests/.lua/bin/lua tests/run.lua
 ```
 
 `get-lua.sh` builds Lua 5.4 into `tests/.lua`. VLC embeds Lua 5.1 or 5.2, so `run.lua`
-also fails on anything in the source that only 5.4 understands. The tests load the
-extension without VLC, and [plugins/hosts](../hosts/README.md) runs it inside VLC 3.
+also fails on anything in the source that only 5.4 understands, and on anything outside a
+function that needs a library, since VLC lists its extensions in a Lua state with none.
+The tests load the extension without VLC, and [plugins/hosts](../hosts/README.md) runs it inside VLC 3.
 
 ## License
 

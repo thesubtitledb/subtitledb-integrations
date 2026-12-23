@@ -101,4 +101,5 @@ export const EMPTY_RESULT: ResolveResult = Object.freeze({
   tier: 'manual',
   unrenderable: 0,
   wrongEpisode: 0,
+  partial: 0,
 }) as ResolveResult;
