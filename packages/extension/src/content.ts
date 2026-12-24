@@ -6,20 +6,27 @@
  *
  * Injecting twice is harmless: the second run finds the first instance and stops.
  */
+import type { Cue } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
+import { align, MATCHED, together } from './align.js';
 import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
 import { Overlay } from './overlay.js';
 import {
+  DEFAULT_DUAL,
   DEFAULT_SETTINGS,
   DEFAULT_STYLE,
+  type Dual,
   type FrameScan,
+  KEY_DUAL,
   KEY_SETTINGS,
   KEY_STYLE,
   type Loaded,
   type LoadRequest,
+  readDual,
   readSettings,
   readStyle,
+  type SecondRequest,
   type Settings,
   STYLE_LIMITS,
   type Style,
@@ -32,10 +39,17 @@ export interface ContentApi {
   offset(ms: number): Loaded | null;
   hide(hidden: boolean): Loaded | null;
   clear(): void;
+  /** Put a second subtitle with the one on screen, timed to it. */
+  loadSecond(req: SecondRequest): Loaded | null;
+  /** How well these cues can be timed to the subtitle on screen, 0 to 1; see align.ts. */
+  timing(cues: Cue[]): number;
+  offsetSecond(ms: number): Loaded | null;
+  hideSecond(hidden: boolean): Loaded | null;
+  clearSecond(): Loaded | null;
   /** The video behind an id, for the AI script injected beside this one. */
   element(vid: number): HTMLVideoElement | null;
   flash(vid: number): void;
-  /** The text on screen now. For tests. */
+  /** The text on screen now, top to bottom, a slash between two subtitles. For tests. */
   showing(): string;
   /** True while the control bar is showing. For tests. */
   barShown(): boolean;
@@ -53,15 +67,22 @@ function create(): ContentApi {
   let next = 1;
   let style: Style = DEFAULT_STYLE;
   let settings: Settings = DEFAULT_SETTINGS;
+  let dual: Dual = DEFAULT_DUAL;
   let overlay: Overlay | null = null;
   let loaded: Loaded | null = null;
+  let cues: Cue[] = [];
+  /** The second subtitle as its file has it, to time again when the first one changes. */
+  let second: SecondRequest | null = null;
+  let timed: Cue[] = [];
 
   chrome.storage.sync
-    .get([KEY_STYLE, KEY_SETTINGS])
+    .get([KEY_STYLE, KEY_SETTINGS, KEY_DUAL])
     .then((got) => {
       style = readStyle(got[KEY_STYLE]);
       settings = readSettings(got[KEY_SETTINGS]);
+      dual = readDual(got[KEY_DUAL]);
       overlay?.setStyle(style);
+      overlay?.setDual(dual);
       overlay?.setRemoveHi(settings.hi === 'remove');
     })
     .catch(() => {});
@@ -70,6 +91,10 @@ function create(): ContentApi {
     if (changes[KEY_STYLE]) {
       style = readStyle(changes[KEY_STYLE].newValue);
       overlay?.setStyle(style);
+    }
+    if (changes[KEY_DUAL]) {
+      dual = readDual(changes[KEY_DUAL].newValue);
+      overlay?.setDual(dual);
     }
     if (changes[KEY_SETTINGS]) {
       settings = readSettings(changes[KEY_SETTINGS].newValue);
@@ -91,6 +116,9 @@ function create(): ContentApi {
     overlay?.destroy();
     overlay = null;
     loaded = null;
+    second = null;
+    cues = [];
+    timed = [];
   };
 
   const state = (): Loaded | null => (loaded && overlay ? { ...loaded } : null);
@@ -107,6 +135,41 @@ function create(): ContentApi {
     loaded.hidden = hidden;
     overlay.setHidden(hidden);
     return state();
+  };
+
+  const syncSecond = () => {
+    const s = loaded?.second;
+    overlay?.setSecond(s ? timed : [], s?.offsetMs ?? 0, s?.hidden ?? false);
+    return state();
+  };
+
+  const loadSecond = (req: SecondRequest) => {
+    if (!loaded || !overlay || loaded.vid !== req.vid) return null;
+    second = req;
+    const got = align(cues, req.cues);
+    timed = together(cues, got.cues);
+    loaded.second = {
+      label: req.label,
+      language: req.language,
+      id: req.id,
+      count: req.cues.length,
+      offsetMs: 0,
+      hidden: false,
+      timed: got.score >= MATCHED,
+    };
+    return syncSecond();
+  };
+
+  const hideSecond = (hidden: boolean) => {
+    if (loaded?.second) loaded.second.hidden = hidden;
+    return syncSecond();
+  };
+
+  /** Over or under the first, from the bar; saved, as resize() is. */
+  const swap = () => {
+    dual = { ...dual, place: dual.place === 'below' ? 'above' : 'below' };
+    overlay?.setDual(dual);
+    void chrome.storage.sync.set({ [KEY_DUAL]: dual }).catch(() => {});
   };
 
   /** Text size from the bar: saved like the popup saves it, so every frame follows. */
@@ -161,7 +224,17 @@ function create(): ContentApi {
       const video = byId.get(req.vid)?.deref();
       if (!video?.isConnected) return null;
       globalThis.__tsdbAi?.stop();
+      // Another file for the same video keeps the second subtitle, timed to the new one.
+      // One found under another title is another film's, and goes.
+      const same =
+        !second?.id ||
+        !loaded?.hint ||
+        !req.hint ||
+        JSON.stringify(loaded.hint) === JSON.stringify(req.hint);
+      const kept =
+        loaded?.vid === req.vid && second?.language !== req.language && same ? second : null;
       clear();
+      cues = req.cues;
       loaded = {
         vid: req.vid,
         label: req.label,
@@ -170,9 +243,12 @@ function create(): ContentApi {
         count: req.cues.length,
         offsetMs: 0,
         hidden: false,
+        ...(req.hint ? { hint: req.hint } : {}),
+        second: null,
       };
       overlay = new Overlay(video, req.cues, {
         style,
+        dual,
         language: req.language,
         removeHi: settings.hi === 'remove',
         bar: settings.bar ? req.bar : null,
@@ -183,14 +259,35 @@ function create(): ContentApi {
           size: resize,
           hide: () => hide(!loaded?.hidden),
           remove: clear,
+          swap,
+          hideSecond: () => hideSecond(!loaded?.second?.hidden),
+          // Netflix's player stops with an error when its video is seeked from outside.
+          ...(/(^|\.)netflix\.com$/.test(location.hostname)
+            ? {}
+            : { repeat: () => overlay?.repeat() }),
         },
       });
-      return state();
+      return kept ? loadSecond(kept) : state();
     },
 
     offset,
     hide,
     clear,
+    loadSecond,
+    hideSecond,
+    timing: (c) => align(cues, c).score,
+
+    offsetSecond(ms) {
+      if (loaded?.second) loaded.second.offsetMs = Math.round(ms);
+      return syncSecond();
+    },
+
+    clearSecond() {
+      second = null;
+      timed = [];
+      if (loaded) loaded.second = null;
+      return syncSecond();
+    },
 
     element(vid) {
       const v = byId.get(vid)?.deref();

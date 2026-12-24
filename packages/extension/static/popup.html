@@ -55,6 +55,35 @@
       <button type="button" dir="ltr" data-shift="1000" data-i18n-title="now.later1">+1</button>
       <button class="link" type="button" id="nowReset" data-i18n="now.reset" hidden>Reset</button>
     </fieldset>
+    <div class="now2" id="add2">
+      <label class="row"><span data-i18n="dual.add">Second language</span><select id="lang2"></select></label>
+      <label class="round file2" data-i18n-title="dual.file">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5M3.5 13v2.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V13"/></svg>
+        <span class="sr" data-i18n="dual.file">Load a second file</span><input type="file" id="file2" accept=".srt,.vtt,.ass,.ssa,.txt">
+      </label>
+    </div>
+    <p class="now2-s" id="state2" role="status" hidden></p>
+    <div class="now2 on" id="now2" hidden>
+      <div class="now-h">
+        <span class="dot two" aria-hidden="true"></span>
+        <div class="now-t"><b id="label2"></b><small id="meta2"></small></div>
+        <button class="round" type="button" id="hide2" aria-pressed="false" data-i18n-label="dual.hide">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6Z"/><circle cx="10" cy="10" r="2.5"/></svg>
+        </button>
+        <button class="round" type="button" id="remove2" data-i18n-label="dual.remove">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>
+        </button>
+      </div>
+      <fieldset class="sync">
+        <legend class="sr" data-i18n="now.sync">Sync</legend>
+        <button type="button" dir="ltr" data-shift2="-1000" data-i18n-title="now.earlier1">-1</button>
+        <button type="button" dir="ltr" data-shift2="-100" data-i18n-title="now.earlier01">-0.1</button>
+        <output id="offset2" dir="ltr">0 s</output>
+        <button type="button" dir="ltr" data-shift2="100" data-i18n-title="now.later01">+0.1</button>
+        <button type="button" dir="ltr" data-shift2="1000" data-i18n-title="now.later1">+1</button>
+        <button class="link" type="button" id="reset2" data-i18n="now.reset" hidden>Reset</button>
+      </fieldset>
+    </div>
   </section>
 
   <section class="videos" id="videos" hidden>
@@ -93,6 +122,11 @@
   </section>
 
   <section class="results" id="results" hidden>
+    <fieldset class="seg slots" id="slots" hidden>
+      <legend class="sr" data-i18n="dual.pick">Choose a file for</legend>
+      <label><input type="radio" name="slot" value="first" checked><span data-i18n="dual.first">First subtitle</span></label>
+      <label><input type="radio" name="slot" value="second"><span data-i18n="dual.title">Second subtitle</span></label>
+    </fieldset>
     <div class="rhead">
       <span class="caption" id="rcount"></span>
       <label class="langpick"><span class="sr" data-i18n="res.lang">Subtitle language</span><select id="lang"></select></label>
@@ -127,7 +161,7 @@
 </main>
 
 <section class="page" id="look" hidden>
-  <div class="preview" id="lkPreview" aria-hidden="true"><span id="lkSample" data-i18n="style.sample"></span></div>
+  <div class="preview" id="lkPreview" aria-hidden="true"><span id="lkSample" data-i18n="style.sample"></span><span id="lkSample2" data-i18n="style.sample2"></span></div>
   <fieldset class="chips presets" id="presets">
     <legend class="sr" data-i18n="style.presets">Presets</legend>
     <button type="button" aria-pressed="false" data-preset="classic" data-i18n="preset.classic">Classic</button>
@@ -168,6 +202,20 @@
     <label class="row stack slide"><span><span data-i18n="style.box">Background opacity</span><output id="lkBoxOut"></output></span><input type="range" id="lkBox" min="0" max="1" step="0.05"></label>
     <label class="row stack slide"><span><span data-i18n="style.bottom">Height</span><output id="lkBottomOut"></output></span><input type="range" id="lkBottom" min="2" max="40" step="1"></label>
   </div>
+  <h2 class="caption" data-i18n="dual.title">Second subtitle</h2>
+  <div class="tile list form">
+    <label class="row"><span data-i18n="place.title">Position</span>
+      <select id="lkPlace">
+        <option value="below" data-i18n="place.below">Below the first</option>
+        <option value="above" data-i18n="place.above">Above the first</option>
+        <option value="top" data-i18n="place.top">Top of the video</option>
+      </select>
+    </label>
+    <label class="row stack slide"><span><span data-i18n="style.size">Size</span><output id="lkSize2Out"></output></span><input type="range" id="lkSize2" min="0.5" max="1.2" step="0.05"></label>
+    <fieldset class="row swatches" id="lkColors2"><legend data-i18n="style.color">Text colour</legend></fieldset>
+    <label class="row"><span data-i18n="dual.blur">Blur until pointed at</span><input type="checkbox" class="switch" id="lkBlur"></label>
+  </div>
+  <p class="note" data-i18n="dual.blurNote"></p>
   <button class="btn ghost wide" type="button" id="lkReset" data-i18n="style.reset">Reset</button>
 </section>
 

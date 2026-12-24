@@ -78,6 +78,8 @@ export async function openPopup(context: BrowserContext, url: string | number): 
         }, url);
   expect(popup.tabId, `a tab for ${url}`).toBeGreaterThan(0);
   await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html?tab=${popup.tabId}`);
+  // Before this its buttons do nothing yet, and nothing it shows can be pressed.
+  await expect(popup.locator('#boot')).toBeHidden({ timeout: 20_000 });
   return popup;
 }
 
@@ -116,3 +118,21 @@ export const SRT = {
     '1\n00:00:00,000 --> 00:00:30,000\n<i>Hello</i> from a file\n\n2\n00:00:31,000 --> 00:00:32,000\nSecond\n',
   ),
 };
+
+/**
+ * A button in the bar over the video. The bar lives in a closed shadow root, which
+ * no selector reaches, so it is found in the accessibility tree and clicked where
+ * it is drawn.
+ */
+export async function barButton(page: Page, name: string): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('Accessibility.enable');
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  const node = nodes.find((n) => n.role?.value === 'button' && n.name?.value === name);
+  expect(node, `a bar button named ${name}`).toBeTruthy();
+  const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: node?.backendDOMNodeId });
+  const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = model.content;
+  await page.mouse.click((x1 + x3) / 2, (y1 + y3) / 2);
+  await cdp.detach();
+}
