@@ -26,6 +26,7 @@ import type {
   IdentifiedText,
   ResolvedTranscribe,
   TranscribeRequest,
+  TranscribeState,
 } from '@subtitledb/core';
 import {
   agreement,
@@ -37,6 +38,7 @@ import {
 import {
   audioCtxFor,
   DEFAULT_VAD_URL,
+  MODEL_BYTES,
   MODELS,
   modelUrl,
   type Quality,
@@ -66,7 +68,14 @@ import {
 } from './schedule.js';
 import { cuesToVtt } from './vtt.js';
 import { running, takeWarm, warmUp } from './warm.js';
-import { type AsrAssets, AsrWorker, AudioWorker, type Spawn, spawnFrom } from './workers.js';
+import {
+  type Ask,
+  type AsrAssets,
+  AsrWorker,
+  AudioWorker,
+  type Spawn,
+  spawnFrom,
+} from './workers.js';
 
 export interface RunDeps {
   /** The worker script, on the CDN. */
@@ -83,15 +92,7 @@ export interface RunDeps {
   keepTrack?: boolean;
 }
 
-export type SubbotState =
-  | { state: 'warm'; model: boolean }
-  | { state: 'loading'; step: 'engine' | 'model' | 'audio'; loaded: number; total: number }
-  | { state: 'listening' }
-  | { state: 'live'; covered: number; duration: number; language: string | null }
-  | { state: 'paused' }
-  | { state: 'complete'; cues: number }
-  | { state: 'identified'; identified: Identified }
-  | { state: 'error'; error: Error };
+export type SubbotState = TranscribeState;
 
 /** The fields of the resolved config this engine reads beyond the core ones. */
 interface Config {
@@ -120,6 +121,8 @@ function assetsFor(model: string, base: string | undefined, deps: RunDeps): AsrA
   };
 }
 
+/** What is wrong with the sound itself. Another way to ask for it brings the same. */
+const UNPLAYABLE = ['unsupported_codec', 'no_webcodecs'];
 /** A live window far from where a seek went is finished when no more work than this is left. */
 const RESTART_MS = 1500;
 /** A seek this soon after the last one is the bar being dragged: where it rests counts. */
@@ -219,7 +222,13 @@ export class Subbot {
     live: Promise.resolve(),
     quality: Promise.resolve(),
   };
+  private plan: Plan | null = null;
   private audio: AudioWorker | null = null;
+  /** The one that is being opened. */
+  private opening: AudioWorker | null = null;
+  /** Whether the page makes the requests for it, as the player does. */
+  private through = false;
+  private switching: Promise<void> | null = null;
   private live: AsrWorker | null = null;
   private pool: AsrWorker[] = [];
   private readonly liveModel: string;
@@ -238,11 +247,11 @@ export class Subbot {
   private paused = false;
   private failure: Error | null = null;
   private readonly sleepers = new Set<() => void>();
-  private unhook: (() => void) | null = null;
   /** Milliseconds the live tier takes per second of audio. 0 until its first window is done. */
   private rate = 0;
   private firstCueAt: number | null = null;
   private readonly startedAt = performance.now();
+  /** What has come in of what, by file. */
   private readonly loaded: Record<string, [number, number]> = {};
   private asked = 0;
   /** The lookup in the air, if any. A run that finishes waits for it. */
@@ -263,6 +272,8 @@ export class Subbot {
     this.spawn = deps.spawn ?? spawnFrom(deps.workerUrl);
     const tiers = tiersFor(this.cfg);
     this.liveModel = tiers.live;
+    // Known before it begins to come in, or the share told would fall back when it does.
+    this.loaded.model = [0, MODEL_BYTES[tiers.live] ?? 0];
     // A machine too small for a pool gets the live tier alone, which then covers the file
     // itself and is what completion waits for.
     const { hardwareConcurrency, deviceMemory } = navigator as {
@@ -412,6 +423,8 @@ export class Subbot {
       l += a;
       t += b;
     }
+    // Of a model given by its address nobody knows the size until it comes.
+    if (Object.values(this.loaded).some(([, b]) => !b)) t = 0;
     const step = what === 'wasm' ? 'engine' : 'model';
     this.emit({ state: 'loading', step, loaded: l, total: t });
     this.renderer.status('Downloading', t > 0 ? Math.min(0.99, l / t) : 0);
@@ -449,11 +462,10 @@ export class Subbot {
   private stop(): void {
     this.stopped = true;
     this.wake();
-    this.unhook?.();
-    this.unhook = null;
     this.live?.terminate();
     for (const w of this.pool) w.terminate();
     this.pool = [];
+    this.opening?.terminate();
     this.audio?.terminate();
     this.media.removeEventListener('seeking', this.onSeek);
   }
@@ -492,44 +504,46 @@ export class Subbot {
   };
 
   private async openAudio(): Promise<void> {
-    const plan = planFor(this.media, this.req.player, this.cfg.source);
-    const lang = this.cfg.language === 'auto' ? undefined : this.cfg.language;
-    const tryPlan = async (p: Plan): Promise<void> => {
-      const audio = new AudioWorker(this.spawn, (e) => this.fail(e));
-      this.audio = audio;
-      this.unhook = p.hook ? p.hook((bytes, init, start) => audio.feed(bytes, init, start)) : null;
-      try {
-        await audio.open(p.spec, lang);
-      } catch (e) {
-        audio.terminate();
-        this.unhook?.();
-        this.unhook = null;
-        if (p.fallback && !this.stopped) {
-          await tryPlan(p.fallback);
-          return;
-        }
-        throw e;
-      }
-    };
+    this.plan = planFor(this.media, this.req.player, this.cfg.source);
     this.emit({ state: 'loading', step: 'audio', loaded: 0, total: 1 });
-    await tryPlan(plan);
-    const opened = this.audio?.opened;
-    const d = opened?.duration || this.media.duration;
-    this.duration = Number.isFinite(d) && d > 0 ? d : 0;
+    await this.open().catch((e: SubbotError) => this.byPlayer(e));
+  }
+
+  /** Opens the audio, asked for `by` the page or by the worker itself, in place of what was open. */
+  private async open(by?: Ask): Promise<void> {
+    const lang = this.cfg.language === 'auto' ? undefined : this.cfg.language;
+    const audio = new AudioWorker(this.spawn, (e) => this.fail(e), by);
+    this.opening = audio;
+    const { duration } = await audio.open((this.plan as Plan).spec, lang);
+    this.opening = null;
+    this.audio?.terminate();
+    this.audio = audio;
+    const d = duration || this.media.duration;
+    this.duration ||= Number.isFinite(d) && d > 0 ? d : 0;
+  }
+
+  /**
+   * The host may answer the player alone, for a header it sends, a cookie or the page's
+   * address, and some let anybody have the playlist and not what it names. Opens the audio
+   * the player's way after `e`, or throws what went wrong.
+   */
+  private async byPlayer(e: SubbotError): Promise<void> {
+    const { ask } = this.plan as Plan;
+    if (!ask || this.through || this.stopped || UNPLAYABLE.includes(e.code)) throw e;
+    // Both tiers may have been refused.
+    this.switching ??= this.open(ask).finally(() => {
+      this.switching = null;
+    });
+    await this.switching.catch((again: SubbotError) => {
+      if (again.message === e.message) throw e;
+      throw new SubbotError(`${e.message}; through the player: ${again.message}`, again.code);
+    });
+    this.through = true;
   }
 
   /** The end of the file, or of time while nobody has said. */
   private get end(): number {
     return this.duration || Number.POSITIVE_INFINITY;
-  }
-
-  private audioUntil(t: number): number {
-    const a = this.audio;
-    if (!a?.opened) return t;
-    if (a.opened.random) return this.end;
-    const iv = new Intervals();
-    for (const [x, y] of a.coverage) iv.add(x, y);
-    return iv.until(t);
   }
 
   /**
@@ -598,7 +612,6 @@ export class Subbot {
     const w = nextWindow(
       this.media.currentTime,
       this.taken(tier),
-      (t) => this.audioUntil(t),
       this.duration,
       { ...plan, size: Math.min(plan.size, 2 * afford + 2) },
       // With no quality tier the live worker fills the rest of the file itself.
@@ -618,7 +631,6 @@ export class Subbot {
     let seeks = this.seeks;
     const w = this.pick(tier);
     if (!w || this.stopped) return null;
-    const cold = !worker.up;
     const audio = this.audio as AudioWorker;
     const unwanted = new AbortController();
     /** Whether the viewer has gone where something else comes first, whatever this one waits for. */
@@ -634,42 +646,54 @@ export class Subbot {
       unwanted.abort();
       return true;
     };
-    // Read while the model loads, so the first line waits for the slower of the two.
+    /** Waits for `p`, or until the viewer is where something else comes first: false then. */
+    const still = async (p: Promise<unknown>, passed = () => false): Promise<boolean> => {
+      let done = false;
+      const end = p.then(() => {
+        done = true;
+      });
+      end.catch(() => {});
+      while (!done) {
+        await Promise.race([end, this.sleep(1000)]);
+        if ((await gone()) || passed()) return false;
+      }
+      return true;
+    };
+    // Read and listened to while the model comes in: a first line waits for that alone.
     const read = audio.read(w.t0, w.t1, unwanted.signal);
-    let got: Awaited<typeof read> | undefined;
-    const both = Promise.all([read, worker.ready]).then(([r]) => {
-      got = r;
-    });
-    both.catch(() => {});
-    while (!got) {
-      await Promise.race([both, this.sleep(1000)]);
-      if (await gone()) return this.cutNext(tier, worker);
-    }
-    // Watched on while the model came in, past what was read for then.
-    const now = this.media.currentTime;
-    if (cold && tier === 'live' && now > w.t1 - LEAST && now < this.end - LEAST)
-      return this.cutNext(tier, worker);
-    const { t0, pcm } = got;
+    if (!(await still(Promise.all([read, worker.ears])))) return this.cutNext(tier, worker);
+    const { t0, pcm } = await read;
     // A file that does not say how long it is ends where nothing more comes.
-    if (!pcm.length && !this.duration && audio.opened?.random) {
+    if (!pcm.length && !this.duration) {
       this.duration = Math.max(SEAM, w.t0);
       return null;
     }
     const len = pcm.length / RATE;
-    const spans = (await worker.listen(pcm, t0)) ?? [[t0, t0 + len]];
-    if (await gone()) return this.cutNext(tier, worker);
-    const { afford } = w;
+    const listen = worker.listen(pcm, t0);
+    if (!(await still(listen))) return this.cutNext(tier, worker);
+    const spans = (await listen) ?? [[t0, t0 + len]];
     let from = w.at ?? w.t0;
-    if (cold && now > from && now < w.t1) from = now;
-    const c = phrase(
-      spans.map(([a, b]) => [a - t0, b - t0]),
-      len,
-      {
-        at: from - t0,
-        last: w.last === true,
-        ...(afford < LIVE.size / 2 ? { soon: afford } : {}),
-      },
-    );
+    const cut = () =>
+      phrase(
+        spans.map(([a, b]) => [a - t0, b - t0]),
+        len,
+        {
+          at: from - t0,
+          last: w.last === true,
+          ...(w.afford < LIVE.size / 2 ? { soon: w.afford } : {}),
+        },
+      );
+    let c = cut();
+    if (c && c.to > c.from && !worker.up) {
+      // Watched on while the model comes in: past what was read for then, or into it.
+      const now = () => this.media.currentTime;
+      const passed = () => now() > w.t1 - LEAST && now() < this.end - LEAST;
+      if (!(await still(worker.ready, passed))) return this.cutNext(tier, worker);
+      if (now() > from && now() < w.t1) {
+        from = now();
+        c = cut();
+      }
+    }
     if (!c) return this.take({ tier, t0: from, t1: w.t1, heard: null });
     const at = t0 + c.from;
     if (c.to === c.from) return this.take({ tier, t0: from, t1: at, heard: null });
@@ -755,6 +779,7 @@ export class Subbot {
     let failed = 0;
     while (!this.stopped && !this.complete()) {
       const worker = next();
+      const { audio } = this;
       if (tier === 'quality' && worker.dead) return;
       try {
         // Its window is picked when it can start on it: the viewer moves while it loads.
@@ -763,12 +788,18 @@ export class Subbot {
         if (job) await this.work(worker, job);
         else await this.sleep(400);
         failed = 0;
-      } catch (e) {
+      } catch (err) {
         // Stopped by a seek, with another worker in its place, or by the end of the run.
-        if (this.stopped || worker.dead) continue;
+        if (this.stopped || worker.dead || this.audio !== audio) continue;
+        let e = err as SubbotError;
+        if (!failed && e.code === 'audio_unreadable') {
+          const still = await this.byPlayer(e).catch((x: SubbotError) => x);
+          if (!still) continue;
+          e = still;
+        }
         if (++failed > (this.covered.spans.length ? TRIES : FIRST_TRIES)) {
-          if (tier === 'quality') return this.poolLost(worker, e as Error);
-          return this.fail(e as Error);
+          if (tier === 'quality') return this.poolLost(worker, e);
+          return this.fail(e);
         }
         const wait = Math.min(30_000, 500 * 2 ** failed);
         const from = performance.now();
@@ -787,16 +818,19 @@ export class Subbot {
     const last = this.qualityModel ? this.qualityCovered : this.covered;
     if (this.duration && (tier === 'quality' || !this.qualityModel))
       this.audio?.trim(last.gaps(0, this.duration).map(([a, b]) => [a - 1, b + 1]));
-    // A window that was in flight when captions went off: kept, but not reported.
-    if (this.paused) return;
-    // How far to the complete file: what `complete()` waits for.
+    // A window that was in flight when captions went off is kept, but not reported. Nor is
+    // the silence found while the model comes in: what is shown then is the download.
+    if (this.paused || !this.live?.up) return;
+    const by = this.qualityModel ? [this.covered, this.qualityCovered] : [this.covered];
+    // How far to the complete file: over it once, and again with the larger model.
     if (this.duration) {
-      const done = (this.qualityModel ? this.qualityCovered : this.covered).total();
+      const done = by.reduce((n, one) => n + one.total(), 0) / by.length;
       this.renderer.status('Transcribing', Math.min(0.99, done / this.duration));
     }
     this.emit({
       state: 'live',
       covered: this.covered.total(),
+      heard: by.map(({ spans }) => spans.map(([a, b]) => [a, b])),
       duration: this.duration,
       language: this.language,
     });
@@ -808,7 +842,8 @@ export class Subbot {
     if (!model) return;
     const ahead = () => {
       const t = this.media.currentTime;
-      return this.covered.until(t) >= Math.min(t + POOL_LEAD, this.end - 0.5);
+      // A silent opening is covered before the small model is in, which goes first.
+      return this.live?.up && this.covered.until(t) >= Math.min(t + POOL_LEAD, this.end - 0.5);
     };
     while (!this.stopped && !ahead()) await this.sleep(250);
     const loops: Array<Promise<void>> = [];

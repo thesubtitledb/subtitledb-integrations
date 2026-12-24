@@ -77,7 +77,17 @@ export type TranscribeState =
   | { state: 'warm'; model: boolean }
   | { state: 'loading'; step: 'engine' | 'model' | 'audio'; loaded: number; total: number }
   | { state: 'listening' }
-  | { state: 'live'; covered: number; duration: number; language: string | null }
+  /**
+   * `covered` is seconds. `heard` is which ones, as `[from, to]` pairs in order, and then
+   * those the bigger model has been over as well. One list alone: that takes no part here.
+   */
+  | {
+      state: 'live';
+      covered: number;
+      heard: Array<Array<[number, number]>>;
+      duration: number;
+      language: string | null;
+    }
   /** The viewer turned captions off in the browser's menu; picking the row again resumes. */
   | { state: 'paused' }
   | { state: 'complete'; cues: number }

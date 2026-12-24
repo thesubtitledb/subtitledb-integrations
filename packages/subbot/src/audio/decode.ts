@@ -118,6 +118,41 @@ function planes(d: AudioDataLike): Float32Array[] {
   return out;
 }
 
+/**
+ * Frames that start further apart than this do not follow on one another, in seconds. How
+ * long a frame says it is tells nothing: in an MP4 the one before a hole is as long as that.
+ */
+const HOLE = 0.5;
+
+/** Frames that follow on one another in one format, which is what a decoder takes. */
+export function runs(chunks: EncodedChunk[]): EncodedChunk[][] {
+  const out: EncodedChunk[][] = [];
+  let prev: EncodedChunk | undefined;
+  for (const c of chunks) {
+    const on = prev && c.codec === prev.codec && Math.abs(c.ts - prev.ts) < HOLE;
+    if (on) out[out.length - 1]?.push(c);
+    else out.push([c]);
+    prev = c;
+  }
+  return out;
+}
+
+export interface Pcm {
+  t0: number;
+  pcm: Int16Array;
+}
+
+/** Pieces put where their times say, with silence between them. */
+export function joined(all: Pcm[], from: number): Pcm {
+  const parts = all.filter((p) => p.pcm.length);
+  const [first] = parts;
+  if (!first || parts.length === 1) return first ?? { t0: from, pcm: new Int16Array(0) };
+  const at = (p: Pcm) => Math.max(0, Math.round((p.t0 - first.t0) * RATE));
+  const pcm = new Int16Array(Math.max(...parts.map((p) => at(p) + p.pcm.length)));
+  for (const p of parts) pcm.set(p.pcm, at(p));
+  return { t0: first.t0, pcm };
+}
+
 export class PcmDecoder {
   private decoder: AudioDecoderLike | null = null;
   private outputs: Array<{ ts: number; mono: Float32Array; rate: number }> = [];
@@ -151,7 +186,7 @@ export class PcmDecoder {
    * Decode a run of frames. Returns 16 kHz mono starting at the first frame's time.
    * `from` trims the lead-in: samples before it are dropped.
    */
-  async decode(chunks: EncodedChunk[], from: number): Promise<{ t0: number; pcm: Int16Array }> {
+  async decode(chunks: EncodedChunk[], from: number): Promise<Pcm> {
     if (chunks.length === 0) return { t0: from, pcm: new Int16Array(0) };
     const dec = this.open();
     this.outputs = [];

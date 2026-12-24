@@ -91,11 +91,17 @@ async function report(): Promise<Report> {
  * music, and the first line is on the track before it is due rather than within a
  * fixed time.
  */
-async function run(player: string, warm: boolean, at?: number) {
+async function run(player: string, warm: boolean, at?: number, key?: string) {
   type Page = {
-    __subbot: { mount: (p: string) => Promise<void>; select: (at?: number) => Promise<void> };
+    __subbot: {
+      mount: (p: string, src?: string, key?: string) => Promise<void>;
+      select: (at?: number) => Promise<void>;
+    };
   };
-  await page.evaluate(async (p) => (window as unknown as Page).__subbot.mount(p), player);
+  await page.evaluate(
+    async ([p, k]) => (window as unknown as Page).__subbot.mount(p as string, undefined, k),
+    [player, key],
+  );
   // The row is in the menu and the engine warms behind it. A viewer takes a moment to
   // reach the row; this waits for the warm-up to report, which on a warm run means the
   // model is already in memory when the select comes.
@@ -165,6 +171,33 @@ test('hls.js, reading the playlist', async () => {
   // Opus in fMP4: Playwright's Chromium carries no AAC decoder.
   await run('hlsjs', true, 17);
 });
+
+/**
+ * The page has its player send a key with every request, and the host answers nobody
+ * without it, for hls.js nobody who wants a segment. The worker is refused, so the page
+ * asks for everything the way the player does: the whole minute comes, not only what the
+ * player loads from here on.
+ */
+for (const [player, guarded] of [
+  ['hlsjs', /\/hls-opus\/seg/],
+  ['dashjs', /\/dash-opus\//],
+  ['shaka', /\/(hls|dash)-opus\//],
+] as const)
+  test(`${player}, from a host that answers the player alone`, async () => {
+    let refused = 0;
+    await page.route(guarded, (r) => {
+      if (r.request().headers()['x-key'] === 'film') return r.continue();
+      refused++;
+      return r.fulfill({ status: 403, headers: CORS, body: 'no key' });
+    });
+    try {
+      await run(player, true, 17, 'film');
+      expect(refused).toBeGreaterThan(0);
+      console.log(`${player}: refused ${refused} time(s)`);
+    } finally {
+      await page.unrouteAll();
+    }
+  });
 
 type Driver = {
   __subbot: {

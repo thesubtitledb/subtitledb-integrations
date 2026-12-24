@@ -112,6 +112,15 @@ describe('a stream', () => {
     expect(a.every((c) => c.data.buffer.byteLength === c.data.length)).toBe(true);
   });
 
+  it('refused says so, and does not read the page it was sent instead', async () => {
+    // What a script feeds the element cannot be fetched at all, and that alone says nothing.
+    const fed = openUrl('blob:https://x.test/1', undefined, () => Promise.reject(new TypeError()));
+    await expect(fed).rejects.toThrow('transcribe.source');
+    const fetchFn = (async () => new Response('Forbidden', { status: 403 })) as typeof fetch;
+    for (const url of ['https://x.test/a.m3u8', 'https://x.test/a.mpd'])
+      await expect(openUrl(url, undefined, fetchFn)).rejects.toThrow(`${url} answered 403`);
+  });
+
   it('asks for no more of a window nobody waits for', async () => {
     const { fetchFn, log } = server();
     const src = await openUrl('https://x.test/hls-fmp4/index.m3u8', undefined, fetchFn);

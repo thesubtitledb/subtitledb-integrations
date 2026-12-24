@@ -8,6 +8,9 @@
  */
 import { AAC_RATES, type AudioCodec, aacConfig, type EncodedChunk } from './codec.js';
 
+/** The 33 bits a time has, in seconds: it starts at zero again after a day. */
+export const TURN = 2 ** 33 / 90000;
+
 interface Pes {
   pts: number | null;
   parts: Uint8Array[];
@@ -15,6 +18,8 @@ interface Pes {
 
 export class TsDemuxer {
   codec: AudioCodec | null = null;
+  /** The earliest time the sound or the picture has in here, in seconds. */
+  first: number | null = null;
   private pmtPid = -1;
   private audioPid = -1;
   private streamType = 0;
@@ -51,15 +56,14 @@ export class TsDemuxer {
 
       if (pid === 0) this.pat(payload, start);
       else if (pid === this.pmtPid) this.pmt(payload, start);
-      else if (pid === this.audioPid) {
+      else {
+        const pes = start ? this.pesHeader(payload) : null;
+        const id = payload[3] ?? 0;
+        if (pes && (pid === this.audioPid || (id >= 0xc0 && id < 0xf0))) this.note(pes.pts);
+        if (pid !== this.audioPid) continue;
         if (start) {
           this.flush(out);
-          this.pes = { pts: null, parts: [] };
-          const pes = this.pesHeader(payload);
-          if (pes) {
-            this.pes.pts = pes.pts;
-            this.pes.parts.push(payload.subarray(pes.body));
-          }
+          this.pes = { pts: pes?.pts ?? null, parts: pes ? [payload.subarray(pes.body)] : [] };
         } else this.pes?.parts.push(payload);
       }
     }
@@ -72,6 +76,29 @@ export class TsDemuxer {
     const out: EncodedChunk[] = [];
     this.flush(out);
     return out;
+  }
+
+  /**
+   * A segment without packets: bare AAC frames after a tag, as HLS has its sound on its
+   * own. The times start at zero. Null when it is something else.
+   */
+  bare(u8: Uint8Array): EncodedChunk[] | null {
+    let p = 0;
+    // ID3, whose length is in four times seven bits.
+    while (u8[p] === 0x49 && u8[p + 1] === 0x44 && u8[p + 2] === 0x33)
+      p += 10 + [6, 7, 8, 9].reduce((n, i) => (n << 7) | (u8[p + i] ?? 0), 0);
+    if (u8[p] !== 0xff || ((u8[p + 1] ?? 0) & 0xf6) !== 0xf0) return null;
+    const out: EncodedChunk[] = [];
+    this.adts(u8.subarray(p), 0, out);
+    return out;
+  }
+
+  /** Across the turn of the clock the larger time is the earlier one. */
+  private note(pts: number | null): void {
+    if (pts === null) return;
+    const t = pts / 90000;
+    const by = t - (this.first ?? t + 1);
+    if (by - TURN * Math.round(by / TURN) < 0) this.first = t;
   }
 
   private section(payload: Uint8Array, start: boolean): Uint8Array | null {

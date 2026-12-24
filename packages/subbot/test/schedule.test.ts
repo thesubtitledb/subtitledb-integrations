@@ -45,56 +45,47 @@ describe('Intervals', () => {
 });
 
 describe('nextWindow', () => {
-  const audio = (t: number) => t + 100;
-
   it('starts a little before the playhead, for the line being said there', () => {
-    expect(nextWindow(10, taken(), audio, 600, LIVE)).toEqual({
+    expect(nextWindow(10, taken(), 600, LIVE)).toEqual({
       t0: 10 - BACK,
       t1: 10 + LIVE.size,
       at: 10,
     });
     // Not into what is covered, and not before the file.
-    expect(nextWindow(10, taken([0, 9.5]), audio, 600, LIVE)?.t0).toBe(9.5);
-    expect(nextWindow(0.5, taken(), audio, 600, LIVE)?.t0).toBe(0);
-    expect(nextWindow(0, taken(), audio, 600, LIVE)).toEqual({ t0: 0, t1: LIVE.size });
+    expect(nextWindow(10, taken([0, 9.5]), 600, LIVE)?.t0).toBe(9.5);
+    expect(nextWindow(0.5, taken(), 600, LIVE)?.t0).toBe(0);
+    expect(nextWindow(0, taken(), 600, LIVE)).toEqual({ t0: 0, t1: LIVE.size });
   });
 
   it('goes on where the last one was cut, with no lead limit', () => {
-    expect(nextWindow(10, taken([8, 14.3]), audio, 600, LIVE)).toEqual({
+    expect(nextWindow(10, taken([8, 14.3]), 600, LIVE)).toEqual({
       t0: 14.3,
       t1: 14.3 + LIVE.size,
     });
-    expect(nextWindow(10, taken([8, 400]), audio, 600, LIVE)?.t0).toBe(400);
-    expect(nextWindow(10, taken([8, 600]), audio, 600, LIVE)).toBeNull();
-    expect(nextWindow(10, taken([8, 40]), audio, 600, { ...LIVE, lead: 30 })).toBeNull();
+    expect(nextWindow(10, taken([8, 400]), 600, LIVE)?.t0).toBe(400);
+    expect(nextWindow(10, taken([8, 600]), 600, LIVE)).toBeNull();
+    expect(nextWindow(10, taken([8, 40]), 600, { ...LIVE, lead: 30 })).toBeNull();
   });
 
-  it('is bounded by the decoded audio, the file and what comes next', () => {
-    expect(nextWindow(10, taken([0, 10]), (t) => t + 2, 600, LIVE)).toEqual({ t0: 10, t1: 12 });
-    expect(nextWindow(10, taken([0, 10]), (t) => t + 0.2, 600, LIVE)).toBeNull();
-    expect(nextWindow(598, taken([0, 598]), audio, 600, LIVE)).toEqual({
+  it('is bounded by the file and what comes next', () => {
+    expect(nextWindow(598, taken([0, 598]), 600, LIVE)).toEqual({
       t0: 598,
       t1: 600,
       last: true,
     });
-    expect(nextWindow(10, taken([0, 10], [13, 40]), audio, 600, LIVE)).toEqual({
+    expect(nextWindow(10, taken([0, 10], [13, 40]), 600, LIVE)).toEqual({
       t0: 10,
       t1: 13,
       last: true,
-    });
-    // Only the audio from the playhead on has been decoded, as in a live stream.
-    expect(nextWindow(10, taken(), (t) => (t >= 10 ? 60 : t), 600, LIVE)).toEqual({
-      t0: 10,
-      t1: 10 + LIVE.size,
     });
   });
 
   it('fills what is behind the playhead last, and only when told to', () => {
     const done = taken([100, 600]);
-    expect(nextWindow(100, done, audio, 600, QUALITY)).toBeNull();
-    expect(nextWindow(100, done, audio, 600, QUALITY, true)).toEqual({ t0: 0, t1: QUALITY.size });
-    expect(nextWindow(100, taken([100, 130]), audio, 600, QUALITY, true)?.t0).toBe(130);
-    expect(nextWindow(100, taken([0, 600]), audio, 600, QUALITY, true)).toBeNull();
+    expect(nextWindow(100, done, 600, QUALITY)).toBeNull();
+    expect(nextWindow(100, done, 600, QUALITY, true)).toEqual({ t0: 0, t1: QUALITY.size });
+    expect(nextWindow(100, taken([100, 130]), 600, QUALITY, true)?.t0).toBe(130);
+    expect(nextWindow(100, taken([0, 600]), 600, QUALITY, true)).toBeNull();
   });
 });
 

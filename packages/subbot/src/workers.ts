@@ -9,7 +9,16 @@
  * is never found relative to the blob; its URL is passed in and the bytes fetched
  * by hand.
  */
-import type { AsrOptions, FromAsr, FromAudio, SourceSpec, ToAsr, ToAudio } from './asr/protocol.js';
+import type {
+  Answer,
+  AsrOptions,
+  FromAsr,
+  FromAudio,
+  SourceSpec,
+  ToAsr,
+  ToAudio,
+  Wanted,
+} from './asr/protocol.js';
 import type { AudioCodec } from './audio/codec.js';
 import type { Segment } from './cues.js';
 import { SubbotError } from './errors.js';
@@ -172,6 +181,8 @@ export interface Done {
 export class AsrWorker {
   private client: Client<ToAsr, FromAsr>;
   readonly ready: Promise<void>;
+  /** It can tell where somebody speaks, well before the model is in. */
+  readonly ears: Promise<void>;
   private rejectReady: ((e: Error) => void) | null = null;
   private loading: boolean;
   busy: { t0: number; t1: number; started: number } | null = null;
@@ -214,6 +225,15 @@ export class AsrWorker {
     // Observed through work(), not here: a worker stopped before it was ready must not
     // be an unhandled rejection.
     this.ready.catch(() => {});
+    const listening = new Promise<void>((resolve) => {
+      const off = this.client.on((m) => {
+        if (m.type !== 'listening') return;
+        off();
+        resolve();
+      });
+    });
+    this.ears = Promise.race([listening, this.ready]);
+    this.ears.catch(() => {});
     this.client.post({ type: 'init', role: 'asr', ...assets, load });
   }
 
@@ -279,30 +299,40 @@ export interface Opened {
   duration: number;
   codec: AudioCodec;
   container: string;
-  random: boolean;
 }
 
-/** The audio reader. */
+/** A request made in the page: `[start, end)` of `url`, or all of it. */
+export type Ask = (url: string, range: [number, number] | null, what: Wanted) => Promise<Answer>;
+
+/** What the page has for a request, in milliseconds: until it is answered, and for all of it. */
+export const ASK_MS = 30_000;
+export const LOAD_MS = 120_000;
+
+/** The audio reader. With `ask` it makes no requests itself: the page does, that way. */
 export class AudioWorker {
   private client: Client<ToAudio, FromAudio>;
-  coverage: Array<[number, number]> = [];
   opened: Opened | null = null;
   private onOpened: ((o: Opened) => void) | null = null;
   private onStopped: ((e: Error) => void) | null = null;
 
-  constructor(spawn: Spawn, onFail: (e: Error) => void) {
-    this.client = new Client<ToAudio, FromAudio>(spawn, onFail);
+  constructor(
+    spawn: Spawn,
+    onFail: (e: Error) => void,
+    private readonly ask?: Ask,
+  ) {
+    // What goes wrong before it is open is for whoever opens it: there may be another way.
+    this.client = new Client<ToAudio, FromAudio>(spawn, (e) =>
+      this.opened ? onFail(e) : this.onStopped?.(e),
+    );
     this.client.on((m) => {
-      if (m.type === 'coverage') this.coverage = m.spans;
+      if (m.type === 'fetch') void this.fetch(m);
       if (m.type === 'opened') {
         this.opened = m;
-        if (m.random) this.coverage = [[0, m.duration]];
         this.onOpened?.(m);
       }
     });
   }
 
-  /** Open the source. Resolves on the first `opened`, which for a feed waits for bytes. */
   open(source: SourceSpec, language?: string): Promise<Opened> {
     return new Promise<Opened>((resolve, reject) => {
       this.onOpened = resolve;
@@ -314,8 +344,27 @@ export class AudioWorker {
           reject(new SubbotError(m.message, (m.code as SubbotError['code']) ?? 'audio_unreadable'));
         }
       });
-      this.client.post({ type: 'init', role: 'audio', source, language });
+      this.client.post({ type: 'init', role: 'audio', source, language, ask: Boolean(this.ask) });
     });
+  }
+
+  private async fetch(m: Extract<FromAudio, { type: 'fetch' }>): Promise<void> {
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const answer = await Promise.race([
+        (this.ask as Ask)(m.url, m.range, m.what),
+        new Promise<never>((_, reject) => {
+          limit = setTimeout(() => reject(new Error(`${m.url} did not answer`)), LOAD_MS);
+        }),
+      ]);
+      const { body } = answer;
+      this.client.post({ type: 'fetched', n: m.n, answer }, typeof body === 'string' ? [] : [body]);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.client.post({ type: 'fetched', n: m.n, answer: null, message });
+    } finally {
+      clearTimeout(limit);
+    }
   }
 
   /** `signal` aborted, nobody waits for it: what is not under way yet is not fetched. */
@@ -332,10 +381,6 @@ export class AudioWorker {
       (x): x is Extract<FromAudio, { type: 'pcm' }> => x.type === 'pcm',
     );
     return { t0: m.t0, pcm: m.pcm };
-  }
-
-  feed(bytes: Uint8Array, init: boolean, start: number | null): void {
-    this.client.post({ type: 'feed', bytes, init, start });
   }
 
   trim(keep: Array<[number, number]>): void {

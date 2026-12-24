@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ToAsr } from '../src/asr/protocol.js';
-import { AsrWorker, type WorkerLike } from '../src/workers.js';
+import { AsrWorker, AudioWorker, type WorkerLike } from '../src/workers.js';
 
 /** A worker that answers by hand, so the client's bookkeeping can be watched. */
 function manual() {
@@ -127,5 +127,37 @@ describe('AsrWorker', () => {
     a.terminate();
     await expect(ready).rejects.toMatchObject({ code: 'aborted' });
     await expect(a.detect(new Int16Array(1))).rejects.toMatchObject({ code: 'aborted' });
+  });
+});
+
+describe('AudioWorker', () => {
+  const source = { kind: 'url' as const, url: 'https://x.test/a.mp4' };
+
+  it('tells whoever opens it what went wrong, and the run only once it was open', async () => {
+    for (const goes of ['by an error', 'by a crash']) {
+      const { w } = manual();
+      const failed: Error[] = [];
+      const a = new AudioWorker(
+        () => w,
+        (e) => failed.push(e),
+      );
+      const opening = expect(a.open(source)).rejects.toThrow('refused');
+      if (goes === 'by an error') w.answer({ type: 'error', message: 'refused' });
+      else w.onerror?.({ message: 'refused' });
+      await opening;
+      expect(failed).toEqual([]);
+      expect(w.stopped).toBe(1);
+    }
+    const { w } = manual();
+    const failed: Error[] = [];
+    const a = new AudioWorker(
+      () => w,
+      (e) => failed.push(e),
+    );
+    const opening = a.open(source);
+    w.answer({ type: 'opened', duration: 9, codec: {}, container: 'mp4' });
+    expect(await opening).toMatchObject({ duration: 9 });
+    w.onerror?.({ message: 'boom' });
+    expect(failed).toHaveLength(1);
   });
 });

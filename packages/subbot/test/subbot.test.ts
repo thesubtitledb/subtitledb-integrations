@@ -1,9 +1,11 @@
 import type { ResolvedTranscribe, TranscribeRequest } from '@subtitledb/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_VAD_URL } from '../src/asr/models.js';
+import { TrackRenderer } from '../src/render.js';
 import { Intervals, POOL_LEAD, SEAM } from '../src/schedule.js';
 import { Subbot, type SubbotState } from '../src/subbot.js';
 import { dropWarm, warmUp } from '../src/warm.js';
+import { LOAD_MS } from '../src/workers.js';
 import { pass, settle, steppedClock, until } from './clock.js';
 import { type FakeOptions, fakeMedia, fakeSpawn, type Truth } from './fake-workers.js';
 
@@ -54,6 +56,7 @@ function start(
   over: Partial<ResolvedTranscribe> = {},
   playhead = 0,
   controls = false,
+  player?: unknown,
 ) {
   const { spawn, log } = fakeSpawn(fake);
   const media = fakeMedia(playhead, fake.untold ? Number.POSITIVE_INFINITY : fake.duration, {
@@ -63,6 +66,7 @@ function start(
   const req: TranscribeRequest = {
     media,
     config: config({ onState: (s) => states.push(s), ...over }),
+    ...(player ? { player } : {}),
   };
   const bot = new Subbot(req, { ...DEPS, spawn });
   return { bot, log, media, states, run: bot.run() };
@@ -106,6 +110,26 @@ describe('the first cue', () => {
     expect(Math.min(...later)).toBeGreaterThan(8);
     expect(states.map((s) => s.state)).toContain('listening');
     expect(states[0]?.state).toBe('loading');
+    // What is told of the download only grows, whichever file begins.
+    const shares = states.flatMap((s) =>
+      s.state === 'loading' && s.step !== 'audio' ? [s.loaded / s.total] : [],
+    );
+    expect(shares.length).toBeGreaterThan(2);
+    expect(shares).toEqual([...shares].sort((a, b) => a - b));
+  });
+
+  it('tells no share of a model whose size nobody knows, rather than one that falls back', async () => {
+    const { run, states } = start(
+      { truth: lines(20), duration: 20 },
+      { model: 'https://x.test/m/ggml-own.bin' },
+    );
+    await settle(run);
+    const told = states.flatMap((s) =>
+      s.state === 'loading' && s.step !== 'audio' ? [[s.loaded, s.total] as const] : [],
+    );
+    expect(told[0]?.[1]).toBe(0);
+    const shares = told.filter(([, of]) => of).map(([n, of]) => n / of);
+    expect(shares).toEqual([...shares].sort((a, b) => a - b));
   });
 
   it('comes from where the viewer is once the model is in, not where they were', async () => {
@@ -122,20 +146,40 @@ describe('the first cue', () => {
     await settle(run);
   });
 
-  it('is of what is on screen when the model took a while and the film played on', async () => {
-    const { log, media, run } = start({
-      truth: lines(80),
-      duration: 80,
-      loadMs: { 'tiny-q8_0': 60 },
+  // Within what was read by then, and past it.
+  for (const at of [2, 24])
+    it(`is of what is on screen when the model took a while and the film played on to ${at} s`, async () => {
+      const { log, media, run } = start({
+        truth: lines(80),
+        duration: 80,
+        loadMs: { 'tiny-q8_0': 60 },
+      });
+      await until(() => log.reads.length === 1);
+      (media as { currentTime: number }).currentTime = at;
+      await until(() => log.windows.length > 0);
+      expect(log.windows[0]?.t0).toBeGreaterThanOrEqual(at);
+      expect(log.windows[0]?.t0).toBeLessThanOrEqual(at + 0.5);
+      // What was passed over is still transcribed, for the file.
+      const { text } = await settle(run);
+      expect(text).toContain('line at 0.5');
     });
-    await until(() => log.reads.length === 1);
-    (media as { currentTime: number }).currentTime = 24;
+
+  it('waits for the model alone: its words are found and cut while that comes in', async () => {
+    const from = performance.now();
+    const { log, states, run } = start({
+      truth: lines(80).filter((l) => l.t0 > 9),
+      duration: 80,
+      loadMs: { 'tiny-q8_0': 5000 },
+      readMs: () => 100,
+      listenMs: 300,
+    });
     await until(() => log.windows.length > 0);
-    expect(log.windows[0]?.t0).toBeGreaterThanOrEqual(24);
-    expect(log.windows[0]?.t0).toBeLessThanOrEqual(24.5);
-    // What was passed over is still transcribed, for the file.
-    const { text } = await settle(run);
-    expect(text).toContain('line at 0.5');
+    expect(performance.now() - from).toBe(5000);
+    expect(log.windows[0]?.t0).toBeGreaterThan(10);
+    expect(log.windows[0]?.t0).toBeLessThanOrEqual(10.5);
+    // The silence it went through is no news with the model still on its way.
+    expect(states.map((x) => x.state)).not.toContain('live');
+    await settle(run);
   });
 
   it('is on screen before the second window is asked for', async () => {
@@ -257,6 +301,23 @@ describe('the live tier', () => {
     expect(log.windows[first]?.t0).toBeLessThanOrEqual(20.5);
     expect(log.windows[first]?.t0).toBeGreaterThanOrEqual(18);
   });
+
+  it('fetches the small model before the bigger one, however long nobody speaks at first', async () => {
+    const { run, log } = start(
+      {
+        truth: lines(100).filter((l) => l.t0 > 70),
+        duration: 100,
+        loadMs: { 'tiny-q8_0': 5000 },
+      },
+      { quality: 'balanced' },
+    );
+    await pass(4900);
+    expect(log.listens.length).toBeGreaterThan(5);
+    // The small one's worker and the audio's.
+    expect(log.spawned).toBe(2);
+    await settle(run);
+    expect(log.spawned).toBeGreaterThan(2);
+  });
 });
 
 describe('the whole file', () => {
@@ -316,8 +377,9 @@ describe('the whole file', () => {
   });
 
   it('is re-done by the quality tier, whose lines replace the live ones', async () => {
+    const notice = vi.spyOn(TrackRenderer.prototype, 'status');
     const truth = lines(30);
-    const { run, log } = start(
+    const { run, log, states } = start(
       { truth, duration: 30, suffix: { 'tiny-q8_0': ' [live]', 'base-q8_0': ' [quality]' } },
       { quality: 'balanced' },
     );
@@ -326,6 +388,21 @@ describe('the whole file', () => {
     expect(text).not.toContain('[live]');
     const models = new Set(log.windows.map((w) => w.model));
     expect(models).toEqual(new Set(['tiny-q8_0', 'base-q8_0']));
+    // Where each has been, for a page that shows it.
+    const live = states.flatMap((s) => (s.state === 'live' ? [s] : []));
+    const sum = (at: Array<[number, number]> = []) => at.reduce((n, [a, b]) => n + b - a, 0);
+    for (const s of live) expect(sum(s.heard[0])).toBeCloseTo(s.covered, 3);
+    expect(live[0]?.heard[1]).toEqual([]);
+    expect(live.at(-1)?.heard).toEqual([[[0, 30]], [[0, 30]]]);
+    // And the notice counts both: it moves with the first lines, and is at half where only
+    // the live tier is through.
+    const said = notice.mock.calls.flatMap(([word, n]) =>
+      word === 'Transcribing' ? [n ?? 0] : [],
+    );
+    notice.mockRestore();
+    const of = (s: (typeof live)[number]) => (sum(s.heard[0]) + sum(s.heard[1])) / 60;
+    expect(said).toEqual(live.map((s) => Math.min(0.99, of(s))));
+    expect(said[0]).toBeGreaterThan(0);
     // The pool starts after the first live window, never before.
     expect(log.windows[0]?.model).toBe('tiny-q8_0');
   });
@@ -368,6 +445,7 @@ describe('the whole file', () => {
     for (const l of truth) expect(text).toContain(l.text);
     expect(new Set(log.windows.map((w) => w.model))).toEqual(new Set(['tiny-q8_0']));
     expect(states.at(-1)?.state).toBe('complete');
+    expect(states.findLast((s) => s.state === 'live')).toMatchObject({ heard: [[[0, 20]]] });
   });
 
   it('takes a language only once two windows with speech agree on it', async () => {
@@ -455,7 +533,8 @@ describe('trouble on the way', () => {
     const from = performance.now();
     await expect(settle(run)).rejects.toThrow('Failed to fetch');
     expect(performance.now() - from).toBeGreaterThan(7000);
-    expect(log.reads.length).toBe(4);
+    // One by the worker itself, and four by the page.
+    expect(log.reads.length).toBe(5);
     expect(states.at(-1)?.state).toBe('error');
   });
 
@@ -629,6 +708,90 @@ describe('a seek', () => {
     expect(log.windows[0]?.t0).toBeLessThanOrEqual(30.5);
     ac.abort();
     await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
+  });
+});
+
+describe('a host that answers the player and not a worker', () => {
+  const url = 'https://x.test/film.m3u8';
+  const film = { truth: lines(20), duration: 20, guarded: url };
+  /** hls.js, with a loader that does `load` with what is asked of it. */
+  const hls = (
+    load: (to: { onSuccess: (r: object) => void; onError: (e: object) => void }) => void,
+  ) => ({
+    url,
+    levels: [],
+    on: () => {},
+    config: {
+      loader: class {
+        load(_what: object, _how: object, to: never) {
+          load(to);
+        }
+      },
+    },
+  });
+
+  it('is asked through the player, and the film is done like any other', async () => {
+    const player = hls((to) => to.onSuccess({ data: '#EXTM3U', code: 200 }));
+    const { run, states } = start(film, {}, 0, false, player);
+    const { text } = await settle(run);
+    expect(text.match(/-->/g)).toHaveLength(film.truth.length);
+    expect(states.at(-1)).toMatchObject({ state: 'complete' });
+  });
+
+  it('is given up when it does not answer the player either, with both answers', async () => {
+    const player = hls((to) => to.onError({ code: 404 }));
+    const { run, log } = start(film, {}, 0, false, player);
+    await expect(settle(run)).rejects.toThrow(
+      `${url} answered 403; through the player: ${url} answered 404`,
+    );
+    expect(log.terminated).toBe(log.spawned);
+  });
+
+  it('is not waited for for ever', async () => {
+    const from = performance.now();
+    const { run } = start(
+      film,
+      {},
+      0,
+      false,
+      hls(() => {}),
+    );
+    await expect(settle(run)).rejects.toThrow(
+      `${url} answered 403; through the player: ${url} did not answer`,
+    );
+    expect(performance.now() - from).toBeLessThan(LOAD_MS + 1000);
+  });
+
+  it('is asked through the player too when it refuses the worker only what the playlist names', async () => {
+    const long = { truth: lines(120), duration: 120, readMs: () => 100 };
+    const player = hls((to) => to.onSuccess({ data: '', code: 200 }));
+    const spawned: number[] = [];
+    // From the first read on, or later, when both models are at it.
+    for (const guardedAfter of [undefined, 0, 6, 7, 8, 9]) {
+      const film = { ...long, guardedAfter };
+      const { run, log, states } = start(film, { quality: 'balanced' }, 0, false, player);
+      const { text } = await settle(run);
+      expect(text.match(/-->/g)).toHaveLength(long.truth.length);
+      expect(states.at(-1)).toMatchObject({ state: 'complete' });
+      expect(log.terminated).toBe(log.spawned);
+      spawned.push(log.spawned);
+    }
+    // One audio worker took the place of the other, whoever was refused.
+    const [free = 0, ...refused] = spawned;
+    expect(new Set(refused)).toEqual(new Set([free + 1]));
+  });
+
+  it('is not asked again for sound the browser cannot play', async () => {
+    const { run, log } = start(
+      { ...film, audioError: 'unsupported_codec' },
+      {},
+      0,
+      false,
+      hls(() => {}),
+    );
+    await expect(settle(run)).rejects.toMatchObject({ code: 'unsupported_codec' });
+    // The model's worker, and one for the audio.
+    expect(log.spawned).toBe(2);
   });
 });
 

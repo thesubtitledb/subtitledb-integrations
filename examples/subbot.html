@@ -94,36 +94,50 @@
         return v;
       }
 
-      /** Mounts the player and answers what to hand attach(), with the element. */
+      /**
+       * Mounts the player and answers what to hand attach(), with the element. With `key` the
+       * player sends it as a header with every request, for a host that wants to see one.
+       */
       const PLAYERS = {
         async native(src) {
           const v = video();
           v.src = src;
           return { target: v, video: v };
         },
-        async hlsjs(src) {
+        async hlsjs(src, key) {
           await script('./vendor/hlsjs/hls.min.js');
           const v = video();
-          const hls = new window.Hls();
+          const hls = new window.Hls(
+            key ? { xhrSetup: (xhr) => xhr.setRequestHeader('x-key', key) } : {},
+          );
           hls.attachMedia(v);
           hls.loadSource(new URL(src, location.href).href);
           return { target: hls, video: v };
         },
-        async dashjs(src) {
+        async dashjs(src, key) {
           await script('./vendor/dashjs/dash.all.min.js');
           const v = video();
           const player = window.dashjs.MediaPlayer().create();
+          if (key)
+            player.addRequestInterceptor((r) => {
+              r.headers = { ...r.headers, 'x-key': key };
+              return Promise.resolve(r);
+            });
           player.initialize(v, new URL(src, location.href).href, false);
           // dash.js has no captions API of its own that this library binds, so the
           // element is attached and the player named as its owner. A seek goes through
           // the player: one set on the element before it has started is not kept.
           return { target: v, video: v, owner: player, seek: (t) => player.seek(t) };
         },
-        async shaka(src) {
+        async shaka(src, key) {
           await script('./vendor/shaka/shaka-player.compiled.js');
           window.shaka.polyfill.installAll();
           const v = video();
           const player = new window.shaka.Player();
+          if (key)
+            player.getNetworkingEngine().registerRequestFilter((_type, r) => {
+              r.headers['x-key'] = key;
+            });
           await player.attach(v);
           await player.load(new URL(src, location.href).href);
           return { target: player, video: v };
@@ -203,7 +217,7 @@
         return () => clearInterval(timer);
       }
 
-      async function mount(name, src) {
+      async function mount(name, src, key) {
         if (handle) {
           handle.destroy();
           handle = null;
@@ -217,7 +231,7 @@
         el('lines').replaceChildren();
         el('count').textContent = '';
         setState('mounting');
-        const { target, video: v, owner, seek } = await PLAYERS[name](src ?? MEDIA[name]);
+        const { target, video: v, owner, seek } = await PLAYERS[name](src ?? MEDIA[name], key);
         seekTo = seek ?? ((t) => { v.currentTime = t; });
         el('hint').textContent = `${name}: ${src ?? MEDIA[name]}`;
         v.addEventListener('loadedmetadata', () => row('duration', `${v.duration.toFixed(1)} s`), { once: true });

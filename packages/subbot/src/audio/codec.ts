@@ -19,6 +19,8 @@ export interface EncodedChunk {
   ts: number;
   dur: number;
   data: Uint8Array;
+  /** Where it is not the source's own: another part of the stream, in another format. */
+  codec?: AudioCodec;
 }
 
 /** AudioSpecificConfig, the two bytes most AAC streams are described by. */

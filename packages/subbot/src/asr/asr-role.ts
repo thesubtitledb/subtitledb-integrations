@@ -20,11 +20,13 @@ const isModel = (b: Uint8Array): boolean =>
   b[0] === 0x6c && b[1] === 0x6d && b[2] === 0x67 && b[3] === 0x67;
 
 type Init = Extract<ToAsr, { type: 'init' }>;
+type Models = { model: Promise<Fetched>; vad: Promise<Fetched | null> };
 type Progress = (what: 'wasm' | 'model' | 'vad') => (loaded: number, total: number) => void;
 
 export class AsrRole {
   private mod: SubbotModule | null = null;
-  private vadLoaded = false;
+  /** Whether there is a voice detector. Null while that is not known. */
+  private hears: boolean | null = null;
   private assets: Init | null = null;
   private engine: Promise<void> | null = null;
   private loading = false;
@@ -74,11 +76,16 @@ export class AsrRole {
     await this.finishLoad(fetching);
   }
 
-  private fetchModels(m: Init): Promise<[Fetched, Fetched | null]> {
-    return Promise.all([
-      fetchCached(m.modelUrl, m.cacheName, this.progress('model'), isModel),
-      m.vadUrl ? fetchCached(m.vadUrl, m.cacheName, this.progress('vad'), isModel) : null,
-    ]);
+  private fetchModels(m: Init): Models {
+    const get = (url: string, what: 'model' | 'vad') =>
+      fetchCached(url, m.cacheName, this.progress(what), isModel);
+    const models = {
+      model: get(m.modelUrl, 'model'),
+      vad: m.vadUrl ? get(m.vadUrl, 'vad') : Promise.resolve(null),
+    };
+    // One that fails while the other is waited for is heard of when its turn comes.
+    for (const p of Object.values(models)) p.catch(() => {});
+    return models;
   }
 
   private async compile(m: Init): Promise<void> {
@@ -99,13 +106,16 @@ export class AsrRole {
     this.mod = mod;
   }
 
-  private async finishLoad(fetching: Promise<[Fetched, Fetched | null]>): Promise<void> {
+  /** The voice detector first: it is a fiftieth of the model's size, and has work to do by then. */
+  private async finishLoad(fetching: Models): Promise<void> {
     const mod = this.mod;
     if (!mod) throw new Error('ASR engine missing');
-    const [model, vad] = await fetching;
-    if (!mod.load_model(model.bytes, true)) throw new Error('whisper could not load the model');
+    const vad = await fetching.vad;
     if (vad && !mod.load_vad(vad.bytes)) throw new Error('whisper could not load the VAD model');
-    this.vadLoaded = Boolean(vad);
+    this.hears = Boolean(vad);
+    this.post({ type: 'listening' });
+    const model = await fetching.model;
+    if (!mod.load_model(model.bytes, true)) throw new Error('whisper could not load the model');
     this.loaded = true;
     this.post({ type: 'ready' });
     const kept = await Promise.all([model.stored, vad?.stored ?? true]);
@@ -154,8 +164,9 @@ export class AsrRole {
   }
 
   private vad(id: number, pcm: Int16Array, t0: number): void {
-    const mod = this.need();
-    if (!this.vadLoaded) {
+    const mod = this.mod;
+    if (!mod || this.hears === null) throw new Error('ASR worker used before it could listen');
+    if (!this.hears) {
       this.post({ type: 'spans', id, spans: null });
       return;
     }

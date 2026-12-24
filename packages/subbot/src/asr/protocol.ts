@@ -39,6 +39,8 @@ export type ToAsr =
 
 export type FromAsr =
   | { type: 'progress'; what: 'wasm' | 'model' | 'vad'; loaded: number; total: number }
+  /** `vad` is answered from here on, with the model still on its way. */
+  | { type: 'listening' }
   | { type: 'ready' }
   /** Whether the models are in the cache too: a worker started after this one finds them there. */
   | { type: 'stored'; kept: boolean }
@@ -58,21 +60,35 @@ export type SourceSpec =
   | { kind: 'blob'; blob: Blob }
   | { kind: 'url'; url: string }
   | { kind: 'hls'; url: string }
-  | { kind: 'dash'; url: string }
-  | { kind: 'feed'; container: 'mp4' | 'ts' };
+  | { kind: 'dash'; url: string };
+
+/** What a request is for: a playlist or a manifest, a key it names, or the media. */
+export type Wanted = 'list' | 'key' | 'media';
+
+/** What a request came to. */
+export interface Answer {
+  status: number;
+  headers?: Record<string, string>;
+  /** Where it was found, after any redirect. */
+  url?: string;
+  body: ArrayBuffer | string;
+}
 
 export type ToAudio =
-  | { type: 'init'; role: 'audio'; source: SourceSpec; language?: string }
+  /** With `ask` the page makes the requests: `fetch` below, answered by `fetched`. */
+  | { type: 'init'; role: 'audio'; source: SourceSpec; language?: string; ask?: boolean }
   | { type: 'read'; id: number; t0: number; t1: number }
   /** Nobody waits for that read any more. */
   | { type: 'cancel'; id: number }
-  | { type: 'feed'; bytes: Uint8Array; init: boolean; start: number | null }
+  | { type: 'fetched'; n: number; answer: Answer }
+  | { type: 'fetched'; n: number; answer: null; message: string }
   | { type: 'trim'; keep: Array<[number, number]> };
 
 export type FromAudio =
-  | { type: 'opened'; duration: number; codec: AudioCodec; container: string; random: boolean }
+  | { type: 'opened'; duration: number; codec: AudioCodec; container: string }
   | { type: 'pcm'; id: number; t0: number; pcm: Int16Array }
-  | { type: 'coverage'; spans: Array<[number, number]> }
+  /** `[start, end)` of `url`, or all of it. */
+  | { type: 'fetch'; n: number; url: string; range: [number, number] | null; what: Wanted }
   | { type: 'error'; id?: number; message: string; code?: string };
 
 export type { AudioCodec, EncodedChunk };

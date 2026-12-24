@@ -5,6 +5,7 @@
  * gigabytes, and what a transcription needs at any moment is one header and a few
  * seconds of audio frames. `read(start, end)` is end-exclusive.
  */
+import type { Wanted } from '../asr/protocol.js';
 import { SubbotError } from '../errors.js';
 
 export interface ByteSource {
@@ -119,13 +120,16 @@ export function fromBody(res: Response): ByteSource {
   return src;
 }
 
+/** `fetch`, told what the request is for as well. */
+export type Fetch = (url: string, init?: RequestInit, what?: Wanted) => Promise<Response>;
+
 /**
  * A URL read with Range requests. The first read learns the size from Content-Range.
  * A server that answers 200 to a Range request has no range support; the whole body
  * is then kept and every later read is served from it, which is right for a small
  * file and the only option for a large one.
  */
-export function fromUrl(url: string, fetchFn: typeof fetch = fetch): ByteSource {
+export function fromUrl(url: string, fetchFn: Fetch = fetch): ByteSource {
   let size: number | null = null;
   let whole: ByteSource | null = null;
   let again: Promise<Uint8Array> | null = null;

@@ -26,7 +26,10 @@ export interface FakeOptions {
   audioHang?: boolean;
   /** Fail the ASR engine on init with this message, as a CSP that refuses the glue. */
   asrError?: string;
-  random?: boolean;
+  /** The host answers the player and no worker: the page has to ask it for this URL. */
+  guarded?: string;
+  /** It lets anybody have the playlist and this many reads, and after that only the player. */
+  guardedAfter?: number;
   /** No voice detector on this device. */
   noVad?: boolean;
   /** Milliseconds until the model is in, by model name. */
@@ -45,7 +48,7 @@ export interface FakeOptions {
   badReads?: number;
   /** Lines the model has room for in one window. */
   room?: number;
-  /** Milliseconds a read from this time on takes. */
+  /** Milliseconds a read from this time on takes, and to open the film one from its start. */
   readMs?: (t0: number) => number;
   /** Milliseconds the voice detector takes for a window. */
   listenMs?: number;
@@ -78,6 +81,9 @@ class FakeWorker implements WorkerLike {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private dead = false;
   private windows = 0;
+  private hears = false;
+  private up = false;
+  private byPage = false;
 
   constructor(
     private readonly o: FakeOptions,
@@ -88,7 +94,11 @@ class FakeWorker implements WorkerLike {
   private reply(m: FromAsr | FromAudio, delay = 0, ...then: FromAsr[]): void {
     const t = setTimeout(() => {
       this.timers.delete(t);
-      for (const data of [m, ...then]) if (!this.dead) this.onmessage?.({ data });
+      for (const data of [m, ...then]) {
+        if (data.type === 'listening') this.hears = true;
+        if (data.type === 'ready') this.up = true;
+        if (!this.dead) this.onmessage?.({ data });
+      }
     }, delay);
     this.timers.add(t);
   }
@@ -107,21 +117,13 @@ class FakeWorker implements WorkerLike {
         this.reply({ type: 'progress', what: 'wasm', loaded: 1, total: 1 }, 1);
         if (m.load) this.loadModel();
       } else {
+        this.byPage = Boolean(m.ask);
         if (this.o.audioHang) return;
-        if (this.o.audioError) {
-          this.reply({ type: 'error', message: 'cannot open', code: this.o.audioError }, 1);
-          return;
-        }
-        this.reply(
-          {
-            type: 'opened',
-            duration: this.o.untold ? 0 : this.o.duration,
-            codec: { kind: 'aac', codec: 'mp4a.40.2', sampleRate: 48000, channels: 2 },
-            container: 'mp4',
-            random: this.o.random ?? true,
-          },
-          1,
-        );
+        const { audioError: code, guarded: url } = this.o;
+        if (code) this.reply({ type: 'error', message: 'cannot open', code }, 1);
+        else if (!url) this.open();
+        else if (m.ask) this.reply({ type: 'fetch', n: 1, url, range: null, what: 'list' }, 1);
+        else this.reply({ type: 'error', message: `${url} answered 403` }, 1);
       }
       return;
     }
@@ -131,11 +133,18 @@ class FakeWorker implements WorkerLike {
       return;
     }
     if (this.role === 'audio') {
-      if (m.type === 'read') {
+      if (m.type === 'fetched') {
+        const said = m.answer && `${this.o.guarded} answered ${m.answer.status}`;
+        if (m.answer?.status === 200) this.open();
+        else this.reply({ type: 'error', message: said ?? (m as { message: string }).message }, 1);
+      } else if (m.type === 'read') {
         const t1 = Math.min(m.t1, this.o.duration);
         this.log.reads.push([m.t0, t1]);
-        if (this.log.reads.length <= (this.o.badReads ?? 0)) {
-          this.reply({ type: 'error', id: m.id, message: 'Failed to fetch' }, 1);
+        const no = !this.byPage && this.log.reads.length > (this.o.guardedAfter ?? 1e9);
+        if (no || this.log.reads.length <= (this.o.badReads ?? 0)) {
+          const code = 'audio_unreadable';
+          const ms = this.o.readMs?.(m.t0) ?? 1;
+          this.reply({ type: 'error', id: m.id, message: 'Failed to fetch', code }, ms);
           return;
         }
         const pcm = new Int16Array(Math.max(0, Math.round((t1 - m.t0) * RATE))).fill(1000);
@@ -145,6 +154,7 @@ class FakeWorker implements WorkerLike {
       return;
     }
     if (m.type === 'vad') {
+      if (!this.hears) throw new Error('asked to listen before it could');
       const t1 = m.t0 + m.pcm.length / RATE;
       this.log.listens.push([m.t0, t1]);
       // The voice detector hears the lines and nothing else.
@@ -155,6 +165,7 @@ class FakeWorker implements WorkerLike {
       return;
     }
     if (m.type === 'transcribe') {
+      if (!this.up) throw new Error('asked to transcribe before its model was in');
       const len = m.pcm.length / RATE;
       const t1 = m.t0 + len;
       const window = { model: this.model, t0: m.t0, t1, opts: m.opts, done: false };
@@ -194,6 +205,18 @@ class FakeWorker implements WorkerLike {
     }
   }
 
+  private open(): void {
+    this.reply(
+      {
+        type: 'opened',
+        duration: this.o.untold ? 0 : this.o.duration,
+        codec: { kind: 'aac', codec: 'mp4a.40.2', sampleRate: 48000, channels: 2 },
+        container: 'mp4',
+      },
+      this.o.readMs?.(0) ?? 1,
+    );
+  }
+
   private loadModel(): void {
     if (this.model === this.o.killed) {
       const t = setTimeout(() => this.onerror?.({ message: 'out of memory' }), 1);
@@ -206,6 +229,7 @@ class FakeWorker implements WorkerLike {
     }
     this.reply({ type: 'progress', what: 'model', loaded: 10, total: 100 }, 1);
     this.reply({ type: 'progress', what: 'model', loaded: 100, total: 100 }, 2);
+    this.reply({ type: 'listening' }, 2);
     this.reply({ type: 'ready' }, this.o.loadMs?.[this.model] ?? 3, {
       type: 'stored',
       kept: !this.o.noStore,

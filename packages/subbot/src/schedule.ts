@@ -109,13 +109,11 @@ export function finished(done: Intervals, duration: number): boolean {
 
 /**
  * The next window of a tier: the first gap at or after the playhead, within the lead,
- * and with `behind` the first in the file after that. `audioUntil` bounds it to decoded
- * audio.
+ * and with `behind` the first in the file after that.
  */
 export function nextWindow(
   playhead: number,
   done: Intervals,
-  audioUntil: (t: number) => number,
   duration: number,
   plan: WindowPlan,
   behind = false,
@@ -125,14 +123,9 @@ export function nextWindow(
     done.gaps(playhead, Math.min(end, playhead + plan.lead)).find(work) ??
     (behind ? done.gaps(0, playhead).find(work) : undefined);
   if (!gap) return null;
-  let t0 = gap[0];
-  if (t0 === playhead) {
-    const back = Math.max(done.since(playhead), playhead - BACK);
-    if (audioUntil(back) > playhead) t0 = back;
-  }
+  const t0 = gap[0] === playhead ? Math.max(done.since(playhead), playhead - BACK) : gap[0];
   const full = gap[0] + plan.size;
-  const t1 = Math.min(gap[1] - full < SEAM ? gap[1] : full, audioUntil(t0));
-  if (t1 - gap[0] < SEAM) return null;
+  const t1 = gap[1] - full < SEAM ? gap[1] : full;
   return {
     t0,
     t1,

@@ -21,8 +21,22 @@ least it can (a flat MP4 with its index in front opens with one request, or two 
 index is over 256 KB, as a film's is; a window of it is a few more, six at a time), and
 decodes with the browser's `AudioDecoder`. Nothing is
 decoded ahead of a request. A server without Range support sends the whole file, which is
-read while it arrives. HLS and DASH segments are read as fragmented MP4 or MPEG-TS; WebM
-segments are not. Their audio is kept until the last tier has covered it.
+read while it arrives. HLS and DASH segments are read as fragmented MP4, MPEG-TS or bare
+AAC; WebM segments are not. Their audio is kept until the last tier has covered it.
+
+The parts of a stream each have a clock. A DASH period says how far it is from the film's.
+An HLS playlist does not, so a part (all of it, or what follows a discontinuity) starts
+where its first segment is put, as players have it: with the sound or the picture,
+whichever is first, so a film whose sound starts late has it late here too. A part in
+another format, an advert say, gets a decoder of its own, and is a silence when the
+browser has none for it.
+
+When the host refuses the worker, the film or later a part of it, another one is started
+with `ask` and takes its place: it posts each request to the page, and `src/players.ts`
+makes it as the player would. The worker sends no
+`Referer` because it is made from a blob, which has none; the page's requests do. hls.js
+hands its segments to its own worker and keeps no init segment for MPEG-TS, so listening in
+on what a player loads would give the audio from there on at best. Asking gives all of it.
 
 The live ASR worker runs the small model from the playhead, as far ahead as it gets.
 It is given the one phrase being said there first, which sets the time to the first
@@ -125,4 +139,5 @@ the same products worked out one element at a time, and `build.sh` runs it befor
 seconds, in every container), the scheduler, the cue rules, the worker client and
 the orchestrator against fake workers. `e2e/subbot.spec.ts` selects the row on a real
 element, with the real worker, build and model, under a plain `<video>`, hls.js,
-dash.js and Shaka, and measures the time to the first cue.
+dash.js and Shaka, and measures the time to the first cue. Each of the three players is run
+again on a host that answers it alone.

@@ -1,6 +1,6 @@
 /**
- * DASH manifests: the audio adaptation set, its cheapest representation, and the
- * segment list that representation addresses, whether by SegmentTemplate (with or
+ * DASH manifests: in each period the audio adaptation set, its cheapest representation,
+ * and the segment list that representation addresses, whether by SegmentTemplate (with or
  * without a timeline), SegmentList, or SegmentBase with an index.
  *
  * Static manifests only. A live MPD has no end and no fixed segment list to read.
@@ -22,6 +22,10 @@ export interface DashAudio {
   segments: DashSegment[] | null;
   /** For SegmentBase: the media file and the byte range of its index. */
   indexed: { uri: string; indexRange: [number, number] | null } | null;
+  /** What the times in this period's media are ahead of the film's. */
+  ahead: number;
+  /** Under DRM. */
+  locked: boolean;
   duration: number;
 }
 
@@ -51,6 +55,9 @@ function range(v: string | undefined): [number, number] | null {
   return m ? [Number(m[1]), Number(m[2]) + 1] : null;
 }
 
+/** How many of `d` cover `all`. A hair more than ten is ten: the sum is not exact. */
+const times = (all: number, d: number) => Math.ceil(all / d - 1e-6);
+
 /** `$RepresentationID$`, `$Number%05d$`, `$Time$`, `$Bandwidth$` and `$$`. */
 export function fillTemplate(
   t: string,
@@ -79,17 +86,33 @@ function baseUrlOf(node: XmlNode, parent: string): string {
   return b ? resolve(b.text.trim(), parent) : parent;
 }
 
-export function parseMpd(text: string, mpdUrl: string, language?: string): DashAudio | null {
-  const doc = parseXml(text);
-  const mpd = find(doc, 'MPD');
-  if (!mpd) return null;
-  const mpdBase = baseUrlOf(mpd, mpdUrl);
+/** The audio of every period that has some, in order. */
+export function parseMpd(text: string, mpdUrl: string, language?: string): DashAudio[] {
+  const mpd = find(parseXml(text), 'MPD');
+  if (!mpd) return [];
+  const base = baseUrlOf(mpd, mpdUrl);
   const total = isoDuration(mpd.attrs.mediaPresentationDuration);
-  const period = findAll(mpd, 'Period')[0];
-  if (!period) return null;
-  const periodBase = baseUrlOf(period, mpdBase);
-  const periodDuration = isoDuration(period.attrs.duration) || total;
+  const periods = findAll(mpd, 'Period');
+  const out: DashAudio[] = [];
+  let end = 0;
+  periods.forEach((p, i) => {
+    const start = p.attrs.start ? isoDuration(p.attrs.start) : end;
+    const next = isoDuration(periods[i + 1]?.attrs.start) || total;
+    const duration = isoDuration(p.attrs.duration) || next - start;
+    end = start + duration;
+    const audio = periodAudio(p, baseUrlOf(p, base), start, duration, language);
+    if (audio) out.push(audio);
+  });
+  return out;
+}
 
+function periodAudio(
+  period: XmlNode,
+  periodBase: string,
+  periodStart: number,
+  periodDuration: number,
+  language?: string,
+): DashAudio | null {
   const sets = findAll(period, 'AdaptationSet').filter((s) => {
     const mime = s.attrs.mimeType ?? find(s, 'Representation')?.attrs.mimeType ?? '';
     return s.attrs.contentType === 'audio' || mime.startsWith('audio/');
@@ -120,7 +143,12 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
     init: null,
     segments: null,
     indexed: null,
+    ahead: 0,
+    locked: [set, rep].some((n) => find(n, 'ContentProtection')),
     duration: periodDuration,
+  };
+  const clock = (a: Record<string, string>, timescale: number) => {
+    out.ahead = Number(a.presentationTimeOffset ?? 0) / timescale - periodStart;
   };
 
   // Inherited: a template on the adaptation set is overridden field by field by one
@@ -140,7 +168,7 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
 
   if (tmplAttrs.media) {
     const timescale = Number(tmplAttrs.timescale ?? 1);
-    const pto = Number(tmplAttrs.presentationTimeOffset ?? 0) / timescale;
+    clock(tmplAttrs, timescale);
     const startNumber = Number(tmplAttrs.startNumber ?? 1);
     if (tmplAttrs.initialization) {
       out.init = {
@@ -156,7 +184,8 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
         if (s.attrs.t !== undefined) t = Number(s.attrs.t);
         const d = Number(s.attrs.d ?? 0);
         const r = Number(s.attrs.r ?? 0);
-        const repeats = r < 0 ? Math.ceil((periodDuration * timescale - t) / d) - 1 : r;
+        const left = periodDuration + periodStart + out.ahead - t / timescale;
+        const repeats = r < 0 ? times(left * timescale, d) - 1 : r;
         for (let i = 0; i <= repeats; i++) {
           segments.push({
             uri: resolve(
@@ -164,7 +193,7 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
               repBase,
             ),
             byteRange: null,
-            start: t / timescale - pto,
+            start: t / timescale - out.ahead,
             duration: d / timescale,
           });
           t += d;
@@ -174,7 +203,7 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
     } else {
       const d = Number(tmplAttrs.duration ?? 0) / timescale;
       if (d <= 0) return null;
-      const count = Math.ceil(periodDuration / d);
+      const count = times(periodDuration, d);
       for (let i = 0; i < count; i++) {
         segments.push({
           uri: resolve(
@@ -187,7 +216,7 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
             repBase,
           ),
           byteRange: null,
-          start: i * d,
+          start: periodStart + i * d,
           duration: Math.min(d, periodDuration - i * d),
         });
       }
@@ -200,6 +229,7 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
   if (list) {
     const timescale = Number(list.attrs.timescale ?? 1);
     const d = Number(list.attrs.duration ?? 0) / timescale;
+    clock(list.attrs, timescale);
     const init = find(list, 'Initialization');
     if (init?.attrs.sourceURL)
       out.init = {
@@ -209,7 +239,7 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
     out.segments = findAll(list, 'SegmentURL').map((s, i) => ({
       uri: resolve(s.attrs.media ?? '', repBase),
       byteRange: range(s.attrs.mediaRange),
-      start: i * d,
+      start: periodStart + i * d,
       duration: d,
     }));
     return out;
@@ -217,6 +247,7 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
 
   const base = find(rep, 'SegmentBase') ?? find(set, 'SegmentBase');
   const init = base && find(base, 'Initialization');
+  clock(base?.attrs ?? {}, Number(base?.attrs.timescale ?? 1));
   out.init = init?.attrs.range ? { uri: repBase, byteRange: range(init.attrs.range) } : null;
   out.indexed = { uri: repBase, indexRange: range(base?.attrs.indexRange) };
   return out;

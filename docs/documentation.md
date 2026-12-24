@@ -226,7 +226,8 @@ transcribed in workers.
 
 While it works, a small pill sits in the top corner of the video with a progress ring,
 one word and the percentage: `Downloading`, `Starting`, `Listening`, `Transcribing` (the
-share of the file done), and `Ready` before it fades. Its x hides it for the rest of the
+share of the work done, which is twice over the file where the larger model takes part),
+and `Ready` before it fades. Its x hides it for the rest of the
 run. It needs no stylesheet. `status: false` turns it off, for a page that shows progress
 itself from `onState`.
 
@@ -262,11 +263,29 @@ The audio comes from wherever the player gets it. A plain element is read from i
 source: a file, or a URL that answers byte ranges. hls.js, dash.js and Shaka are read
 from their manifest, which is the index the backfill needs. Pass the player object to
 `attach` where you can; for a library this repo has no binding for (dash.js), attach
-the element and name the player as `owner`. Native HLS in Safari is read from the
-playlist the element names. The containers read are MP4 (flat and fragmented), Matroska
-and WebM, MPEG-TS, HLS and DASH; the codecs are what the browser's own `AudioDecoder`
-takes, AAC, Opus, FLAC, MP3 and Vorbis among them. AC-3, E-AC-3 and DTS are reported as
-`unsupported_codec`.
+the element and name the player as `owner`. A player that has one of them inside (Plyr
+with hls.js), or an engine of its own (Video.js), does not tell what it streams: name the
+inner one as `owner`, or give the address of the stream as `source`. Native HLS in Safari
+is read from the playlist the element names. Of several soundtracks the default one is
+heard, or the one in `language` when you set it, and not one the viewer changed to. The
+containers read are MP4 (flat and fragmented), Matroska and WebM, MPEG-TS, HLS and DASH;
+the codecs are what the browser's own `AudioDecoder` takes, AAC, Opus, FLAC, MP3 and
+Vorbis among them. HLS encrypted with AES-128 is read with the key its playlist names.
+AC-3, E-AC-3, DTS and audio under DRM are reported as `unsupported_codec`, a live stream
+as `unsupported_container`.
+
+The requests are made by a worker, so they carry no `Referer`, no cookies for another
+origin and none of the headers the page has its player add. When the host refuses them the
+page asks instead, the way the player does, for the whole stream and not only for what the
+player loads. With hls.js and Shaka that goes through the player's own loader, so
+`xhrSetup`, a loader of your own and request filters apply. For dash.js and a plain
+element the page uses `fetch`, with cookies where `setXHRWithCredentialsForType` or
+`crossorigin="use-credentials"` asks for them. A header added with dash.js 5's
+`addRequestInterceptor` is copied from the player's next request to the same host, which
+has to come within 20 seconds; before dash.js 5 it is not copied. A request is given up
+when nothing answers it for 30 seconds, or when it takes over two minutes. When this way
+fails too the error carries both answers. An address that works only once is not covered:
+give `source` one that lasts.
 
 `source` is the escape hatch for a media element whose own source a `fetch` cannot
 read. A `<video>` plays a cross-origin file that carries no CORS header, but reading its
@@ -281,12 +300,17 @@ and playback keeps its own URL while the transcription reads the copy.
 { state: 'warm', model }                                  // before any select: engine ready, model in memory or not
 { state: 'loading', step: 'engine' | 'model' | 'audio', loaded, total }
 { state: 'listening' }                                    // ready, first window running
-{ state: 'live', covered, duration, language }            // seconds covered so far
+{ state: 'live', covered, heard, duration, language }     // below
 { state: 'paused' }                                       // captions turned off in the browser's menu
 { state: 'complete', cues }
 { state: 'identified', identified }                     // a corpus file replaced the transcription
 { state: 'error', error }
 ```
+
+In `live`, `covered` is the seconds covered so far, and `heard` is where: a list of
+`[from, to]` pairs in order, and after it one of what the bigger model has gone over as
+well. There is no second list where that model takes no part: with `quality: 'fast'`, with
+a `model` of your own, or on a device with under five cores or 4 GB of memory.
 
 `identified` names the file shown: `sub_id`, `imdb_id`, `season`, `episode`, `lang`,
 `shift_ms` (added to its cue times), and `matched_sub_id`, the spoken-language file
