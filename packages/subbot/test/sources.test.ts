@@ -1,8 +1,179 @@
 import { describe, expect, it } from 'vitest';
-import { fromBytes, Reader } from '../src/audio/bytes.js';
+import { concat, fromBytes, Reader } from '../src/audio/bytes.js';
+import { readHeader } from '../src/audio/ebml.js';
 import { boxes, parseMoof } from '../src/audio/mp4.js';
-import { MkvSource } from '../src/audio/sources.js';
+import { MkvSource, openUrl } from '../src/audio/sources.js';
 import { media } from './fixtures.js';
+
+/** test/media behind a server that answers Range, slowly enough for requests to overlap. */
+function server(files: Record<string, Uint8Array> = {}) {
+  const asked: string[] = [];
+  let open = 0;
+  const log = { asked, most: 0 };
+  const fetchFn = (async (input: string, init?: { headers?: Record<string, string> }) => {
+    const name = new URL(input).pathname.slice(1);
+    const range = init?.headers?.range;
+    asked.push(range ? `${name} ${range}` : name);
+    log.most = Math.max(log.most, ++open);
+    await new Promise((r) => setTimeout(r, 5));
+    open--;
+    const file = files[name] ?? media(name);
+    const m = /bytes=(\d+)-(\d+)/.exec(range ?? '');
+    if (!m) return new Response(file.slice());
+    const part = file.slice(Number(m[1]), Number(m[2]) + 1);
+    return new Response(part, {
+      status: 206,
+      headers: {
+        'content-range': `bytes ${m[1]}-${Number(m[1]) + part.length - 1}/${file.length}`,
+      },
+    });
+  }) as unknown as typeof fetch;
+  return { fetchFn, log };
+}
+
+describe('opening a flat MP4', () => {
+  it('waits for its index, not for the rest of a body that names no length', async () => {
+    const file = media('sintel.mp4');
+    let send!: (to: number) => void;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        let at = 0;
+        send = (to) => {
+          c.enqueue(file.slice(at, to));
+          at = to;
+        };
+      },
+    });
+    const fetchFn = (async () => new Response(body)) as typeof fetch;
+    const opening = openUrl('https://x.test/film.m4a', undefined, fetchFn);
+    send(12_586); // ftyp and moov, to the byte
+    const src = await opening;
+    expect(src.duration).toBeCloseTo(20, 0);
+    expect(src.codec.kind).toBe('aac');
+    const second = src.chunks(0, 1);
+    send(40_000);
+    expect((await second).length).toBeGreaterThan(40);
+  });
+
+  it('reads the index of a large file and no more', async () => {
+    // Three megabytes of other things after it.
+    const rest = new Uint8Array(3 << 20);
+    rest.set([0, 48, 0, 0, 0x66, 0x72, 0x65, 0x65]);
+    const film = concat([media('sintel.mp4'), rest]);
+    const { fetchFn, log } = server({ 'film.mp4': film });
+    const src = await openUrl('https://x.test/film.mp4', undefined, fetchFn);
+    expect(src.duration).toBeCloseTo(20, 0);
+    expect(log.asked).toEqual(['film.mp4 bytes=0-262143']);
+  });
+
+  it('still finds the fragments of a file without a sample table', async () => {
+    const { fetchFn } = server();
+    const src = await openUrl('https://x.test/sintel-frag.mp4', undefined, fetchFn);
+    const all = await src.chunks(0, 20);
+    expect(all[0]?.ts).toBeCloseTo(0, 1);
+    expect(all.at(-1)?.ts).toBeGreaterThan(19);
+    const times = all.map((c) => c.ts);
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+  });
+});
+
+describe('an MPEG-TS file', () => {
+  it('sent whole and with no length told is opened once it is in', async () => {
+    // Longer than what the first look reads.
+    const file = concat([media('sintel.ts'), media('sintel.ts'), media('sintel.ts')]);
+    const body = new ReadableStream<Uint8Array>({
+      start: (c) => c.enqueue(file.slice(0, 600_000)),
+      async pull(c) {
+        await new Promise((r) => setTimeout(r, 20));
+        c.enqueue(file.slice(600_000));
+        c.close();
+      },
+    });
+    const fetchFn = (async () => new Response(body)) as typeof fetch;
+    const src = await openUrl('https://x.test/film.ts', undefined, fetchFn);
+    expect(src.container).toBe('ts');
+    expect(src.duration).toBeGreaterThan(1);
+    expect((await src.chunks(0, 1)).length).toBeGreaterThan(10);
+  });
+});
+
+describe('a stream', () => {
+  it('opens on its init segment, then fetches a window side by side and nothing twice', async () => {
+    const { fetchFn, log } = server();
+    const src = await openUrl('https://x.test/hls-fmp4/index.m3u8', undefined, fetchFn);
+    expect(log.asked).toEqual(['hls-fmp4/index.m3u8', 'hls-fmp4/init.mp4']);
+    const [a, b] = await Promise.all([src.chunks(0, 12), src.chunks(5, 19)]);
+    expect(log.most).toBeGreaterThan(2);
+    expect(new Set(log.asked).size).toBe(log.asked.length);
+    expect(a.at(-1)?.ts).toBeGreaterThan(11.9);
+    const times = b.map((c) => c.ts);
+    expect(times).toEqual([...times].sort((x, y) => x - y));
+    // A frame keeps its own bytes alive, not the segment it came in.
+    expect(a.every((c) => c.data.buffer.byteLength === c.data.length)).toBe(true);
+  });
+
+  it('asks for no more of a window nobody waits for', async () => {
+    const { fetchFn, log } = server();
+    const src = await openUrl('https://x.test/hls-fmp4/index.m3u8', undefined, fetchFn);
+    const before = log.asked.length;
+    const stop = new AbortController();
+    stop.abort();
+    await expect(src.chunks(0, 20, stop.signal)).rejects.toThrow();
+    expect(log.asked).toHaveLength(before);
+  });
+
+  it('lets go of the segments nobody reads again', async () => {
+    const { fetchFn, log } = server();
+    const src = await openUrl('https://x.test/hls-fmp4/index.m3u8', undefined, fetchFn);
+    await src.chunks(0, 20);
+    const before = log.asked.length;
+    src.trim?.([[10, 20]]);
+    await src.chunks(12, 18);
+    expect(log.asked).toHaveLength(before);
+    await src.chunks(1, 2);
+    expect(log.asked).toHaveLength(before + 1);
+  });
+});
+
+describe('a Matroska file with attachments', () => {
+  it('is opened without reading them', async () => {
+    const file = media('sintel-aac.mkv');
+    const h = await readHeader(new Reader(fromBytes(file)));
+    const at = h?.firstCluster ?? 0;
+    const size = 3_000_000;
+    const fonts = new Uint8Array(12 + size);
+    fonts.set([
+      0x19,
+      0x41,
+      0xa4,
+      0x69,
+      0x01,
+      0,
+      0,
+      0,
+      0,
+      (size >> 16) & 255,
+      (size >> 8) & 255,
+      size & 255,
+    ]);
+    const whole = new Uint8Array(file.length + fonts.length);
+    whole.set(file.subarray(0, at));
+    whole.set(fonts, at);
+    whole.set(file.subarray(at), at + fonts.length);
+    const src = fromBytes(whole);
+    const read = src.read.bind(src);
+    let bytes = 0;
+    src.read = async (a, b) => {
+      const got = await read(a, b);
+      bytes += got.length;
+      return got;
+    };
+    const again = await readHeader(new Reader(src, 4096));
+    expect(again?.tracks.length).toBe(h?.tracks.length);
+    expect(again?.firstCluster).toBe(at + fonts.length);
+    expect(bytes).toBeLessThan(100_000);
+  });
+});
 
 describe('a Matroska file with no Cues', () => {
   it('goes on from the clusters it has read, not from the first one again', async () => {

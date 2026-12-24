@@ -17,31 +17,58 @@ message.
 
 The audio worker opens the source and answers windows of 16 kHz mono PCM. It demuxes
 MP4 (flat and fragmented), Matroska and WebM, MPEG-TS, HLS and DASH itself, reads the
-least it can (a window of a flat MP4 is a few Range requests), and decodes with the
-browser's `AudioDecoder`. Nothing is decoded ahead of a request. HLS and DASH segments
-are read as fragmented MP4 or MPEG-TS; WebM segments are not.
+least it can (a flat MP4 with its index in front opens with one request, or two when the
+index is over 256 KB, as a film's is; a window of it is a few more, six at a time), and
+decodes with the browser's `AudioDecoder`. Nothing is
+decoded ahead of a request. A server without Range support sends the whole file, which is
+read while it arrives. HLS and DASH segments are read as fragmented MP4 or MPEG-TS; WebM
+segments are not. Their audio is kept until the last tier has covered it.
 
-The live ASR worker runs the small model on short windows from the playhead: two
-seconds first, then six, as far ahead as it gets. Its first window is what
-sets the time to the first cue.
+The live ASR worker runs the small model from the playhead, as far ahead as it gets.
+It is given the one phrase being said there first, which sets the time to the first
+cue, and then longer windows, up to fifteen seconds, as the lead leaves time for them:
+the model reads better with more to go on.
 
 It is started before the click. When the session offers the transcription row it
 calls the engine's `warm`, and `src/warm.ts` spawns the live worker then: the engine
-is compiled and its heap grown, and the model loaded into it when a past run left it
-in the Cache API. A model that is not there is not downloaded, that waits for the
-select. The run that follows takes the worker over, so the click pays for the first
-window alone. One warm worker per page, dropped after five minutes without a select.
+is compiled, and the model loaded into it when a past run left it in the Cache API. A
+model that is not there is not downloaded, that waits for the select. The run that follows takes the worker over, so the click pays for the first
+window alone. One warm worker per page, dropped after five minutes without a select,
+and none started while a run is on.
 
 The quality pool, up to three workers with the bigger model, re-does every window in
 fifteen second pieces, nearest the playhead first and then from the start of the
-file. Its cues replace the live ones. The pool starts after the first live window so
-it never competes with it, and it is empty on a small machine.
+file. Its cues replace the live ones. The pool, its download included, starts once the
+live tier is thirty seconds ahead, so it never competes with it for the network or the
+cores, and it is empty on a small machine. The first of its workers downloads the model
+and the others take it from the Cache API; where nothing can be kept there is only the
+first. When the bigger model cannot be had, or fails for good, the live tier does the
+whole file.
 
-The scheduler (`src/schedule.ts`) is a set of intervals per tier and two functions
-that answer the next window. Windows are cut at the quietest point of their last
-second so a line is not split. A seek drops a live window that is far away with most
-of its cost ahead, by stopping that worker and starting another; there is no other
-way to interrupt a decode.
+The scheduler (`src/schedule.ts`) is a set of intervals per tier and two functions:
+`nextWindow` answers the next stretch to read, `phrase` where to cut it. The voice
+detector hears a window before the model does. Silence is never transcribed, a window
+starts at the first word and ends in a pause of its second half, and the next one starts
+where it was cut. Only talk without such a pause is cut elsewhere, where it is quietest.
+
+A window picked before a seek, or before the model was in, is picked again from where the
+viewer is. A seek also drops a live window that is far away, unless it is done in a second
+or so, by stopping that worker and starting another; there is no other way to interrupt a
+decode. While the seek bar is dragged nothing new is read until it rests.
+
+A read or a window that fails is tried again, for three minutes in all: a connection drops
+and comes back, and the lines so far stay on screen. Seven seconds when nothing has been
+read yet. A seek tries at once, and does not count as one of the tries.
+
+A window is decoded in one pass, whole, and cut into lines where the model wrote a
+timestamp. It is given two seconds of silence after its last word (`ROOM` in
+`src/asr/models.ts`): cut off right after it, Whisper goes on making words up. A line it
+was not sure of is dropped, by Whisper's own mark for a failed decode (`SURE` in
+`src/cues.ts`), and a line too long for the screen is cut after a sentence or in a pause.
+A decoder that goes round in circles is stopped at more characters than anyone says in the
+time. One that runs out of room, as Whisper's 224 tokens are for fast talk in Bengali or
+Burmese, says where, and the next window starts there. A window with speech in it and no
+line to show for it is heard again in two halves.
 
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and
@@ -60,9 +87,10 @@ file while a lookup is out waits for the answer before it resolves.
 ## Models
 
 q8_0 on purpose: on single-thread WebAssembly it is the fastest quantisation measured
-(tiny 0.4x realtime, base 0.8x) and within a point of f16 on accuracy. By default the
-models come from the whisper.cpp mirror on HuggingFace and are kept in the Cache API;
-`models` points at a self-hosted copy. The Silero VAD model is fetched with them.
+(a second of talk takes tiny 0.1 s and base 0.18 s on one core of a PC without AVX) and
+within a point of f16 on accuracy. By default the models come from the whisper.cpp mirror
+on HuggingFace and are kept in the Cache API; `models` points at a self-hosted copy. The
+Silero VAD model is fetched with them.
 
 | quality    | live              | behind              |
 | ---------- | ----------------- | ------------------- |
@@ -73,19 +101,23 @@ models come from the whisper.cpp mirror on HuggingFace and are kept in the Cache
 ## The WebAssembly build
 
 `wasm/build.sh` builds `wasm/dist/subbot.{js,wasm}` from a pinned whisper.cpp with
-Emscripten: single thread (no SharedArrayBuffer, so it runs on any page), SIMD, no
+Emscripten 7.0.5: single thread (no SharedArrayBuffer, so it runs on any page), SIMD, no
 filesystem, embind. `wasm/subbot.cpp` is the binding: load a model, load the VAD,
 transcribe a float buffer with the options that matter here (trimmed encoder context,
-greedy, no fallbacks, a token cap, streaming segments), detect a language. The model
-is read straight off the JavaScript array, and the heap is grown once before it, so a
-cached model is in memory in under a hundred milliseconds rather than half a second.
-The built files are committed because CI has no Emscripten.
+greedy, no fallbacks, a limit on what is written, streaming segments), detect a language.
+The model is read straight off the JavaScript array, so a cached one is in memory in under
+a hundred milliseconds. An engine takes 170 MB with the small model in it and 290 MB with
+the base model. The built files are committed because CI has no Emscripten.
 
-Two one-line patches go on whisper.cpp at build time, both about the first window.
-Language detection ran before `audio_ctx` was applied, so a four second window was
-encoded as thirty seconds; and the window was encoded a second time for the decode
-after the detection pass had encoded it. Together they were seven of the nine
-seconds the first cue took on one WebAssembly thread.
+`wasm/whisper.patch` goes on whisper.cpp at build time; `build.sh` lists what it does.
+Most of it is work a short window does not need: thirty seconds encoded to detect a
+language, the same window encoded twice, positions padded to the next 256, logits for
+tokens nobody samples.
+
+`wasm/kernels.c` holds the matrix products, which are four fifths of a window. ggml has
+no WebAssembly code for whole blocks of a product, only for one row by one column at a
+time; these take eight columns or four rows at once. `kernels.test.c` checks them against
+the same products worked out one element at a time, and `build.sh` runs it before it links.
 
 ## Tests
 

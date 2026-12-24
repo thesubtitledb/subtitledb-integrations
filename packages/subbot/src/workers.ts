@@ -61,7 +61,7 @@ class Client<Out, In extends { type: string; id?: number }> {
 
   constructor(
     spawn: Spawn,
-    public onFail: (e: Error) => void,
+    private readonly onFail: (e: Error) => void,
   ) {
     this.worker = spawn();
     this.worker.onmessage = ({ data }) => this.receive(data as In);
@@ -103,10 +103,18 @@ class Client<Out, In extends { type: string; id?: number }> {
 
   private fail(e: Error): void {
     if (this.dead) return;
+    this.stop(e);
+    this.onFail(e);
+  }
+
+  /** No more of it, whichever way it ended: a worker that failed still holds its memory. */
+  private stop(e: Error): void {
     this.dead = true;
+    this.worker.onmessage = null;
+    this.worker.onerror = null;
+    this.worker.terminate();
     for (const w of this.waiting.values()) w.reject(e);
     this.waiting.clear();
-    this.onFail(e);
   }
 
   post(m: Out, transfer: Transferable[] = []): void {
@@ -133,15 +141,8 @@ class Client<Out, In extends { type: string; id?: number }> {
   }
 
   terminate(): void {
-    if (this.terminated) return;
-    this.dead = true;
     this.terminated = true;
-    this.worker.onmessage = null;
-    this.worker.onerror = null;
-    this.worker.terminate();
-    const e = new SubbotError('the worker was stopped', 'aborted');
-    for (const w of this.waiting.values()) w.reject(e);
-    this.waiting.clear();
+    if (!this.dead) this.stop(new SubbotError('the worker was stopped', 'aborted'));
   }
 }
 
@@ -156,9 +157,10 @@ export type LoadProgress = (what: 'wasm' | 'model' | 'vad', loaded: number, tota
 
 export interface Done {
   segments: Segment[];
-  spans?: Array<[number, number]>;
   lang: string;
   ms: number;
+  /** The model broke off, and its last whole line ends there. */
+  cut?: number;
 }
 
 /**
@@ -173,24 +175,35 @@ export class AsrWorker {
   private rejectReady: ((e: Error) => void) | null = null;
   private loading: boolean;
   busy: { t0: number; t1: number; started: number } | null = null;
+  /** The model is in. */
+  up = false;
+  /** The models are kept on this device: stopping this worker does not cost a download. */
+  stored = false;
   onProgress: LoadProgress;
 
   constructor(
     spawn: Spawn,
     readonly assets: AsrAssets,
     onProgress: LoadProgress,
-    onFail: (e: Error) => void,
+    public onFail: (e: Error) => void,
     load = true,
   ) {
     this.onProgress = onProgress;
     this.loading = load;
-    this.client = new Client<ToAsr, FromAsr>(spawn, onFail);
+    this.client = new Client<ToAsr, FromAsr>(spawn, (e) => {
+      // Gone before its model was in: whoever waits for that hears of it.
+      this.rejectReady?.(e);
+      this.onFail(e);
+    });
     this.ready = new Promise<void>((resolve, reject) => {
       const off = this.client.on((m) => {
         if (m.type === 'progress') this.onProgress(m.what, m.loaded, m.total);
         else if (m.type === 'ready') {
-          off();
+          this.up = true;
           resolve();
+        } else if (m.type === 'stored') {
+          off();
+          this.stored = m.kept;
         } else if (m.type === 'error' && m.id === undefined) {
           off();
           reject(new SubbotError(m.message, 'model_download'));
@@ -206,10 +219,6 @@ export class AsrWorker {
 
   get dead(): boolean {
     return this.client.dead;
-  }
-
-  set onFail(fn: (e: Error) => void) {
-    this.client.onFail = fn;
   }
 
   /** Fetch and load the model, once. `ready` resolves when it is in. */
@@ -231,20 +240,24 @@ export class AsrWorker {
       const m = await this.client.request(
         (id) => ({ type: 'transcribe', id, pcm, t0, opts }),
         (x): x is Extract<FromAsr, { type: 'done' }> => x.type === 'done',
-        [pcm.buffer],
+        [],
         (x) => {
           if (x.type === 'segment') onSegment?.(x.segment);
         },
       );
-      return {
-        segments: m.segments,
-        lang: m.lang,
-        ms: m.ms,
-        ...(m.spans ? { spans: m.spans } : {}),
-      };
+      return m;
     } finally {
       this.busy = null;
     }
+  }
+
+  /** Where somebody speaks in `pcm`, in file time. Null without a voice detector. */
+  async listen(pcm: Int16Array, t0: number): Promise<Array<[number, number]> | null> {
+    const m = await this.client.request(
+      (id) => ({ type: 'vad', id, pcm, t0 }),
+      (x): x is Extract<FromAsr, { type: 'spans' }> => x.type === 'spans',
+    );
+    return m.spans;
   }
 
   async detect(pcm: Int16Array): Promise<{ lang: string; p: number }> {
@@ -305,9 +318,17 @@ export class AudioWorker {
     });
   }
 
-  async read(t0: number, t1: number): Promise<{ t0: number; pcm: Int16Array }> {
+  /** `signal` aborted, nobody waits for it: what is not under way yet is not fetched. */
+  async read(
+    t0: number,
+    t1: number,
+    signal?: AbortSignal,
+  ): Promise<{ t0: number; pcm: Int16Array }> {
     const m = await this.client.request(
-      (id) => ({ type: 'read', id, t0, t1 }),
+      (id) => {
+        signal?.addEventListener('abort', () => this.client.post({ type: 'cancel', id }));
+        return { type: 'read', id, t0, t1 };
+      },
       (x): x is Extract<FromAudio, { type: 'pcm' }> => x.type === 'pcm',
     );
     return { t0: m.t0, pcm: m.pcm };

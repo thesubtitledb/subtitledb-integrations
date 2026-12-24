@@ -179,9 +179,9 @@ export interface TranscribeRequest {
  * bundling its own engine passes one directly.
  * Returns WebVTT text, which rides the same blob-URL path as a fetched subtitle.
  *
- * `warm`, when the engine has one, is called each time the row is offered, so the
- * engine can be ready before the click. It must not download a model: the row being
- * on screen is not a request for one.
+ * `warm`, when the engine has one, is called each time the row is offered or sure to
+ * be, so the engine can be ready before the click. It must not download a model: the
+ * row being on screen is not a request for one.
  */
 export type Transcriber = ((
   req: TranscribeRequest,

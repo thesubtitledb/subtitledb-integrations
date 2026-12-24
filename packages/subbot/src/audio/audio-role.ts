@@ -22,23 +22,16 @@ export class AudioRole {
 
   constructor(private readonly post: Post) {}
 
-  /** Reads go one at a time: the decoder is one instance, and two in flight would
+  /** Windows are decoded one at a time: the decoder is one instance, and two in flight would
    * hand each other's samples back. */
-  private chain: Promise<void> = Promise.resolve();
+  private decoding: Promise<unknown> = Promise.resolve();
+  private readonly reading = new Map<number, AbortController>();
 
   async handle(m: ToAudio): Promise<void> {
-    if (m.type === 'read') {
-      const run = () => this.guarded(m);
-      this.chain = this.chain.then(run, run);
-      return;
-    }
-    await this.guarded(m);
-  }
-
-  private async guarded(m: ToAudio): Promise<void> {
     try {
       if (m.type === 'init') await this.init(m.source, m.language);
       else if (m.type === 'read') await this.read(m.id, m.t0, m.t1);
+      else if (m.type === 'cancel') this.reading.get(m.id)?.abort();
       else if (m.type === 'feed') this.feed(m.bytes, m.init, m.start);
       else if (m.type === 'trim') this.source?.trim?.(m.keep);
     } catch (err) {
@@ -58,7 +51,7 @@ export class AudioRole {
     // fetch is a method of the global: handed over bare and called as a property of
     // a source it throws "Illegal invocation". A wrapper keeps the receiver.
     const fetchFn: typeof fetch = (input, init) => fetch(input, init);
-    if (spec.kind === 'blob') this.source = await openBlob(spec.blob, language, fetchFn);
+    if (spec.kind === 'blob') this.source = await openBlob(spec.blob, language);
     else if (spec.kind === 'url') this.source = await openUrl(spec.url, language, fetchFn);
     else if (spec.kind === 'hls')
       this.source = await new SegmentedSource('hls', fetchFn, language).openHls(spec.url);
@@ -121,10 +114,22 @@ export class AudioRole {
   private async read(id: number, t0: number, t1: number): Promise<void> {
     const s = this.source;
     if (!s) throw new SubbotError('read before open', 'no_source');
-    const dec = await this.decoderFor();
-    const from = Math.max(0, t0 - LEAD_IN);
-    const chunks = await s.chunks(from, t1);
-    const { t0: at, pcm } = await dec.decode(chunks, t0);
-    this.post({ type: 'pcm', id, t0: at, pcm }, [pcm.buffer]);
+    const stop = new AbortController();
+    this.reading.set(id, stop);
+    try {
+      const dec = await this.decoderFor();
+      // Two windows fetch side by side: the one a viewer waits for is not held up by the other.
+      const chunks = await s.chunks(Math.max(0, t0 - LEAD_IN), t1, stop.signal);
+      const run = () => {
+        stop.signal.throwIfAborted();
+        return dec.decode(chunks, t0);
+      };
+      const decoded = this.decoding.then(run, run);
+      this.decoding = decoded;
+      const { t0: at, pcm } = await decoded;
+      this.post({ type: 'pcm', id, t0: at, pcm }, [pcm.buffer]);
+    } finally {
+      this.reading.delete(id);
+    }
   }
 }

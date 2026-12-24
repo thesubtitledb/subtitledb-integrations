@@ -10,11 +10,14 @@
 import createSubbot, { type SubbotModule } from '../../wasm/dist/subbot.js';
 import { toFloat32 } from '../audio/resample.js';
 import type { Segment } from '../cues.js';
-import { fetchCached } from './fetch-cached.js';
-import { MODEL_BYTES } from './models.js';
+import { type Fetched, fetchCached } from './fetch-cached.js';
 import type { AsrOptions, FromAsr, ToAsr } from './protocol.js';
 
 type Post = (m: FromAsr, transfer?: Transferable[]) => void;
+
+/** "lmgg", as every ggml file starts. */
+const isModel = (b: Uint8Array): boolean =>
+  b[0] === 0x6c && b[1] === 0x6d && b[2] === 0x67 && b[3] === 0x67;
 
 type Init = Extract<ToAsr, { type: 'init' }>;
 type Progress = (what: 'wasm' | 'model' | 'vad') => (loaded: number, total: number) => void;
@@ -71,10 +74,10 @@ export class AsrRole {
     await this.finishLoad(fetching);
   }
 
-  private fetchModels(m: Init): Promise<[Uint8Array, Uint8Array | null]> {
+  private fetchModels(m: Init): Promise<[Fetched, Fetched | null]> {
     return Promise.all([
-      fetchCached(m.modelUrl, m.cacheName, this.progress('model')),
-      m.vadUrl ? fetchCached(m.vadUrl, m.cacheName, this.progress('vad')) : null,
+      fetchCached(m.modelUrl, m.cacheName, this.progress('model'), isModel),
+      m.vadUrl ? fetchCached(m.vadUrl, m.cacheName, this.progress('vad'), isModel) : null,
     ]);
   }
 
@@ -93,22 +96,20 @@ export class AsrRole {
       printErr: () => {},
     });
     engine(1, 1);
-    // The model's weights, the decoder state and room to work: one growth, not the
-    // dozen the allocator would ask for one by one under the load.
-    const name = /ggml-([\w.-]+)\.bin/.exec(m.modelUrl)?.[1] ?? '';
-    mod.reserve((MODEL_BYTES[name] ?? 100_000_000) + 64_000_000);
     this.mod = mod;
   }
 
-  private async finishLoad(fetching: Promise<[Uint8Array, Uint8Array | null]>): Promise<void> {
+  private async finishLoad(fetching: Promise<[Fetched, Fetched | null]>): Promise<void> {
     const mod = this.mod;
     if (!mod) throw new Error('ASR engine missing');
     const [model, vad] = await fetching;
-    if (!mod.load_model(model, true)) throw new Error('whisper could not read the model file');
-    if (vad && !mod.load_vad(vad)) throw new Error('whisper could not read the VAD model');
+    if (!mod.load_model(model.bytes, true)) throw new Error('whisper could not load the model');
+    if (vad && !mod.load_vad(vad.bytes)) throw new Error('whisper could not load the VAD model');
     this.vadLoaded = Boolean(vad);
     this.loaded = true;
     this.post({ type: 'ready' });
+    const kept = await Promise.all([model.stored, vad?.stored ?? true]);
+    this.post({ type: 'stored', kept: kept.every(Boolean) });
   }
 
   private need(): SubbotModule {
@@ -119,35 +120,13 @@ export class AsrRole {
   private transcribe(id: number, pcm: Int16Array, t0: number, opts: AsrOptions): void {
     const mod = this.need();
     const started = performance.now();
-    const audio = toFloat32(pcm);
-    // Silence and music cost nothing: a window with no speech in it is answered empty
-    // without the model seeing it. It is also what keeps "Thank you." off a quiet scene.
-    let spans: Array<[number, number]> | undefined;
-    if (this.vadLoaded) {
-      const r = JSON.parse(
-        mod.vad(audio, JSON.stringify({ threshold: 0.35, min_silence_ms: 200, pad_ms: 60 })),
-      ) as unknown;
-      spans = Array.isArray(r)
-        ? (r as Array<[number, number]>).map(([a, b]) => [a + t0, b + t0])
-        : undefined;
-      if (spans && spans.length === 0) {
-        this.post({
-          type: 'done',
-          id,
-          segments: [],
-          lang: opts.language,
-          ms: performance.now() - started,
-        });
-        return;
-      }
-    }
     mod.onSegment = (json) => {
       const s = JSON.parse(json) as Segment;
       this.post({ type: 'segment', id, segment: { ...s, t0: s.t0 + t0, t1: s.t1 + t0 } });
     };
     const r = JSON.parse(
       mod.transcribe(
-        audio,
+        toFloat32(pcm),
         JSON.stringify({
           language: opts.language,
           translate: opts.translate,
@@ -155,27 +134,31 @@ export class AsrRole {
           token_timestamps: opts.tokenTimestamps,
           max_len: opts.maxLen,
           single_segment: opts.singleSegment,
-          max_tokens: opts.maxTokens,
+          max_chars: opts.maxChars,
           no_context: true,
           time_offset: t0,
           ...(opts.prompt ? { prompt: opts.prompt } : {}),
         }),
       ),
-    ) as { error?: string; lang?: string; segments?: Segment[] };
+    ) as { error?: string; lang?: string; segments?: Segment[]; cut?: number };
     mod.onSegment = undefined;
     if (r.error) throw new Error(r.error);
     this.post({
       type: 'done',
       id,
       segments: r.segments ?? [],
-      ...(spans ? { spans } : {}),
       lang: r.lang ?? opts.language,
       ms: performance.now() - started,
+      ...(r.cut === undefined ? {} : { cut: r.cut }),
     });
   }
 
   private vad(id: number, pcm: Int16Array, t0: number): void {
     const mod = this.need();
+    if (!this.vadLoaded) {
+      this.post({ type: 'spans', id, spans: null });
+      return;
+    }
     const r = JSON.parse(
       mod.vad(toFloat32(pcm), JSON.stringify({ threshold: 0.35, min_silence_ms: 200, pad_ms: 60 })),
     ) as Array<[number, number]> | { error: string };

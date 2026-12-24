@@ -10,7 +10,13 @@ import { SubbotError } from '../errors.js';
 export interface ByteSource {
   /** Total length, or null when the server would not say. */
   size: number | null;
-  read(start: number, end: number): Promise<Uint8Array>;
+  /**
+   * The bytes of `[start, end)`, or as far as the source goes. One that is still coming in
+   * answers once it has `least`: what is past that is asked for to save a request.
+   */
+  read(start: number, end: number, least?: number): Promise<Uint8Array>;
+  /** A body that broke off ends here: what is past it will not come from this one. */
+  broken?: number;
 }
 
 export function fromBytes(bytes: Uint8Array): ByteSource {
@@ -33,34 +39,84 @@ export function fromBlob(blob: Blob): ByteSource {
 
 export const RETRIES = 2;
 export const RETRY_MS = 300;
-/** Range requests in flight at once for one window. */
+/** Requests in flight at once for one window. */
 export const READS = 6;
 
 /**
- * Many ranges of one source, `READS` at a time, in order. A window of audio in a
- * high-bitrate MP4 is dozens of ranges (the audio sits between ~100 KB runs of video),
- * and one after another each is a full round trip to the host. The first is read
- * alone: it learns whether the server honours Range, and if not the rest come from the
- * whole body it kept.
+ * `read` for each of `items`, `READS` at a time, the answers in order. A window of audio
+ * in a high-bitrate MP4 is dozens of ranges (the audio sits between ~100 KB runs of
+ * video), one in a stream a few segments, and one after another each is a full round
+ * trip to the host.
  */
-export async function readRanges(
-  src: ByteSource,
-  ranges: ReadonlyArray<readonly [number, number]>,
-): Promise<Uint8Array[]> {
-  const out: Uint8Array[] = new Array(ranges.length);
-  const first = ranges[0];
-  if (!first) return out;
-  out[0] = await src.read(first[0], first[1]);
-  let next = 1;
+export async function readAll<A, B>(
+  items: readonly A[],
+  read: (item: A) => Promise<B>,
+  signal?: AbortSignal,
+): Promise<B[]> {
+  const out: B[] = new Array(items.length);
+  let next = 0;
   const lane = async (): Promise<void> => {
-    while (next < ranges.length) {
+    while (next < items.length) {
+      signal?.throwIfAborted();
       const i = next++;
-      const [a, b] = ranges[i] as readonly [number, number];
-      out[i] = await src.read(a, b);
+      out[i] = await read(items[i] as A);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(READS, ranges.length - 1) }, lane));
+  await Promise.all(Array.from({ length: Math.min(READS, items.length) }, lane));
   return out;
+}
+
+/**
+ * A body read while it arrives. A read waits for its own bytes and no more: the head of
+ * a soundtrack is enough to start on, and its end may be seconds away.
+ */
+export function fromBody(res: Response): ByteSource {
+  // Of an encoded body the header gives the size on the wire, not of what is read here.
+  const told = res.headers.get('content-encoding') ? 0 : Number(res.headers.get('content-length'));
+  let bytes = new Uint8Array(told || 1 << 20);
+  let have = 0;
+  let over = false;
+  let failed: unknown;
+  let waiting: Array<() => void> = [];
+  const src: ByteSource = {
+    size: told || null,
+    async read(start, end, least = end) {
+      while (have < least && !over) await new Promise<void>((r) => waiting.push(r));
+      if (have < least && failed) throw failed;
+      return bytes.subarray(start, Math.min(end, have));
+    },
+  };
+  const pull = async (): Promise<void> => {
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (have + value.length > bytes.length) {
+        const more = new Uint8Array(Math.max(bytes.length * 2, have + value.length));
+        more.set(bytes.subarray(0, have));
+        bytes = more;
+      }
+      bytes.set(value, have);
+      have += value.length;
+      wake();
+    }
+    src.size = have;
+  };
+  const wake = () => {
+    const all = waiting;
+    waiting = [];
+    for (const go of all) go();
+  };
+  pull()
+    .catch((e) => {
+      failed = e;
+      src.broken = have;
+    })
+    .finally(() => {
+      over = true;
+      wake();
+    });
+  return src;
 }
 
 /**
@@ -70,29 +126,59 @@ export async function readRanges(
  * file and the only option for a large one.
  */
 export function fromUrl(url: string, fetchFn: typeof fetch = fetch): ByteSource {
-  let whole: Uint8Array | null = null;
+  let size: number | null = null;
+  let whole: ByteSource | null = null;
+  let again: Promise<Uint8Array> | null = null;
+
+  const get = async (start: number, end: number, least?: number): Promise<Uint8Array> => {
+    const ask = () => fetchFn(url, { headers: { range: `bytes=${start}-${end - 1}` } });
+    let res = await ask();
+    // A 5xx is often one bad node behind a balancer (archive.org has them): ask again.
+    for (let i = 1; i <= RETRIES && res.status >= 500; i++) {
+      await new Promise((r) => setTimeout(r, RETRY_MS * i));
+      res = await ask();
+    }
+    const told = /\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '');
+    if (told) size = Number(told[1]);
+    // Past the end of a file that did not say where that is.
+    if (res.status === 416) return new Uint8Array(0);
+    if (res.status === 206) {
+      const got = new Uint8Array(await res.arrayBuffer());
+      // A server may answer with less than it was asked for.
+      const rest = start + got.length;
+      if (!got.length || size === null || rest >= Math.min(end, size)) return got;
+      return concat([got, await get(rest, end)]);
+    }
+    if (res.status === 200) {
+      whole = fromBody(res);
+      return whole.read(start, end, least);
+    }
+    throw new SubbotError(`reading ${url} answered ${res.status}`, 'audio_unreadable');
+  };
+
   const src: ByteSource = {
-    size: null,
-    async read(start, end) {
-      if (whole) return whole.subarray(start, Math.min(end, whole.length));
-      const ask = () => fetchFn(url, { headers: { range: `bytes=${start}-${end - 1}` } });
-      let res = await ask();
-      // A 5xx is often one bad node behind a balancer (archive.org has them): ask again.
-      for (let i = 1; i <= RETRIES && res.status >= 500; i++) {
-        await new Promise((r) => setTimeout(r, RETRY_MS * i));
-        res = await ask();
+    get size() {
+      return whole ? whole.size : size;
+    },
+    async read(start, end, least) {
+      if (again) {
+        await again;
+        return src.read(start, end, least);
       }
-      if (res.status === 206) {
-        const m = /\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '');
-        if (m) src.size = Number(m[1]);
-        return new Uint8Array(await res.arrayBuffer());
+      const need = Math.min(least ?? end, whole?.size ?? end);
+      if (whole?.broken !== undefined && whole.broken < need) {
+        // What is past the break is asked for again, once for all who wait for it: the
+        // answer is the whole file again.
+        size = whole.size;
+        whole = null;
+        again = get(start, end, least);
+        try {
+          return await again;
+        } finally {
+          again = null;
+        }
       }
-      if (res.status === 200) {
-        whole = new Uint8Array(await res.arrayBuffer());
-        src.size = whole.length;
-        return whole.subarray(start, Math.min(end, whole.length));
-      }
-      throw new SubbotError(`reading ${url} answered ${res.status}`, 'audio_unreadable');
+      return whole ? whole.read(start, end, least) : get(start, end, least);
     },
   };
   return src;
@@ -108,7 +194,7 @@ export class Reader {
 
   constructor(
     readonly src: ByteSource,
-    private readonly chunk = 256 * 1024,
+    public chunk = 256 * 1024,
   ) {}
 
   get size(): number | null {
@@ -122,7 +208,7 @@ export class Reader {
       return c.data.subarray(start - c.start, end - c.start);
     }
     const want = Math.max(end - start, this.chunk);
-    const data = await this.src.read(start, start + want);
+    const data = await this.src.read(start, start + want, end);
     this.cache = { start, data };
     if (data.length < end - start) return data;
     return data.subarray(0, end - start);

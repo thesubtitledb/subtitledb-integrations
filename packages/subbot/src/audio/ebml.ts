@@ -186,7 +186,9 @@ export async function readHeader(r: Reader): Promise<MkvHeader | null> {
       break;
     }
     if (e.size === UNKNOWN) break;
-    const data = await r.read(dataStart, dataStart + e.size);
+    // Fonts and covers can be tens of megabytes before the first cluster: skipped unread.
+    const used = [ID.SeekHead, ID.Info, ID.Tracks, ID.Cues].some((id) => id === e.id);
+    const data = used ? await r.read(dataStart, dataStart + e.size) : new Uint8Array(0);
     if (e.id === ID.SeekHead) {
       for (const seek of elements(data).filter((c) => c.id === ID.Seek)) {
         let id = 0;

@@ -67,6 +67,91 @@ describe('segmentsToCues', () => {
     expect(cues[cues.length - 1]?.end).toBe(6);
   });
 
+  /** The words of `text` as tokens, each with the seconds it takes. */
+  const timed = (text: string, at: Array<[number, number]>) =>
+    text.split(' ').map((w, i) => ({
+      text: i === 0 ? w : ` ${w}`,
+      t0: at[i]?.[0] ?? 0,
+      t1: at[i]?.[1] ?? 0,
+      p: 0.9,
+    }));
+
+  it('drops a line the model was not sure of', () => {
+    const unsure = seg(0, 2, "I'm going to kill you.", { p: 0.3 });
+    const sure = seg(2, 4, 'Good night, kids.', { p: 0.4 });
+    expect(segmentsToCues([unsure, sure], 'live', 0, 4).map((c) => c.text)).toEqual([
+      'Good night, kids.',
+    ]);
+  });
+
+  it('gives two sentences with a pause between them a line each', () => {
+    const text = 'Are you hurt? I am okay.';
+    const tokens = timed(text, [
+      [0, 0.4],
+      [0.4, 0.8],
+      [0.8, 1.6],
+      [1.6, 2.6],
+      [2.6, 2.9],
+      [2.9, 3.4],
+    ]);
+    const cues = segmentsToCues([seg(0, 3.5, text, { tokens })], 'live', 0, 4, [
+      [0.1, 1.4],
+      [2.4, 3.5],
+    ]);
+    expect(cues).toMatchObject([
+      { start: 0, end: 1.4, text: 'Are you hurt?' },
+      { start: 2.4, end: 3.5, text: 'I am okay.' },
+    ]);
+    // Said in one breath they are one line.
+    expect(
+      segmentsToCues([seg(0, 3.5, text, { tokens })], 'live', 0, 4, [[0.1, 3.5]]),
+    ).toHaveLength(1);
+  });
+
+  it('cuts a long line after a sentence, not in the middle of one', () => {
+    const first = 'Look, we have to follow our passions, all of us.';
+    const second = 'You have your robotics and I just want to be awesome in space.';
+    const cues = segmentsToCues([seg(0, 6, `${first} ${second}`)], 'quality', 0, 6);
+    expect(cues.map((c) => c.text)).toEqual([first, second]);
+    expect(cues[0]?.end).toBeLessThanOrEqual(cues[1]?.start ?? 0);
+  });
+
+  it('counts a full-width character as the two it takes on screen', () => {
+    const text =
+      '私は長い間この街に住んでいますがまだ誰も本当のことを教えてくれませんでしたので自分で調べることにしましたそして今日';
+    const cues = segmentsToCues([seg(0, 6, text)], 'quality', 0, 6);
+    expect(cues.length).toBeGreaterThanOrEqual(2);
+    expect(cues.map((c) => c.text).join('')).toBe(text);
+    expect(cues.every((c) => c.text.length <= 42 && c.end > c.start)).toBe(true);
+  });
+
+  it.each([
+    [
+      'Thai',
+      'th',
+      'ผมไม่ได้ทำผิดอะไรเลยนะครับแต่ไม่มีใครเชื่อผมเลยสักคนเดียวตั้งแต่วันที่ผมเข้ามาอยู่ที่นี่เมื่อหลายปีก่อนโน้นแล้วคุณจะเชื่อผมไหม',
+    ],
+    ['Burmese', 'my', 'ကျွန်တော်ဘာအမှားမှမလုပ်ခဲ့ပါဘူးဒါပေမဲ့ဘယ်သူမှကျွန်တော့်ကိုမယုံကြပါဘူးဒီနေရာကိုရောက်လာတဲ့နေ့ကစပြီးတော့ပေါ့'],
+    [
+      'Chinese',
+      'zh',
+      '他低着头对我说：“我什么都没有做错，我真的什么都不知道。”可是从他来到这里的第一天起，就没有一个人愿意相信他说的话。',
+    ],
+  ])('cuts a line of %s between two words', (_name, lang, text) => {
+    const cues = segmentsToCues([seg(0, 9, text)], 'live', 0, 9);
+    expect(cues.length).toBeGreaterThanOrEqual(2);
+    expect(cues.map((c) => c.text).join('')).toBe(text);
+    const words = new Intl.Segmenter(lang, { granularity: 'word' }).segment(text);
+    const starts = new Set(Array.from(words, (w) => w.index));
+    let at = 0;
+    for (const c of cues) {
+      expect(starts.has(at)).toBe(true);
+      // A mark belongs to the letter before it, a full stop to the sentence.
+      expect(c.text).not.toMatch(/^[\p{M}\p{Pe}\p{Pf}\p{Po}]/u);
+      at += c.text.length;
+    }
+  });
+
   it('never lets one cue overlap the next', () => {
     const cues = segmentsToCues([seg(0, 5, 'One.'), seg(2, 6, 'Two.')], 'live', 0, 10);
     expect(cues[0]?.end).toBe(2);

@@ -13,7 +13,7 @@ export interface Segment {
   text: string;
   /** No-speech probability. */
   nsp: number;
-  /** Mean token probability. */
+  /** How sure the model is of it: the mean log probability of its tokens, as a probability. */
   p: number;
   tokens?: Array<{ text: string; t0: number; t1: number; p: number }>;
 }
@@ -39,6 +39,12 @@ const JUNK = [
   /^\s*www\./i,
   /^\s*you\s*$/i,
 ];
+
+/**
+ * A line the model was less sure of than this is dropped: it is made up far more often
+ * than heard. Whisper's own mark of a failed decode, a mean log probability of -1.
+ */
+export const SURE = Math.exp(-1);
 
 export const MAX_CHARS = 84;
 export const MIN_DUR = 0.6;
@@ -80,14 +86,20 @@ export function looped(text: string): boolean {
 
 /**
  * Segments of one window to cues. Drops silence and junk, collapses repeats, splits
- * long lines at token boundaries when the model gave token times, and clamps every
- * cue to the window.
+ * long lines where they read best, and clamps every cue to the window. `spans` is where
+ * the voice detector heard speech: a line is split in its pauses when it has any.
  */
-export function segmentsToCues(segments: Segment[], tier: Tier, t0: number, t1: number): Cue[] {
+export function segmentsToCues(
+  segments: Segment[],
+  tier: Tier,
+  t0: number,
+  t1: number,
+  spans: ReadonlyArray<readonly [number, number]> = [],
+): Cue[] {
   const out: Cue[] = [];
   let last = '';
   for (const s of segments) {
-    if (s.nsp > 0.6 && s.p < 0.5) continue;
+    if (s.p < SURE || (s.nsp > 0.6 && s.p < 0.5)) continue;
     // U+FFFD: half a character, where the decoder split one across two tokens.
     const raw = s.text.replace(/�/g, '').trim().replace(/\s+/g, ' ');
     if (looped(raw)) continue;
@@ -99,7 +111,7 @@ export function segmentsToCues(segments: Segment[], tier: Tier, t0: number, t1: 
     const start = Math.max(t0, s.t0);
     const end = Math.min(t1, Math.max(s.t1, start + MIN_DUR));
     if (end - start <= 0.05) continue;
-    for (const piece of split(text, start, end, s.tokens)) out.push({ ...piece, tier });
+    for (const piece of split(text, start, end, s.tokens, spans)) out.push({ ...piece, tier });
   }
   // Cues must not overlap in time: a cue's end is clipped to the next cue's start.
   for (let i = 0; i + 1 < out.length; i++) {
@@ -110,56 +122,137 @@ export function segmentsToCues(segments: Segment[], tier: Tier, t0: number, t1: 
   return out;
 }
 
+interface Word {
+  text: string;
+  t0: number;
+  t1: number;
+}
+
+/** Characters as they take up a line: one of a full-width script takes the room of two. */
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60]/gu;
+const room = (text: string) => text.length + (text.match(WIDE)?.length ?? 0);
+/** A pause between two sentences worth two lines, in seconds. */
+const PAUSE = 0.35;
+
+/** The words of a text without spaces: Chinese, Japanese, Thai, Lao, Khmer and Burmese have none. */
+let segmenter: Intl.Segmenter | undefined;
+function unspaced(text: string): string[] {
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'word' });
+  return Array.from(segmenter.segment(text), (s) => s.segment);
+}
+
+/** The words of a line with the time of each, from the model's tokens or by their share of it. */
+function wordsOf(text: string, start: number, end: number, tokens: Segment['tokens']): Word[] {
+  const spaced = text.includes(' ');
+  const parts = spaced ? text.split(' ') : unspaced(text);
+  const said = tokens?.reduce((n, k) => n + k.text.length, 0) ?? 0;
+  const at = (chars: number, after: boolean): number => {
+    if (!tokens || !said) return start + ((end - start) * chars) / text.length;
+    // A leading space counts to the word it comes before, in the tokens and not in the text.
+    let left = (chars / text.length) * said;
+    for (const k of tokens) {
+      if (after ? left <= k.text.length + 1e-6 : left < k.text.length - 1e-6)
+        return after ? k.t1 : k.t0;
+      left -= k.text.length;
+    }
+    return end;
+  };
+  let chars = 0;
+  return parts.map((part) => {
+    const t0 = at(chars, false);
+    const t1 = at(chars + part.length, true);
+    chars += part.length + (spaced ? 1 : 0);
+    return { text: part, t0: Math.min(t0, t1), t1 };
+  });
+}
+
+/**
+ * One line in pieces a viewer can read, cut where it reads best: after a sentence, in a
+ * pause, after a comma, and failing those near the middle. Two sentences with a pause
+ * between them are two lines even when they would fit in one.
+ */
 function split(
   text: string,
   start: number,
   end: number,
   tokens: Segment['tokens'],
+  spans: ReadonlyArray<readonly [number, number]>,
 ): Array<Pick<Cue, 'start' | 'end' | 'text'>> {
-  if (text.length <= MAX_CHARS && end - start <= MAX_DUR) return [{ start, end, text }];
-  const words = text.split(' ');
-  const pieces: string[] = [];
-  let cur = '';
-  const target = Math.ceil(text.length / Math.ceil(text.length / MAX_CHARS));
-  for (const w of words) {
-    if (cur && cur.length + 1 + w.length > target) {
-      pieces.push(cur);
-      cur = w;
-    } else cur = cur ? `${cur} ${w}` : w;
-  }
-  if (cur) pieces.push(cur);
-  // Boundaries between pieces: from the tokens that make each piece up, or by
-  // character share without them. Then two passes keep every piece at least 0.3 s
-  // long without any boundary leaving the segment.
-  const k = pieces.length;
-  const bounds: number[] = [start];
-  let consumed = 0;
-  for (let i = 0; i < k - 1; i++) {
-    consumed += (pieces[i] as string).length + 1;
-    let b = start + ((end - start) * consumed) / (text.length + 1);
-    if (tokens && tokens.length > 0) {
-      let chars = 0;
-      for (const tok of tokens) {
-        chars += tok.text.length;
-        if (chars >= consumed) {
-          b = tok.t1;
-          break;
-        }
+  const words = wordsOf(text, start, end, tokens);
+  const join = text.includes(' ') ? ' ' : '';
+  const gaps = spans.slice(1).map(([b], i) => [(spans[i] as readonly [number, number])[1], b]);
+  /** The pause the voice detector heard between word `i` and the one before it, if any. */
+  const pause = (i: number) => {
+    const a = (words[i - 1] as Word).t1;
+    const b = (words[i] as Word).t0;
+    return gaps.find(([x, y]) => (x as number) < b + 0.4 && (y as number) > a - 0.4);
+  };
+  const pieces: Array<{ from: number; to: number }> = [];
+  const cut = (from: number, to: number): void => {
+    const said = words.slice(from, to);
+    const line = said.map((w) => w.text).join(join);
+    const long =
+      room(line) > MAX_CHARS || (said.at(-1) as Word).t1 - (said[0] as Word).t0 > MAX_DUR;
+    let best = -1;
+    let most = Number.NEGATIVE_INFINITY;
+    let left = 0;
+    for (let i = from + 1; i < to; i++) {
+      const before = (words[i - 1] as Word).text;
+      left += before.length + join.length;
+      // Without spaces a full stop is a word of its own, and no line begins with one.
+      if (!join && /^[\p{Pe}\p{Pf}\p{Po}]/u.test((words[i] as Word).text)) continue;
+      const p = pause(i);
+      const quiet = p ? (p[1] as number) - (p[0] as number) : 0;
+      const sentence = /[.!?…。！？]["'”’)]*$/.test(before);
+      if (!long && !(sentence && quiet >= PAUSE)) continue;
+      const share = left / line.length;
+      const score =
+        (sentence ? 3 : /[,;:،、，；：–—-]$/.test(before) ? 1 : 0) +
+        Math.min(1.5, 3 * quiet) -
+        3 * Math.abs(share - 0.5) -
+        // A word or two alone on screen reads worse than a cut in a poorer place.
+        (Math.min(left, line.length - left) < 8 ? 2 : 0);
+      if (score > most) {
+        most = score;
+        best = i;
       }
     }
-    bounds.push(b);
-  }
-  bounds.push(end);
-  const min = Math.min(0.3, (end - start) / k);
-  for (let i = 1; i < k; i++)
-    bounds[i] = Math.max(bounds[i] as number, (bounds[i - 1] as number) + min);
-  for (let i = k - 1; i >= 1; i--)
-    bounds[i] = Math.min(bounds[i] as number, (bounds[i + 1] as number) - min);
-  return pieces.map((piece, i) => ({
-    start: bounds[i] as number,
-    end: bounds[i + 1] as number,
-    text: piece,
+    if (best < 0) pieces.push({ from, to });
+    else {
+      cut(from, best);
+      cut(best, to);
+    }
+  };
+  cut(0, words.length);
+  // Each piece from its first word to its last, the pause between two left off both.
+  const out = pieces.map(({ from, to }) => ({
+    start: (words[from] as Word).t0,
+    end: (words[to - 1] as Word).t1,
+    text: words
+      .slice(from, to)
+      .map((w) => w.text)
+      .join(join),
   }));
+  const least = Math.min(0.3, (end - start) / out.length);
+  out.forEach((p, i) => {
+    const prev = out[i - 1];
+    if (!prev) p.start = start;
+    else {
+      const quiet = pause((pieces[i] as { from: number }).from);
+      prev.end = quiet ? (quiet[0] as number) : p.start;
+      p.start = quiet ? (quiet[1] as number) : p.start;
+      // In order, inside the segment, and none too short to see.
+      prev.end = Math.max(prev.end, prev.start + least);
+      p.start = Math.max(p.start, prev.end);
+    }
+  });
+  for (let i = out.length - 1, last = end; i >= 0; i--) {
+    const p = out[i] as { start: number; end: number };
+    p.end = i === out.length - 1 ? end : Math.min(p.end, last);
+    p.start = Math.max(start, Math.min(p.start, p.end - least));
+    last = p.start;
+  }
+  return out;
 }
 
 /**

@@ -8,7 +8,7 @@
  * segments.
  */
 import { SubbotError } from '../errors.js';
-import { type ByteSource, be, concat, fromBlob, fromUrl, Reader, readRanges } from './bytes.js';
+import { be, concat, fromBlob, fromUrl, Reader, readAll } from './bytes.js';
 import type { AudioCodec, EncodedChunk } from './codec.js';
 import { type DashAudio, parseMpd } from './dash.js';
 import * as ebml from './ebml.js';
@@ -22,7 +22,8 @@ export interface Source {
   container: string;
   /** Any span on demand, as against only what was fed. */
   random: boolean;
-  chunks(t0: number, t1: number): Promise<EncodedChunk[]>;
+  /** `signal` aborted, no more is asked for and it rejects. */
+  chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]>;
   /** The spans this source can answer right now. For a random source, the whole file. */
   coverage(): Array<[number, number]>;
   feed?(bytes: Uint8Array, init: boolean, start: number | null): void;
@@ -60,33 +61,38 @@ export class Mp4Source implements Source {
 
   async open(language?: string): Promise<this> {
     // Walk the top-level boxes by header alone. The moov may sit after a multi-GB
-    // mdat, and only its header has to be read to skip it.
+    // mdat, and only its header has to be read to skip it. Once the moov is read the walk
+    // ends where the media starts, and with a sample table at once: a server that names
+    // no length sends the whole file before it can say that nothing more comes.
     let p = 0;
-    let moovBox: mp4.Box | null = null;
+    let moovEnd = 0;
+    let movie: mp4.Movie | null = null;
+    let track: mp4.Mp4Track | null = null;
     let sidx: mp4.Sidx | null = null;
     let sidxEnd = 0;
-    const mdats: Array<[number, number]> = [];
-    for (let guard = 0; guard < 64; guard++) {
+    for (let guard = 0; guard < 64 && !track?.samples.length; guard++) {
       const head = await this.r.read(p, p + 16);
       if (head.length < 8) break;
       const [b] = mp4.boxes(head, 0, head.length);
       if (!b) break;
       const box: mp4.Box = { ...b, start: p, end: p + b.size };
-      if (box.type === 'moov') moovBox = box;
+      if (movie && (box.type === 'moof' || box.type === 'mdat')) break;
+      if (box.type === 'moov') {
+        const bytes = await this.r.read(box.start, box.end);
+        movie = mp4.parseMoov(bytes, { ...box, start: 0, end: bytes.length });
+        track = mp4.pickAudio(movie, language);
+        moovEnd = box.end;
+      }
       if (box.type === 'sidx' && !sidx) {
         const bytes = await this.r.read(box.start, box.end);
         sidx = mp4.parseSidx(bytes, { ...box, start: 0, end: bytes.length });
         sidxEnd = box.end;
       }
-      if (box.type === 'mdat' || box.type === 'moof') mdats.push([box.start, box.end]);
       if (box.size === 0 || box.size < box.head) break;
       p = box.end;
       if (this.r.size !== null && p >= this.r.size) break;
     }
-    if (!moovBox) throw new SubbotError('no moov box in the MP4', 'unsupported_container');
-    const bytes = await this.r.read(moovBox.start, moovBox.end);
-    const movie = mp4.parseMoov(bytes, { ...moovBox, start: 0, end: bytes.length });
-    const track = mp4.pickAudio(movie, language);
+    if (!movie) throw new SubbotError('no moov box in the MP4', 'unsupported_container');
     if (!track) throw new SubbotError('the MP4 has no audio track', 'no_audio_track');
     this.track = track;
     this.codec = track.codec as AudioCodec;
@@ -107,7 +113,7 @@ export class Mp4Source implements Source {
           t += ref.dur / sidx.timescale;
         }
       } else {
-        let q = moovBox.end;
+        let q = moovEnd;
         const size = this.r.size ?? Number.POSITIVE_INFINITY;
         while (q + 8 <= size) {
           const head = await this.r.read(q, q + 16);
@@ -136,12 +142,12 @@ export class Mp4Source implements Source {
     return this;
   }
 
-  async chunks(t0: number, t1: number): Promise<EncodedChunk[]> {
+  async chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]> {
     const track = this.track;
     if (!this.frags) {
       const samples = mp4.samplesBetween(track, t0, t1);
       const ranges = mp4.extents(samples);
-      const parts = await readRanges(this.r.src, ranges);
+      const parts = await readAll(ranges, ([a, b]) => this.r.src.read(a, b), signal);
       const out: EncodedChunk[] = [];
       for (const [i, [a, b]] of ranges.entries()) {
         const bytes = parts[i] as Uint8Array;
@@ -157,11 +163,12 @@ export class Mp4Source implements Source {
       return out;
     }
     const out: EncodedChunk[] = [];
-    for (let i = 0; i < this.frags.length; i++) {
-      const f = this.frags[i] as { start: number; end: number; t: number };
-      const next = this.frags[i + 1]?.t ?? Number.POSITIVE_INFINITY;
-      if (next <= t0 || f.t >= t1) continue;
-      const bytes = await this.r.src.read(f.start, f.end);
+    const frags = this.frags.filter(
+      (f, i, all) => (all[i + 1]?.t ?? Number.POSITIVE_INFINITY) > t0 && f.t < t1,
+    );
+    const parts = await readAll(frags, (f) => this.r.src.read(f.start, f.end), signal);
+    for (const [i, f] of frags.entries()) {
+      const bytes = parts[i] as Uint8Array;
       for (const moof of mp4.boxes(bytes).filter((b) => b.type === 'moof')) {
         for (const run of mp4.parseMoof(bytes, moof, this.tracks, f.start)) {
           if (run.trackId !== track.id) continue;
@@ -204,12 +211,13 @@ export class MkvSource implements Source {
     return this;
   }
 
-  async chunks(t0: number, t1: number): Promise<EncodedChunk[]> {
+  async chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]> {
     const out: EncodedChunk[] = [];
     let p = ebml.clusterFor(this.h, t0);
     for (const [at, t] of this.seen) if (t <= t0 && at > p) p = at;
     const end = this.h.segmentEnd ?? this.r.size ?? Number.POSITIVE_INFINITY;
     for (let guard = 0; guard < 100000 && p < end; guard++) {
+      signal?.throwIfAborted();
       const head = await this.r.read(p, p + 16);
       const e = ebml.element(head, 0);
       if (!e) break;
@@ -221,7 +229,7 @@ export class MkvSource implements Source {
       // A cluster is read whole: its audio blocks sit between video frames, and one
       // read of the lot costs less than a read per block.
       const size = e.size === ebml.EBML_UNKNOWN ? 4 * 1024 * 1024 : e.size;
-      const bytes = await this.r.src.read(p, p + e.start + size);
+      const bytes = await this.r.read(p, p + e.start + size);
       const cluster = ebml.parseCluster(bytes, {
         ...e,
         start: e.start,
@@ -272,6 +280,10 @@ export class TsFileSource implements Source {
     if (!head || !this.codec)
       throw new SubbotError('no audio stream in the TS file', 'no_audio_track');
     this.firstPts = head.pts;
+    // Sent whole and with no length told: that is known at its end, and asking for a byte
+    // no file has waits for it.
+    const past = Number.MAX_SAFE_INTEGER;
+    if (this.r.size === null) await this.r.src.read(past - 1, past).catch(() => {});
     const size = this.r.size;
     if (size === null) throw new SubbotError('the TS file has no known length', 'audio_unreadable');
     const tail = await this.probe(Math.max(0, size - 1024 * 1024));
@@ -282,7 +294,7 @@ export class TsFileSource implements Source {
     return this;
   }
 
-  async chunks(t0: number, t1: number): Promise<EncodedChunk[]> {
+  async chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]> {
     const size = this.r.size ?? 0;
     let at = Math.max(0, Math.floor(((t0 - 1) * this.bytesPerSecond) / 188) * 188);
     // Two corrections: the bitrate is an average and a scene can be far from it.
@@ -300,6 +312,7 @@ export class TsFileSource implements Source {
     const out: EncodedChunk[] = [];
     let p = at;
     for (let guard = 0; guard < 64 && p < size; guard++) {
+      signal?.throwIfAborted();
       const bytes = await this.r.src.read(p, p + 512 * 1024);
       p += bytes.length;
       for (const c of d.push(bytes)) {
@@ -344,7 +357,7 @@ async function fetchRange(
 }
 
 /**
- * Segments demuxed one at a time, each kept until trimmed. TS segments go through
+ * Segments demuxed each on its own, their audio kept until trimmed. TS segments go through
  * the stateful demuxer in order; fMP4 segments carry their own times.
  */
 export class SegmentedSource implements Source {
@@ -356,7 +369,7 @@ export class SegmentedSource implements Source {
     string,
     { movie: mp4.Movie; tracks: Map<number, mp4.Mp4Track>; track: mp4.Mp4Track }
   >();
-  private cache = new Map<number, EncodedChunk[]>();
+  private cache = new Map<number, Promise<EncodedChunk[]>>();
   /** PTS of the first frame, which TS streams start anywhere but zero. */
   private tsBase: number | null = null;
 
@@ -422,8 +435,10 @@ export class SegmentedSource implements Source {
   private async finish(): Promise<this> {
     const last = this.segments[this.segments.length - 1] as Segment;
     this.duration = last.start + last.duration;
-    // Read the first segment now: it is what names the codec.
-    await this.segment(0);
+    // What names the codec: the init segment, and in a stream without one the first segment.
+    const first = this.segments[0] as Segment;
+    if (first.init) await this.init(first);
+    else await this.segment(0);
     if (!this.codec) throw new SubbotError('the first segment carried no audio', 'no_audio_track');
     return this;
   }
@@ -447,10 +462,17 @@ export class SegmentedSource implements Source {
     return entry;
   }
 
-  private async segment(i: number): Promise<EncodedChunk[]> {
+  /** A segment's audio. Asked for again while it is on its way, it is not fetched twice. */
+  private segment(i: number): Promise<EncodedChunk[]> {
     const held = this.cache.get(i);
     if (held) return held;
-    const seg = this.segments[i] as Segment;
+    const got = this.load(this.segments[i] as Segment);
+    this.cache.set(i, got);
+    got.catch(() => this.cache.delete(i));
+    return got;
+  }
+
+  private async load(seg: Segment): Promise<EncodedChunk[]> {
     const bytes = await fetchRange(seg.uri, seg.byteRange, this.fetchFn);
     let chunks: EncodedChunk[];
     if (seg.init || mp4.boxes(bytes).some((b) => b.type === 'moof')) {
@@ -463,8 +485,10 @@ export class SegmentedSource implements Source {
       chunks = [];
       for (const moof of mp4.boxes(bytes).filter((b) => b.type === 'moof')) {
         for (const run of mp4.parseMoof(bytes, moof, init.tracks, seg.byteRange?.[0])) {
-          if (run.trackId === init.track.id)
-            chunks.push(...mp4.chunksOf(run.samples, init.track, bytes));
+          if (run.trackId !== init.track.id) continue;
+          // Copied out: a frame is a view of its segment, which can hold the picture too.
+          for (const c of mp4.chunksOf(run.samples, init.track, bytes))
+            chunks.push({ ...c, data: c.data.slice() });
         }
       }
     } else {
@@ -477,18 +501,16 @@ export class SegmentedSource implements Source {
       const base = this.tsBase ?? 0;
       chunks = chunks.map((c) => ({ ...c, ts: c.ts - base }));
     }
-    this.cache.set(i, chunks);
     return chunks;
   }
 
-  async chunks(t0: number, t1: number): Promise<EncodedChunk[]> {
-    const out: EncodedChunk[] = [];
-    for (let i = 0; i < this.segments.length; i++) {
+  async chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]> {
+    const want = [...this.segments.keys()].filter((i) => {
       const s = this.segments[i] as Segment;
-      if (s.start + s.duration <= t0 - 0.5 || s.start >= t1 + 0.5) continue;
-      for (const c of await this.segment(i)) if (c.ts < t1 && c.ts >= t0 - 0.5) out.push(c);
-    }
-    return out;
+      return s.start + s.duration > t0 - 0.5 && s.start < t1 + 0.5;
+    });
+    const got = await readAll(want, (i) => this.segment(i), signal);
+    return got.flat().filter((c) => c.ts < t1 && c.ts >= t0 - 0.5);
   }
 
   coverage(): Array<[number, number]> {
@@ -584,20 +606,17 @@ export class FeedSource implements Source {
 
 // ---- opening -----------------------------------------------------------------------------
 
-export async function openBytes(
-  src: ByteSource,
-  language: string | undefined,
-  fetchFn: typeof fetch,
-): Promise<Source> {
-  const head = await src.read(0, 1024);
-  const kind = sniff(head);
-  if (kind === 'mp4') return new Mp4Source(new Reader(src)).open(language);
-  if (kind === 'mkv') return new MkvSource(new Reader(src, 1024 * 1024)).open(language);
-  if (kind === 'ts') return new TsFileSource(new Reader(src)).open();
+export async function openFile(r: Reader, language: string | undefined): Promise<Source> {
+  const kind = sniff(await r.read(0, 1024));
+  if (kind === 'mp4') return new Mp4Source(r).open(language);
+  if (kind === 'mkv') {
+    r.chunk = 1024 * 1024;
+    return new MkvSource(r).open(language);
+  }
+  if (kind === 'ts') return new TsFileSource(r).open();
   if (kind === 'm3u8' || kind === 'mpd') {
     throw new SubbotError('a playlist has to be opened by URL', 'unsupported_container');
   }
-  void fetchFn;
   throw new SubbotError(
     'the media is not MP4, Matroska, WebM or MPEG-TS, which are the containers that can be read',
     'unsupported_container',
@@ -614,25 +633,20 @@ export async function openUrl(
   if (url.startsWith('blob:')) {
     const res = await fetchFn(url);
     if (!res.ok) throw new SubbotError(`could not read ${url}`, 'audio_unreadable');
-    return openBlob(await res.blob(), language, fetchFn);
+    return openBlob(await res.blob(), language);
   }
   const path = url.split(/[?#]/)[0] ?? url;
   if (/\.m3u8$/i.test(path)) return new SegmentedSource('hls', fetchFn, language).openHls(url);
   if (/\.mpd$/i.test(path)) return new SegmentedSource('dash', fetchFn, language).openDash(url);
-  const src = fromUrl(url, fetchFn);
-  const head = await src.read(0, 1024);
-  const kind = sniff(head);
+  const r = new Reader(fromUrl(url, fetchFn));
+  const kind = sniff(await r.read(0, 1024));
   if (kind === 'm3u8') return new SegmentedSource('hls', fetchFn, language).openHls(url);
   if (kind === 'mpd') return new SegmentedSource('dash', fetchFn, language).openDash(url);
-  return openBytes(src, language, fetchFn);
+  return openFile(r, language);
 }
 
-export function openBlob(
-  blob: Blob,
-  language: string | undefined,
-  fetchFn: typeof fetch,
-): Promise<Source> {
-  return openBytes(fromBlob(blob), language, fetchFn);
+export function openBlob(blob: Blob, language: string | undefined): Promise<Source> {
+  return openFile(new Reader(fromBlob(blob)), language);
 }
 
 export { concat };

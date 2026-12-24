@@ -1,9 +1,10 @@
 import type { ResolvedTranscribe, TranscribeRequest } from '@subtitledb/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_VAD_URL } from '../src/asr/models.js';
-import { LIVE } from '../src/schedule.js';
+import { Intervals, POOL_LEAD, SEAM } from '../src/schedule.js';
 import { Subbot, type SubbotState } from '../src/subbot.js';
 import { dropWarm, warmUp } from '../src/warm.js';
+import { pass, settle, steppedClock, until } from './clock.js';
 import { type FakeOptions, fakeMedia, fakeSpawn, type Truth } from './fake-workers.js';
 
 const DEPS = {
@@ -17,6 +18,22 @@ function lines(duration: number): Truth[] {
   for (let t = 0.5; t + 1.5 < duration; t += 2)
     out.push({ t0: t, t1: t + 1.4, text: `line at ${t}` });
   return out;
+}
+
+/** Lines and pauses of all lengths, as people talk. */
+function talk(duration: number): Truth[] {
+  const out: Truth[] = [];
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let t = 0.4, i = 0; ; i++) {
+    const len = 0.7 + 2.6 * rnd();
+    if (t + len > duration - 0.4) return out;
+    out.push({ t0: t, t1: t + len, text: `line ${i} said` });
+    t += len + (rnd() < 0.2 ? 3 : 0.25 + 0.9 * rnd());
+  }
 }
 
 function config(over: Partial<ResolvedTranscribe> = {}): ResolvedTranscribe {
@@ -39,7 +56,9 @@ function start(
   controls = false,
 ) {
   const { spawn, log } = fakeSpawn(fake);
-  const media = fakeMedia(playhead, fake.duration, { controls });
+  const media = fakeMedia(playhead, fake.untold ? Number.POSITIVE_INFINITY : fake.duration, {
+    controls,
+  });
   const states: SubbotState[] = [];
   const req: TranscribeRequest = {
     media,
@@ -63,6 +82,7 @@ function stubCue(): void {
   );
 }
 
+steppedClock();
 beforeEach(() => {
   vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
 });
@@ -72,17 +92,50 @@ afterEach(() => {
 });
 
 describe('the first cue', () => {
-  it('comes from a short window at the playhead, before anything else is transcribed', async () => {
-    const { log, run, states } = start({ truth: lines(30), duration: 30 }, {}, 10);
-    await run;
+  it('comes from the one phrase at the playhead, before anything else is transcribed', async () => {
+    const { log, run, states } = start({ truth: lines(120), duration: 120 }, {}, 10);
+    await settle(run);
+    // The line from 10.5 to 11.9 and the quiet round it, not the next one at 12.5.
     const first = log.windows[0];
-    expect(first?.t0).toBe(10);
-    expect(first?.t1).toBeCloseTo(10 + LIVE.first, 1);
-    // The next window is the longer step, straight after.
-    expect(log.windows[1]?.t0).toBeCloseTo(first?.t1 ?? 0, 1);
-    expect((log.windows[1]?.t1 ?? 0) - (log.windows[1]?.t0 ?? 0)).toBeCloseTo(LIVE.step, 1);
+    expect(first?.t0).toBeGreaterThanOrEqual(10);
+    expect(first?.t0).toBeLessThanOrEqual(10.5);
+    expect(first?.t1).toBeGreaterThanOrEqual(11.9);
+    expect(first?.t1).toBeLessThanOrEqual(12.5);
+    // With a lead the windows are whole ones, which read better.
+    const later = log.windows.slice(2, 5).map((w) => w.t1 - w.t0);
+    expect(Math.min(...later)).toBeGreaterThan(8);
     expect(states.map((s) => s.state)).toContain('listening');
     expect(states[0]?.state).toBe('loading');
+  });
+
+  it('comes from where the viewer is once the model is in, not where they were', async () => {
+    const { log, media, run } = start({
+      truth: lines(80),
+      duration: 80,
+      loadMs: { 'tiny-q8_0': 80 },
+    });
+    await until(() => log.reads.length === 1);
+    media.seek(50);
+    await until(() => log.windows.length > 0);
+    expect(log.windows[0]?.t0).toBeGreaterThanOrEqual(50);
+    expect(log.windows[0]?.t0).toBeLessThanOrEqual(50.5);
+    await settle(run);
+  });
+
+  it('is of what is on screen when the model took a while and the film played on', async () => {
+    const { log, media, run } = start({
+      truth: lines(80),
+      duration: 80,
+      loadMs: { 'tiny-q8_0': 60 },
+    });
+    await until(() => log.reads.length === 1);
+    (media as { currentTime: number }).currentTime = 24;
+    await until(() => log.windows.length > 0);
+    expect(log.windows[0]?.t0).toBeGreaterThanOrEqual(24);
+    expect(log.windows[0]?.t0).toBeLessThanOrEqual(24.5);
+    // What was passed over is still transcribed, for the file.
+    const { text } = await settle(run);
+    expect(text).toContain('line at 0.5');
   });
 
   it('is on screen before the second window is asked for', async () => {
@@ -96,7 +149,7 @@ describe('the first cue', () => {
       if (bot.timeToFirstCue !== null && seen.length === 0)
         seen.push({ cue: bot.timeToFirstCue, windows: log.windows.length });
     }, 1);
-    await run;
+    await settle(run);
     clearInterval(tick);
     expect(seen[0]?.windows).toBe(1);
   });
@@ -108,12 +161,101 @@ describe('the live tier', () => {
       { truth: lines(60), duration: 60, msPerSec: { 'tiny-q8_0': 5, 'base-q8_0': 50 } },
       { quality: 'balanced' },
     );
-    await run;
-    const live = log.windows.filter((w) => w.model === 'tiny-q8_0').map((w) => w.t0);
-    // The first window, then straight on from its end: not past the pool's windows.
-    expect(live[0]).toBe(0);
-    expect(live[1]).toBeCloseTo(LIVE.first, 1);
-    expect(live[2]).toBeCloseTo(LIVE.first + LIVE.step, 1);
+    await settle(run);
+    const live = log.windows.filter((w) => w.model === 'tiny-q8_0');
+    // Straight on from where the last one was cut: not past the pool's windows.
+    for (let i = 1; i < live.length; i++) {
+      const gap = (live[i]?.t0 ?? 0) - (live[i - 1]?.t1 ?? 0);
+      expect(gap).toBeGreaterThanOrEqual(-0.01);
+      expect(gap).toBeLessThan(0.6);
+    }
+  });
+
+  it('hears every line whole and once, whatever the pauses', async () => {
+    const truth = talk(120);
+    const { run, log } = start({ truth, duration: 120 });
+    const { text } = await settle(run);
+    for (const l of truth) {
+      const over = log.windows.filter((w) => w.t0 < l.t1 - 0.05 && w.t1 > l.t0 + 0.05);
+      expect(over, l.text).toHaveLength(1);
+      expect(over[0]?.t0).toBeLessThanOrEqual(l.t0);
+      expect(over[0]?.t1).toBeGreaterThanOrEqual(l.t1);
+      expect(text).toContain(l.text);
+    }
+  });
+
+  it('leaves nothing out of a speech without a pause', async () => {
+    const truth = [{ t0: 1, t1: 59, text: 'on and on' }];
+    const { run, log } = start({ truth, duration: 60 });
+    await settle(run);
+    let at = 1;
+    for (const w of log.windows) {
+      expect(w.t0).toBeLessThanOrEqual(at + 0.01);
+      at = w.t1;
+    }
+    expect(at).toBeGreaterThanOrEqual(59);
+  });
+
+  it('hears in another window what the model had no room for', async () => {
+    const truth = lines(60);
+    const { run, log } = start({ truth, duration: 60, room: 3 });
+    const { text } = await settle(run);
+    for (const l of truth) expect(text).toContain(l.text);
+    // And not over and over: three lines a window.
+    expect(log.windows.length).toBeLessThan(truth.length / 2);
+  });
+
+  it('hears a window again in two halves when nothing came of it', async () => {
+    const truth = talk(120);
+    // Lost in whatever is longer than six seconds.
+    const { run, log } = start({
+      truth,
+      duration: 120,
+      bad: (_model, t0, t1) => t1 - t0 > 6 && 'lost',
+    });
+    const { text } = await settle(run);
+    for (const l of truth) expect(text).toContain(l.text);
+    // Cut in a pause: no line is in two of the windows that worked.
+    const worked = log.windows.filter((w) => w.t1 - w.t0 <= 6);
+    for (const l of truth)
+      expect(worked.filter((w) => w.t0 < l.t1 - 0.05 && w.t1 > l.t0 + 0.05)).toHaveLength(1);
+  });
+
+  it('is done with a stretch the model never makes anything of', async () => {
+    const truth = lines(60);
+    const { run, log } = start({
+      truth,
+      duration: 60,
+      bad: (_model, t0, t1) => t0 < 40 && t1 > 20 && 'lost',
+    });
+    const { text } = await settle(run);
+    expect(text).toContain('line at 2.5');
+    expect(text).toContain('line at 56.5');
+    // The halves of a window cost as much as it did, and theirs again: no more than that.
+    const spent = log.windows.reduce((n, w) => n + w.t1 - w.t0, 0);
+    expect(spent).toBeLessThan(60 + 3 * 45);
+  });
+
+  it('works without a voice detector', async () => {
+    const truth = lines(40);
+    const { run } = start({ truth, duration: 40, noVad: true });
+    const { text } = await settle(run);
+    for (const l of truth) expect(text).toContain(l.text);
+  });
+
+  it('leaves the network and the cores to the live tier until that has a lead', async () => {
+    const { run, log } = start(
+      { truth: lines(100), duration: 100, suffix: { 'base-q8_0': ' better' } },
+      { quality: 'balanced' },
+      20,
+    );
+    await settle(run);
+    const first = log.windows.findIndex((w) => w.model === 'base-q8_0');
+    const lead = Math.max(...log.windows.slice(0, first).map((w) => w.t1)) - 20;
+    expect(lead).toBeGreaterThan(POOL_LEAD - 1);
+    // And then starts with what the viewer sees next.
+    expect(log.windows[first]?.t0).toBeLessThanOrEqual(20.5);
+    expect(log.windows[first]?.t0).toBeGreaterThanOrEqual(18);
   });
 });
 
@@ -143,17 +285,28 @@ describe('the whole file', () => {
       },
       { ...DEPS, spawn },
     );
-    await bot.run();
+    await settle(bot.run());
     // The audio worker is the only new one; the live worker was the warm one, loaded on take-over.
     expect(log.spawned).toBe(2);
     expect(log.loads).toBe(1);
     expect(states.at(-1)?.state).toBe('complete');
   });
 
+  it('starts no warm worker while a run is on', async () => {
+    const { spawn, log } = fakeSpawn({ truth: lines(20), duration: 20 });
+    const assets = { wasmUrl: 'w', modelUrl: 'm', vadUrl: null, cacheName: 'c' };
+    const run = new Subbot({ media: fakeMedia(0, 20), config: config() }, { ...DEPS, spawn }).run();
+    expect(await warmUp(spawn, assets)).toBeNull();
+    await settle(run);
+    expect(log.spawned).toBe(2);
+    expect(await warmUp(spawn, assets)).toBe(false);
+    expect(log.spawned).toBe(3);
+  });
+
   it('is covered and handed back as WebVTT with every line, in order', async () => {
     const truth = lines(40);
     const { run, states } = start({ truth, duration: 40 }, {}, 20);
-    const { text, format } = await run;
+    const { text, format } = await settle(run);
     expect(format).toBe('vtt');
     expect(text.startsWith('WEBVTT')).toBe(true);
     for (const l of truth) expect(text).toContain(l.text);
@@ -168,7 +321,7 @@ describe('the whole file', () => {
       { truth, duration: 30, suffix: { 'tiny-q8_0': ' [live]', 'base-q8_0': ' [quality]' } },
       { quality: 'balanced' },
     );
-    const { text } = await run;
+    const { text } = await settle(run);
     expect(text).toContain('[quality]');
     expect(text).not.toContain('[live]');
     const models = new Set(log.windows.map((w) => w.model));
@@ -177,11 +330,41 @@ describe('the whole file', () => {
     expect(log.windows[0]?.model).toBe('tiny-q8_0');
   });
 
+  it('keeps the live lines where the bigger model gets lost', async () => {
+    const truth = lines(60);
+    const { run } = start(
+      {
+        truth,
+        duration: 60,
+        suffix: { 'base-q8_0': ' better' },
+        bad: (model, t0, t1) => model === 'base-q8_0' && t0 < 40 && t1 > 20 && 'lost',
+      },
+      { quality: 'balanced' },
+    );
+    const { text } = await settle(run);
+    for (const l of truth) expect(text).toContain(l.text);
+    expect(text).toContain('line at 30.5\n');
+    expect(text).toContain('line at 2.5 better');
+  });
+
+  it('lets the audio worker drop what the last tier has done, and nothing sooner', async () => {
+    const { run, log } = start(
+      { truth: lines(90), duration: 90, msPerSec: { 'tiny-q8_0': 1, 'base-q8_0': 3 } },
+      { quality: 'balanced' },
+    );
+    await settle(run);
+    const better = log.windows.filter((w) => w.model === 'base-q8_0');
+    expect(log.keeps.length).toBeGreaterThanOrEqual(better.length);
+    // After its first window the audio past that is still there for the rest of them.
+    expect(log.keeps[0]?.at(-1)?.[1]).toBeGreaterThanOrEqual(90);
+    expect(log.keeps.at(-1)).toEqual([]);
+  });
+
   it('completes on the live tier alone when the machine is too small for a pool', async () => {
     vi.stubGlobal('navigator', { hardwareConcurrency: 2, deviceMemory: 4 });
     const truth = lines(20);
     const { run, log, states } = start({ truth, duration: 20 }, { quality: 'balanced' });
-    const { text } = await run;
+    const { text } = await settle(run);
     for (const l of truth) expect(text).toContain(l.text);
     expect(new Set(log.windows.map((w) => w.model))).toEqual(new Set(['tiny-q8_0']));
     expect(states.at(-1)?.state).toBe('complete');
@@ -189,7 +372,7 @@ describe('the whole file', () => {
 
   it('takes a language only once two windows with speech agree on it', async () => {
     const { run, states } = start({ truth: lines(30), duration: 30, langs: ['ja', 'en', 'en'] });
-    await run;
+    await settle(run);
     const live = states.filter((s) => s.state === 'live');
     expect(live[0]).toMatchObject({ language: null });
     expect(live.at(-1)).toMatchObject({ language: 'en' });
@@ -197,18 +380,138 @@ describe('the whole file', () => {
   });
 
   it('does not take a language from windows that gave no lines', async () => {
-    // Music for the first 8 s: whisper hears "Japanese" in it and writes only notes.
-    const music = [0.5, 2.5, 4.5, 6.5].map((t) => ({ t0: t, t1: t + 1.4, text: '♪' }));
-    const speech = lines(30).filter((l) => l.t0 > 8);
+    // Music for the first 24 s: whisper hears "Japanese" in it and writes only notes.
+    const truth = lines(80).map((l) => (l.t0 < 24 ? { ...l, text: '♪' } : l));
     const { run, states } = start({
-      truth: [...music, ...speech],
-      duration: 30,
+      truth,
+      duration: 80,
       langs: ['ja', 'ja'],
     });
-    await run;
+    await settle(run);
     expect(states.some((s) => s.language === 'ja')).toBe(false);
     expect(states.filter((s) => s.state === 'live').at(-1)).toMatchObject({ language: 'en' });
   });
+});
+
+describe('trouble on the way', () => {
+  it.each<[string, Partial<FakeOptions>]>([
+    ['cannot be had', { noModel: 'base-q8_0' }],
+    ['takes its worker down', { killed: 'base-q8_0' }],
+  ])('does the whole file with the small model when the bigger one %s', async (_why, trouble) => {
+    const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const truth = lines(80);
+    const { run, states, log } = start(
+      { truth, duration: 80, ...trouble },
+      { quality: 'balanced' },
+      30,
+    );
+    const { text } = await settle(run);
+    for (const l of truth) expect(text).toContain(l.text);
+    expect(states.at(-1)?.state).toBe('complete');
+    expect(told).toHaveBeenCalledOnce();
+    // A worker that failed still holds its memory until it is stopped.
+    expect(log.terminated).toBe(log.spawned);
+    told.mockRestore();
+  });
+
+  it('goes on without a bigger model that fails on every window', async () => {
+    const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const truth = lines(80);
+    const { run, states } = start(
+      { truth, duration: 80, bad: (model) => model === 'base-q8_0' && 'fails' },
+      { quality: 'balanced' },
+    );
+    const { text } = await settle(run);
+    for (const l of truth) expect(text).toContain(l.text);
+    expect(states.at(-1)?.state).toBe('complete');
+    expect(told).toHaveBeenCalledOnce();
+    told.mockRestore();
+  });
+
+  it('downloads the bigger model once, for as many workers as there are', async () => {
+    const fake = { truth: lines(60), duration: 60, msPerSec: { 'base-q8_0': 12 } };
+    const kept = start(fake, { quality: 'balanced' });
+    const lost = start({ ...fake, noStore: true }, { quality: 'balanced' });
+    await settle(Promise.all([kept.run, lost.run]));
+    // The audio, the live tier and two with the bigger model; one where nothing can be kept.
+    expect(kept.log.spawned).toBe(4);
+    expect(lost.log.spawned).toBe(3);
+  });
+
+  it('asks again for audio that did not come, at once after a seek', async () => {
+    const truth = lines(20);
+    const { run, log, media, states } = start({ truth, duration: 20, badReads: 6 });
+    // More seeks than there are tries: a viewer who looks around does not use them up.
+    const at = setInterval(() => media.seek(0), 250);
+    const { text } = await settle(run);
+    clearInterval(at);
+    expect(log.reads.length).toBeGreaterThan(6);
+    for (const l of truth) expect(text).toContain(l.text);
+    expect(states.some((s) => s.state === 'error')).toBe(false);
+  });
+
+  it('gives up on audio that never comes', async () => {
+    const { run, log, states } = start({ truth: lines(20), duration: 20, badReads: 1e9 });
+    const from = performance.now();
+    await expect(settle(run)).rejects.toThrow('Failed to fetch');
+    expect(performance.now() - from).toBeGreaterThan(7000);
+    expect(log.reads.length).toBe(4);
+    expect(states.at(-1)?.state).toBe('error');
+  });
+
+  it('finds the end of a file that does not say where it is', async () => {
+    const truth = lines(50);
+    const { run, states } = start({ truth, duration: 50, untold: true }, {}, 20);
+    const { text } = await settle(run);
+    for (const l of truth) expect(text).toContain(l.text);
+    expect(states.at(-1)?.state).toBe('complete');
+  });
+
+  it('gives the model a language it knows', async () => {
+    const { run, log } = start({ truth: lines(20), duration: 20 }, { language: 'pt-BR' });
+    await settle(run);
+    expect(new Set(log.windows.map((w) => w.opts.language))).toEqual(new Set(['pt']));
+  });
+});
+
+describe('any film', () => {
+  it('is finished whatever its pauses, while the viewer plays on and seeks', async () => {
+    let seed = 11;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    const runs = Array.from({ length: 60 }, async (_, i) => {
+      const duration = 20 + 60 * rnd();
+      const truth: Truth[] = [];
+      for (let t = 6 * rnd(); t < duration - 1; ) {
+        const t1 = Math.min(duration, t + 0.4 + 5 * rnd());
+        truth.push({ t0: t, t1, text: `line ${truth.length} said` });
+        t = t1 + (rnd() < 0.3 ? 2 + 12 * rnd() : 0.1 + rnd());
+      }
+      const at = duration * rnd();
+      const msPerSec = { 'tiny-q8_0': 1 + 12 * rnd(), 'base-q8_0': 1 + 12 * rnd() };
+      const quality = i % 3 ? 'balanced' : 'fast';
+      const { log, media, run } = start({ truth, duration, msPerSec }, { quality }, at);
+      const moving =
+        i % 2 &&
+        setInterval(() => {
+          if (rnd() < 0.1) media.seek(duration * rnd());
+          else media.currentTime = Math.min(duration, media.currentTime + rnd());
+        }, 40);
+      const { text } = await settle(run);
+      if (moving) clearInterval(moving);
+      const heard = new Intervals(SEAM);
+      for (const w of log.windows)
+        if (w.done && w.model === (i % 3 ? 'base-q8_0' : 'tiny-q8_0')) heard.add(w.t0, w.t1);
+      for (const l of truth) {
+        if (l.t1 - l.t0 > 2 * SEAM) expect(heard.has(l.t0 + SEAM, l.t1 - SEAM)).toBe(true);
+        // The stand-in says a line only to who hears its start.
+        if (!moving && (at < l.t0 || at > l.t1)) expect(text).toContain(l.text);
+      }
+    });
+    await settle(Promise.all(runs));
+  }, 20_000);
 });
 
 describe('captions off in the browser menu', () => {
@@ -220,18 +523,14 @@ describe('captions off in the browser menu', () => {
       0,
       true,
     );
-    const until = async (ok: () => boolean) => {
-      for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
-      expect(ok()).toBe(true);
-    };
     await until(() => log.windows.length >= 2);
 
     media.pick(null);
     await until(() => states.some((s) => s.state === 'paused'));
     // The window in flight finishes; nothing new is asked for.
-    await new Promise((r) => setTimeout(r, 200));
+    await pass(200);
     const asked = log.windows.length;
-    await new Promise((r) => setTimeout(r, 600));
+    await pass(600);
     expect(log.windows.length).toBe(asked);
     expect(states.at(-1)?.state).toBe('paused');
 
@@ -239,38 +538,104 @@ describe('captions off in the browser menu', () => {
     media.pick('AI subtitles');
     await until(() => log.windows.length > asked);
     const next = log.windows[asked];
-    expect(next?.t0).toBe(40);
-    expect((next?.t1 ?? 0) - (next?.t0 ?? 0)).toBeCloseTo(LIVE.first, 1);
-    await run;
+    expect(next?.t0).toBeGreaterThanOrEqual(40);
+    expect(next?.t1).toBeLessThanOrEqual(42.5);
+    await settle(run);
   });
 });
 
 describe('a seek', () => {
-  it('drops a far window with most of its cost ahead and restarts at the new playhead', async () => {
-    const { run, log, media, bot } = start(
-      { truth: lines(120), duration: 120, msPerSec: { 'tiny-q8_0': 400 } },
-      {},
-      0,
-    );
-    // Wait for the second window (6 s, 2.4 s of fake work) to be in flight, then jump.
-    await vi.waitFor(() => expect(log.windows.length).toBe(2), { timeout: 5000 });
-    await new Promise((r) => setTimeout(r, 100));
+  it('drops a far window that is not all but done and restarts at the new playhead', async () => {
+    const ac = new AbortController();
+    const { spawn, log } = fakeSpawn({
+      truth: lines(120),
+      duration: 120,
+      msPerSec: { 'tiny-q8_0': 1000 },
+    });
+    const media = fakeMedia(0, 120);
+    const run = new Subbot(
+      { media, config: config(), signal: ac.signal },
+      { ...DEPS, spawn },
+    ).run();
+    // The second window, about two seconds of work, has just begun.
+    await until(() => log.windows.length === 2);
     media.seek(90);
-    await vi.waitFor(() => expect(log.windows.length).toBe(3), { timeout: 5000 });
-    expect(log.terminated).toBeGreaterThanOrEqual(1);
-    expect(log.windows[2]?.t0).toBe(90);
-    expect((log.windows[2]?.t1 ?? 0) - 90).toBeCloseTo(LIVE.first, 1);
-    void bot;
-    // Stop the run: the rest of a two minute file at this fake speed is not the test.
-    media.seek(0);
-    await Promise.race([run, new Promise((r) => setTimeout(r, 10))]).catch(() => {});
+    await until(() => log.windows.length === 3);
+    expect(log.terminated).toBe(1);
+    expect(log.windows[2]?.t0).toBeGreaterThanOrEqual(90);
+    expect(log.windows[2]?.t1).toBeLessThanOrEqual(92.5);
+    ac.abort();
+    await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
+  });
+
+  it('while a window is listened to is not answered with that window', async () => {
+    const { log, media, run } = start({ truth: lines(200), duration: 200, listenMs: 40 });
+    await until(() => log.listens.length === 1);
+    media.seek(120);
+    await until(() => log.windows.length > 0);
+    expect(log.windows[0]?.t0).toBeGreaterThanOrEqual(120);
+    await settle(run);
+  });
+
+  it('reads once for a bar that is dragged, where it comes to rest', async () => {
+    const { log, media, run } = start({ truth: lines(300), duration: 300, readMs: () => 30 });
+    await until(() => log.reads.length === 1);
+    for (let t = 100; t <= 200; t += 5) {
+      media.seek(t);
+      await pass(10);
+    }
+    // The first place it went to, and no other on the way.
+    expect(log.reads.length).toBeLessThanOrEqual(2);
+    await until(() => log.windows.length > 0);
+    expect(log.windows[0]?.t0).toBeGreaterThanOrEqual(200);
+    expect(log.windows[0]?.t0).toBeLessThanOrEqual(200.5);
+    expect(log.cancelled).toBeGreaterThan(0);
+    media.play('https://x.test/b.mp4');
+    await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
+  });
+
+  it('that leaves the next window as it is does not read it again', async () => {
+    const { log, media, run } = start({
+      truth: lines(100),
+      duration: 100,
+      readMs: (t0) => (t0 > 20 ? 60 : 1),
+    });
+    await until(() => log.reads.length === 4);
+    // Back into what is done already.
+    media.seek(3);
+    await pass(30);
+    expect(log.reads).toHaveLength(4);
+    await settle(run);
+    expect(log.cancelled).toBe(0);
+  });
+
+  it('does not wait for audio of the place the viewer has left', async () => {
+    const ac = new AbortController();
+    const { spawn, log } = fakeSpawn({
+      truth: lines(120),
+      duration: 120,
+      // The far end of a file that is still coming in.
+      readMs: (t0) => (t0 > 60 ? 60_000 : 1),
+    });
+    const media = fakeMedia(90, 120);
+    const run = new Subbot(
+      { media, config: config(), signal: ac.signal },
+      { ...DEPS, spawn },
+    ).run();
+    await until(() => log.reads.length === 1);
+    media.seek(30);
+    await until(() => log.windows.length > 0);
+    expect(log.windows[0]?.t0).toBeGreaterThanOrEqual(30);
+    expect(log.windows[0]?.t0).toBeLessThanOrEqual(30.5);
+    ac.abort();
+    await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
   });
 });
 
 describe('failure', () => {
   it('rejects with the audio error and stops every worker', async () => {
     const { run, log } = start({ truth: [], duration: 10, audioError: 'unsupported_codec' });
-    await expect(run).rejects.toMatchObject({ code: 'unsupported_codec' });
+    await expect(settle(run)).rejects.toMatchObject({ code: 'unsupported_codec' });
     expect(log.terminated).toBe(log.spawned);
   });
 
@@ -281,7 +646,7 @@ describe('failure', () => {
       audioHang: true,
       asrError: 'unsafe-eval is not allowed',
     });
-    await expect(run).rejects.toThrow('unsafe-eval is not allowed');
+    await expect(settle(run)).rejects.toThrow('unsafe-eval is not allowed');
     expect(states.at(-1)).toMatchObject({ state: 'error' });
     expect(log.terminated).toBe(log.spawned);
   });
@@ -292,10 +657,10 @@ describe('failure', () => {
       duration: 60,
       msPerSec: { 'tiny-q8_0': 200 },
     });
-    await vi.waitFor(() => expect(log.windows.length).toBe(1));
+    await until(() => log.windows.length === 1);
     media.play('https://x.test/a.mp4');
     media.play('https://x.test/b.mp4');
-    await expect(run).rejects.toMatchObject({ code: 'aborted' });
+    await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
     expect(log.terminated).toBe(log.spawned);
   });
 
@@ -308,20 +673,15 @@ describe('failure', () => {
       { media, config: config(), signal: ac.signal },
       { ...DEPS, spawn, keepTrack: true },
     );
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      await bot.run();
-      vi.setSystemTime(Date.now() + 60_000);
-      await new Promise((r) => setTimeout(r, 600));
-      const track = media.textTracks[0] as unknown as { mode: string; cues: unknown[] };
-      expect(track.mode).toBe('showing');
-      expect(track.cues.length).toBe(lines(10).length);
-      ac.abort();
-      expect(track.mode).toBe('disabled');
-      expect(track.cues).toHaveLength(0);
-    } finally {
-      vi.useRealTimers();
-    }
+    await settle(bot.run());
+    vi.setSystemTime(Date.now() + 60_000);
+    await pass(600);
+    const track = media.textTracks[0] as unknown as { mode: string; cues: unknown[] };
+    expect(track.mode).toBe('showing');
+    expect(track.cues.length).toBe(lines(10).length);
+    ac.abort();
+    expect(track.mode).toBe('disabled');
+    expect(track.cues).toHaveLength(0);
   });
 
   it('is cancelled by the signal', async () => {
@@ -336,9 +696,9 @@ describe('failure', () => {
       { ...DEPS, spawn },
     );
     const run = bot.run();
-    await vi.waitFor(() => expect(log.windows.length).toBe(1));
+    await until(() => log.windows.length === 1);
     ac.abort();
-    await expect(run).rejects.toMatchObject({ code: 'aborted' });
+    await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
     expect(log.terminated).toBe(log.spawned);
   });
 });

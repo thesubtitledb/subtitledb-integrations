@@ -27,15 +27,8 @@ export { SubbotError } from './errors.js';
 export type { Plan } from './players.js';
 export { planFor } from './players.js';
 export { TrackRenderer } from './render.js';
-export type { LivePlan, Span, Window } from './schedule.js';
-export {
-  Intervals,
-  LIVE,
-  nextLive,
-  nextQuality,
-  QUALITY_WINDOW,
-  qualityWorkers,
-} from './schedule.js';
+export type { Span, Window, WindowPlan } from './schedule.js';
+export { Intervals, LIVE, nextWindow, phrase, QUALITY, qualityWorkers } from './schedule.js';
 export type { RunDeps, SubbotState } from './subbot.js';
 export { IDENTIFY_WORDS, Subbot, tiersFor, warmTranscription, wordCount } from './subbot.js';
 export { cuesToVtt, formatTimestamp } from './vtt.js';
