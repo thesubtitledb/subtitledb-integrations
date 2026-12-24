@@ -84,6 +84,30 @@ export function looped(text: string): boolean {
   return tri.size / (w.length - 2) < 0.4;
 }
 
+/** The most segments in a row the decoder is seen to say again. */
+const LOOP = 4;
+/** Said again this many seconds later, it was set too early the first time. */
+const LATER = 5;
+
+/** What was said and then said again right after, once: `said` has just got its last segment. */
+function once(said: Array<{ text: string; at: number }>): void {
+  for (let k = 1; k <= LOOP && 2 * k <= said.length; k++) {
+    const [first, again] = [said.slice(-2 * k, -k), said.slice(-k)];
+    if (first.some((s, i) => s.text !== again[i]?.text)) continue;
+    const later = (again[0]?.at ?? 0) - (first[0]?.at ?? 0) >= LATER;
+    // The next one is as far from this one, in a stutter.
+    if (!later)
+      first.forEach((s, i) => {
+        s.at = again[i]?.at ?? s.at;
+      });
+    said.splice(later ? -2 * k : -k, k);
+    return;
+  }
+}
+
+/** Letters in a second of unhurried speech. */
+const PACE = 14;
+
 /**
  * Segments of one window to cues. Drops silence and junk, collapses repeats, splits
  * long lines where they read best, and clamps every cue to the window. `spans` is where
@@ -96,8 +120,7 @@ export function segmentsToCues(
   t1: number,
   spans: ReadonlyArray<readonly [number, number]> = [],
 ): Cue[] {
-  const out: Cue[] = [];
-  let last = '';
+  const said: Array<{ text: string; at: number; cues: Cue[] }> = [];
   for (const s of segments) {
     if (s.p < SURE || (s.nsp > 0.6 && s.p < 0.5)) continue;
     // U+FFFD: half a character, where the decoder split one across two tokens.
@@ -105,14 +128,22 @@ export function segmentsToCues(
     if (looped(raw)) continue;
     const text = unloop(raw);
     if (!text || isJunk(text)) continue;
-    // The same line twice in a row is the decoder repeating itself across windows.
-    if (text.toLowerCase() === last.toLowerCase()) continue;
-    last = text;
-    const start = Math.max(t0, s.t0);
+    let { tokens } = s;
+    let start = Math.max(t0, s.t0);
     const end = Math.min(t1, Math.max(s.t1, start + MIN_DUR));
     if (end - start <= 0.05) continue;
-    for (const piece of split(text, start, end, s.tokens, spans)) out.push({ ...piece, tier });
+    // The first segment begins with the window, whatever is heard there. One that takes far
+    // longer than its words do has them at its end, after a noise.
+    const need = room(text) / PACE;
+    if (start < t0 + 0.15 && end - start > Math.max(4, 3 * need + 1)) {
+      start = end - Math.max(MIN_DUR, 2 * need);
+      tokens = undefined;
+    }
+    const cues = split(text, start, end, tokens, spans).map((piece) => ({ ...piece, tier }));
+    said.push({ text: text.toLowerCase(), at: s.t0, cues });
+    once(said);
   }
+  const out = said.flatMap((s) => s.cues);
   // Cues must not overlap in time: a cue's end is clipped to the next cue's start.
   for (let i = 0; i + 1 < out.length; i++) {
     const a = out[i] as Cue;

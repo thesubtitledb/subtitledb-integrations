@@ -25,10 +25,10 @@ describe('segmentsToCues', () => {
     const cues = segmentsToCues(
       [
         seg(0, 2, ' Hello there. '),
-        seg(2, 4, '(music)', { nsp: 0.9, p: 0.3 }),
-        seg(4, 6, 'Thank you for watching.'),
-        seg(6, 8, '♪'),
-        seg(8, 10, 'hello there.'),
+        seg(2, 4, 'hello there.'),
+        seg(4, 6, '(music)', { nsp: 0.9, p: 0.3 }),
+        seg(6, 8, 'Thank you for watching.'),
+        seg(8, 10, '♪'),
         seg(10, 12, 'Yes yes yes yes yes yes yes.'),
         seg(12, 14, 'You are lucky. You are lucky.'),
       ],
@@ -153,8 +153,52 @@ describe('segmentsToCues', () => {
   });
 
   it('never lets one cue overlap the next', () => {
-    const cues = segmentsToCues([seg(0, 5, 'One.'), seg(2, 6, 'Two.')], 'live', 0, 10);
+    const cues = segmentsToCues([seg(0, 3, 'One.'), seg(2, 6, 'Two.')], 'live', 0, 10);
     expect(cues[0]?.end).toBe(2);
+  });
+
+  const shown = (segments: Segment[], spans?: Array<[number, number]>) =>
+    segmentsToCues(segments, 'live', 0, 15, spans).map((c) => [Math.round(c.start), c.text]);
+
+  it('puts the words of a first segment that began with a noise at its end', () => {
+    // Tears of Steel at 3:00: twelve seconds of machines, then the line.
+    const noise: Array<[number, number]> = [
+      [0.2, 1.4],
+      [3, 7],
+      [10.9, 12],
+    ];
+    const tokens = [' Are', ' you', ' ready?'].map((text, i) => ({
+      text,
+      t0: 4 * i,
+      t1: 4 * i + 4,
+      p: 0.9,
+    }));
+    expect(shown([seg(0, 12, 'Are you ready?', { tokens }), seg(12, 14, 'Yes.')], noise)).toEqual([
+      [10, 'Are you ready?'],
+      [12, 'Yes.'],
+    ]);
+    // Only the first begins where the window does for want of anything better.
+    expect(shown([seg(0, 2, 'Come on.'), seg(2, 8, 'Are you ready?')])[1]?.[0]).toBe(2);
+    // Said slowly it is no noise.
+    expect(shown([seg(0, 4, 'I am telling you, Emo.')])).toEqual([[0, 'I am telling you, Emo.']]);
+  });
+
+  it('keeps once what the decoder says again, where it was said', () => {
+    const lines = (at: number[], ...texts: string[]) =>
+      at.map((t, i) => seg(t, t + 2, texts[i % texts.length] as string));
+    // A stutter: the first, however long it goes on.
+    expect(shown(lines([0, 2, 4, 6, 8, 10], 'Follow me!'))).toEqual([[0, 'Follow me!']]);
+    expect(shown(lines([0, 2, 4, 6], 'No, Emo!', "It's a trap."))).toEqual([
+      [0, 'No, Emo!'],
+      [2, "It's a trap."],
+    ]);
+    // Much later it is the same line, set too early the first time.
+    expect(shown(lines([0, 2, 7, 9], 'Are you ready?', 'Of course.'))).toEqual([
+      [7, 'Are you ready?'],
+      [9, 'Of course.'],
+    ]);
+    // Two who say the same with something between them are no loop.
+    expect(shown(lines([0, 2, 4], 'No.', 'Yes!'))).toHaveLength(3);
   });
 });
 

@@ -384,7 +384,7 @@ describe('the whole file', () => {
       const truth = Array.from({ length: 12 }, (_, i) => ({
         t0: 5 * i,
         t1: 5 * i + 5,
-        text: `sentence ${i}`,
+        text: `sentence ${i} takes all of its five seconds to say`,
       }));
       const { log, media, run } = start(
         { truth, duration: 60, rests: true },
