@@ -50,7 +50,24 @@ export interface Loaded {
   id: number;
   count: number;
   offsetMs: number;
+  /** Hides both subtitles. */
   hidden: boolean;
+  /** The title the file was found under; none for a file from disk. */
+  hint?: MediaHint;
+  second: Second | null;
+}
+
+/** The second subtitle, drawn with the first. */
+export interface Second {
+  label: string;
+  language: string;
+  id: number;
+  count: number;
+  /** On top of the first one's offset, which moves both. */
+  offsetMs: number;
+  hidden: boolean;
+  /** Its lines were found to begin with the first one's, so the timing can be trusted. */
+  timed: boolean;
 }
 
 export interface FrameScan {
@@ -73,6 +90,10 @@ export interface BarText {
   show: string;
   remove: string;
   label: string;
+  swap: string;
+  repeat: string;
+  hideSecond: string;
+  showSecond: string;
 }
 
 export interface LoadRequest {
@@ -81,10 +102,13 @@ export interface LoadRequest {
   label: string;
   language: string;
   id: number;
+  hint?: MediaHint;
   bar: BarText;
   /** Right to left, for the bar. */
   rtl: boolean;
 }
+
+export type SecondRequest = Pick<LoadRequest, 'vid' | 'cues' | 'label' | 'language' | 'id'>;
 
 export const FONTS = ['system', 'serif', 'rounded', 'mono'] as const;
 export const WEIGHTS = [400, 500, 700] as const;
@@ -161,6 +185,48 @@ export function readStyle(raw: unknown): Style {
   };
 }
 
+export const PLACES = ['below', 'above', 'top'] as const;
+export type Place = (typeof PLACES)[number];
+
+/** The second subtitle: whether there is one, and how it differs from the first. */
+export interface Dual {
+  /** Corpus code of the language shown second, or '' for one subtitle only. */
+  lang: string;
+  /** Against the first subtitle, or at the top of the video. */
+  place: Place;
+  /** Text height as a share of the first one's. */
+  size: number;
+  color: string;
+  /** Blurred until pointed at or paused, for listening before reading. */
+  blur: boolean;
+}
+
+export const DEFAULT_DUAL: Dual = {
+  lang: '',
+  place: 'below',
+  size: 0.85,
+  color: '#ffd60a',
+  blur: false,
+};
+
+export function readDual(raw: unknown): Dual {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Dual, unknown>>;
+  const size = Number(r.size);
+  return {
+    lang: typeof r.lang === 'string' && /^[a-z]{2,3}$/.test(r.lang) ? r.lang : '',
+    place: PLACES.includes(r.place as Place) ? (r.place as Place) : DEFAULT_DUAL.place,
+    size: size ? Math.min(1.2, Math.max(0.5, size)) : DEFAULT_DUAL.size,
+    color: typeof r.color === 'string' && HEX.test(r.color) ? r.color : DEFAULT_DUAL.color,
+    blur: r.blur === true,
+  };
+}
+
+/** The second subtitle's colour, kept apart from the first's: the colour tells them apart. */
+export function secondColor(style: Style, dual: Dual): string {
+  if (dual.color !== style.color) return dual.color;
+  return style.color === DEFAULT_STYLE.color ? DEFAULT_DUAL.color : DEFAULT_STYLE.color;
+}
+
 /** The preset a style is, or null when it has been changed from all of them. */
 export function presetOf(s: Style): Preset | null {
   for (const [k, p] of Object.entries(PRESETS)) {
@@ -198,3 +264,4 @@ export function readSettings(raw: unknown): Settings {
 export const KEY_STYLE = 'style';
 export const KEY_LANG = 'lang';
 export const KEY_SETTINGS = 'settings';
+export const KEY_DUAL = 'dual';

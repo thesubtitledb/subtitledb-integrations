@@ -11,19 +11,31 @@
  * The box also holds the control bar: a small pill at the top of the video that
  * appears while the pointer moves over it, to move the lines, resize them, hide them
  * or take them off without opening the popup.
+ *
+ * A second subtitle, in another language, is drawn as a block of its own under or over
+ * the first, or at the top of the video.
  */
 import type { Cue } from '@subtitledb/core';
-import { cueLines, cuesAt, formatOffset } from './cues.js';
+import { cueLines, cuesAt, formatOffset, repeatFrom, stacked } from './cues.js';
 import { withoutHearingImpaired } from './hi.js';
-import type { BarText, Edge, Font, Style } from './shared.js';
+import {
+  type BarText,
+  type Dual,
+  type Edge,
+  type Font,
+  type Style,
+  secondColor,
+} from './shared.js';
 
 const CSS = `
 :host{all:initial}
+[hidden]{display:none!important}
 .wrap{position:absolute;left:0;right:0;display:flex;flex-direction:column;align-items:center;
-  gap:.06em;padding:0 5%;pointer-events:none;line-height:1.25}
+  gap:.2em;padding:0 5%;pointer-events:none;line-height:1.25}
+.sub{display:flex;flex-direction:column;align-items:center;gap:.06em;max-width:100%}
+.sub.blur{filter:blur(.3em)}
 .line{padding:.04em .34em;border-radius:.14em;text-align:center;white-space:pre-wrap;
   -webkit-box-decoration-break:clone;box-decoration-break:clone}
-.wrap[hidden]{display:none}
 .bar{position:absolute;top:12px;left:50%;transform:translate(-50%,-6px);display:flex;align-items:center;
   gap:2px;padding:4px;border-radius:999px;background:rgba(44,44,46,.86);color:#fff;
   -webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);
@@ -35,6 +47,7 @@ const CSS = `
 .bar button{all:unset;box-sizing:border-box;height:30px;min-width:30px;padding:0 10px;border-radius:999px;
   display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:inherit}
 .bar button:hover{background:rgba(255,255,255,.14)}
+.bar button[aria-pressed=true]{color:rgba(235,235,245,.45)}
 .bar button:active{background:rgba(255,255,255,.24)}
 .bar button:focus-visible{outline:2px solid #0a84ff;outline-offset:1px}
 .bar output{min-width:52px;padding:0 6px;text-align:center;color:rgba(235,235,245,.6)}
@@ -47,6 +60,10 @@ const CSS = `
 const BAR_IDLE_MS = 2500;
 /** And this long after the pointer leaves the bar or the video. */
 const BAR_LEAVE_MS = 600;
+/** The top of the video the bar takes, in px. */
+const BAR_ROOM = 58;
+/** A video narrower than this has no room for the second subtitle's buttons. */
+const BAR_WIDE = 460;
 
 export const FAMILY: Record<Font, string> = {
   system:
@@ -98,6 +115,7 @@ export interface OverlayOptions {
   /** The bar's labels, or null for no bar. */
   bar?: BarText | null;
   rtl?: boolean;
+  dual: Dual;
   onGone?: () => void;
   /** What the bar's buttons do; the content script owns the state. */
   actions?: {
@@ -105,11 +123,19 @@ export interface OverlayOptions {
     size(delta: number): void;
     hide(): void;
     remove(): void;
+    swap(): void;
+    hideSecond(): void;
+    /** Left out on a site whose player breaks when it is seeked from outside. */
+    repeat?: () => void;
   };
 }
 
+type IconName = 'earlier' | 'later' | 'hide' | 'show' | 'remove' | 'swap' | 'repeat';
+
 /** Icon paths; built with createElementNS, as pages with Trusted Types refuse innerHTML. */
-const ICON: Record<'earlier' | 'later' | 'hide' | 'show' | 'remove', string[]> = {
+const ICON: Record<IconName, string[]> = {
+  swap: ['M6.5 16V4M3 7.5 6.5 4 10 7.5', 'M13.5 4v12M10 12.5l3.5 3.5 3.5-3.5'],
+  repeat: ['M4 10a6 6 0 1 0 2-4.5L4 7.3', 'M4 3.5v3.8h3.8'],
   earlier: ['M8 5 3 10l5 5M3 10h11'],
   later: ['M12 5l5 5-5 5M17 10H6'],
   hide: ['M2 10s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6Z', 'M12.5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z'],
@@ -135,6 +161,22 @@ function icon(paths: string[]): SVGSVGElement {
   return svg;
 }
 
+/** One subtitle's lines. */
+interface Block {
+  el: HTMLDivElement;
+  /** What is drawn, so a frame with nothing new does nothing. Null to draw again. */
+  shown: string | null;
+  /** Its line is over, but it keeps its place while the other's is still up. */
+  held: boolean;
+}
+
+function block(): Block {
+  const el = document.createElement('div');
+  el.className = 'sub';
+  el.hidden = true;
+  return { el, shown: null, held: false };
+}
+
 /** "A" with a small minus or plus. */
 function letter(sign: string): HTMLSpanElement {
   const s = document.createElement('span');
@@ -147,14 +189,24 @@ function letter(sign: string): HTMLSpanElement {
 export class Overlay {
   readonly host: HTMLElement;
   private readonly wrap: HTMLDivElement;
+  private readonly top: HTMLDivElement;
+  private readonly first = block();
+  private readonly second = block();
+  private cues2: Cue[] = [];
+  private offset2 = 0;
+  private hidden2 = false;
+  private dual: Dual;
+  private pointer: { x: number; y: number } | null = null;
+  /** The bar's buttons for the second subtitle. */
+  private readonly extra: HTMLElement[] = [];
+  private readonly hide2Btn: HTMLButtonElement | null = null;
   private readonly bar: HTMLDivElement | null = null;
   private readonly readout: HTMLOutputElement | null = null;
   private readonly hideBtn: HTMLButtonElement | null = null;
   private raf = 0;
-  private shown = '';
   private placed = '';
   private track: TextTrack | null = null;
-  private trackOffset = Number.NaN;
+  private trackBuilt = false;
   private barUntil = 0;
   private overBar = false;
   private rect: DOMRect | null = null;
@@ -170,6 +222,7 @@ export class Overlay {
     private readonly o: OverlayOptions,
   ) {
     this.style = o.style;
+    this.dual = o.dual;
     this.offsetMs = o.offsetMs ?? 0;
     this.hidden = o.hidden ?? false;
     this.removeHi = o.removeHi ?? false;
@@ -179,7 +232,10 @@ export class Overlay {
     sheet.textContent = CSS;
     this.wrap = document.createElement('div');
     this.wrap.className = 'wrap';
-    root.append(sheet, this.wrap);
+    this.top = document.createElement('div');
+    this.top.className = 'wrap';
+    root.append(sheet, this.top, this.wrap);
+    this.arrange();
     if (o.bar && o.actions) {
       const a = o.actions;
       const t = o.bar;
@@ -213,6 +269,17 @@ export class Overlay {
         btn(t.bigger, letter('+'), () => a.size(0.4)),
         document.createElement('i'),
         this.hideBtn,
+      );
+      this.hide2Btn = btn(t.hideSecond, document.createTextNode('2'), () => a.hideSecond());
+      this.extra.push(
+        document.createElement('i'),
+        btn(t.swap, icon(ICON.swap), () => a.swap()),
+        this.hide2Btn,
+      );
+      if (a.repeat) this.extra.push(btn(t.repeat, icon(ICON.repeat), a.repeat));
+      bar.append(
+        ...this.extra,
+        document.createElement('i'),
         btn(t.remove, icon(ICON.remove), () => a.remove()),
       );
       for (const ev of ['pointerdown', 'mousedown', 'dblclick'] as const) {
@@ -228,9 +295,9 @@ export class Overlay {
       });
       root.append(bar);
       this.bar = bar;
-      document.addEventListener('pointermove', this.moved, { capture: true, passive: true });
       this.syncBar();
     }
+    document.addEventListener('pointermove', this.moved, { capture: true, passive: true });
     this.src = video.currentSrc;
     video.addEventListener('emptied', this.emptied);
     this.tick();
@@ -238,31 +305,73 @@ export class Overlay {
 
   setOffset(ms: number): void {
     this.offsetMs = ms;
-    this.shown = '';
+    this.redraw();
     this.syncBar();
   }
 
   setStyle(s: Style): void {
     this.style = s;
-    this.placed = '';
-    this.shown = '';
+    this.redraw();
   }
 
   setHidden(h: boolean): void {
     this.hidden = h;
-    this.shown = '';
+    this.redraw();
     this.syncBar();
   }
 
   setRemoveHi(on: boolean): void {
     this.removeHi = on;
-    this.shown = '';
-    this.trackOffset = Number.NaN;
+    this.redraw();
   }
 
-  /** The text on screen now, for the popup's state and for tests. */
+  /** The second subtitle, already on the first one's clock; none when empty. */
+  setSecond(cues: Cue[], offsetMs: number, hidden: boolean): void {
+    this.cues2 = cues;
+    this.offset2 = offsetMs;
+    this.hidden2 = hidden;
+    this.redraw();
+    this.syncBar();
+  }
+
+  setDual(d: Dual): void {
+    this.dual = d;
+    this.arrange();
+    this.redraw();
+  }
+
+  /** Back to the start of the line being said, or of the one before. */
+  repeat(): void {
+    const at = repeatFrom(this.cues, this.video.currentTime * 1000 - this.offsetMs);
+    if (at !== null) this.video.currentTime = Math.max(0, (at + this.offsetMs - 150) / 1000);
+  }
+
+  private redraw(): void {
+    this.placed = '';
+    this.first.shown = null;
+    this.second.shown = null;
+    this.trackBuilt = false;
+  }
+
+  /** The blocks in the order they are read on screen. */
+  private order(): Block[] {
+    return this.dual.place === 'below' ? [this.first, this.second] : [this.second, this.first];
+  }
+
+  private arrange(): void {
+    this.top.replaceChildren();
+    if (this.dual.place === 'top') {
+      this.top.append(this.second.el);
+      this.wrap.replaceChildren(this.first.el);
+    } else this.wrap.replaceChildren(...this.order().map((b) => b.el));
+  }
+
+  /** The text on screen now, top to bottom, for tests. */
   text(): string {
-    return this.hidden || this.wrap.hidden ? '' : (this.wrap.textContent ?? '');
+    return this.order()
+      .filter((b) => !b.el.hidden && !b.held)
+      .map((b) => b.el.textContent ?? '')
+      .join(' / ');
   }
 
   /** True while the bar is showing. For tests. */
@@ -282,6 +391,7 @@ export class Overlay {
   }
 
   private readonly moved = (e: PointerEvent) => {
+    this.pointer = { x: e.clientX, y: e.clientY };
     const r = this.rect;
     if (!r) return;
     if (
@@ -305,6 +415,12 @@ export class Overlay {
     this.hideBtn.setAttribute('aria-label', label);
     this.hideBtn.setAttribute('aria-pressed', String(this.hidden));
     this.hideBtn.replaceChildren(icon(this.hidden ? ICON.show : ICON.hide));
+    if (this.hide2Btn) {
+      const label2 = this.hidden2 ? this.o.bar.showSecond : this.o.bar.hideSecond;
+      this.hide2Btn.title = label2;
+      this.hide2Btn.setAttribute('aria-label', label2);
+      this.hide2Btn.setAttribute('aria-pressed', String(this.hidden2));
+    }
   }
 
   /** A new source in the same element (the next video on a page that reuses it). */
@@ -334,7 +450,7 @@ export class Overlay {
     const parent = fs ?? document.body ?? document.documentElement;
     if (this.host.parentNode !== parent) parent.appendChild(this.host);
     this.place(rect);
-    this.paint(rect.height);
+    this.paint();
     this.bar?.classList.toggle(
       'on',
       // A button reached with the keyboard keeps the bar up while it has focus.
@@ -360,28 +476,57 @@ export class Overlay {
       'overflow:hidden',
       `font-size:${fs.toFixed(1)}px`,
     ].join(';');
-    this.wrap.style.bottom = `${((r.height * this.style.bottom) / 100).toFixed(1)}px`;
-    this.wrap.style.fontFamily = FAMILY[this.style.font];
-    this.wrap.style.fontWeight = String(this.style.weight);
+    const edge = (r.height * this.style.bottom) / 100;
+    this.wrap.style.bottom = `${edge.toFixed(1)}px`;
+    // Clear of the control bar, which is up there too.
+    this.top.style.top = `${Math.max(edge, this.bar ? BAR_ROOM : 0).toFixed(1)}px`;
+    for (const w of [this.wrap, this.top]) {
+      w.style.fontFamily = FAMILY[this.style.font];
+      w.style.fontWeight = String(this.style.weight);
+    }
+    this.second.el.style.fontSize = `${this.dual.size}em`;
+    for (const e of this.extra) e.hidden = !this.cues2.length || r.width < BAR_WIDE;
   }
 
-  private paint(height: number): void {
-    const active = this.hidden
-      ? []
-      : cuesAt(this.cues, this.video.currentTime * 1000, this.offsetMs);
-    const key = `${active.map((c) => `${c.start}-${c.end}`).join(',')}|${height > 0}`;
-    if (key === this.shown) return;
-    this.shown = key;
-    const lines = active.flatMap((c) =>
-      cueLines(this.removeHi ? withoutHearingImpaired(c.text) : c.text),
-    );
+  private paint(): void {
+    const ms = this.video.currentTime * 1000;
+    const { first, second } = this;
+    const one = this.hidden ? [] : cuesAt(this.cues, ms, this.offsetMs);
+    const two =
+      this.hidden || this.hidden2 ? [] : cuesAt(this.cues2, ms, this.offsetMs + this.offset2);
+    const [upper, lower] = this.order() as [Block, Block];
+    const lowerWasUp = !lower.el.hidden;
+    const drawn1 = this.draw(first, one, this.style.color);
+    const drawn2 = this.draw(second, two, secondColor(this.style, this.dual));
+    const upperDrawn = upper === first ? drawn1 : drawn2;
+    // When the lower line ends first it keeps its place, unseen, so the upper one does
+    // not drop into it halfway through being read.
+    if (upperDrawn || upper.el.hidden) this.hold(lower, false);
+    else if (lower.el.hidden && lowerWasUp && this.dual.place !== 'top') this.hold(lower, true);
+
+    const blur = this.dual.blur && !this.video.paused && !second.el.hidden;
+    second.el.classList.toggle('blur', blur && !this.pointed(second.el));
+  }
+
+  /** Draws the cues in their block. False when they are what is there already. */
+  private draw(b: Block, active: Cue[], color: string): boolean {
+    const key = active.map((c) => `${c.start}-${c.end}`).join(',');
+    if (key === b.shown) return false;
+    b.shown = key;
+    this.hold(b, false);
+    const lines = active.flatMap((c) => cueLines(this.said(c.text)));
+    b.el.hidden = !lines.length;
+    // The old line stays inside its hidden block, for hold().
+    if (!lines.length) return true;
     const shadow = edgeShadow(this.style.edge);
     const box = rgba(this.style.boxColor, this.style.box);
-    this.wrap.replaceChildren(
+    b.el.replaceChildren(
       ...lines.map((spans) => {
         const line = document.createElement('div');
         line.className = 'line';
-        line.style.color = this.style.color;
+        // Two languages at once can run in two directions.
+        line.dir = 'auto';
+        line.style.color = color;
         line.style.background = box;
         line.style.textShadow = shadow;
         for (const s of spans) {
@@ -397,7 +542,25 @@ export class Overlay {
         return line;
       }),
     );
-    this.wrap.hidden = lines.length === 0;
+    return true;
+  }
+
+  private hold(b: Block, on: boolean): void {
+    if (b.held === on) return;
+    b.held = on;
+    b.el.hidden = !on;
+    b.el.style.visibility = on ? 'hidden' : '';
+  }
+
+  private pointed(e: HTMLElement): boolean {
+    if (!this.pointer) return false;
+    const { x, y } = this.pointer;
+    const r = e.getBoundingClientRect();
+    return x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8;
+  }
+
+  private said(text: string): string {
+    return this.removeHi ? withoutHearingImpaired(text) : text;
   }
 
   /** The native track exists only once the video itself has been fullscreen. */
@@ -408,15 +571,28 @@ export class Overlay {
     }
     if (!this.track)
       this.track = this.video.addTextTrack('subtitles', 'TSDB', this.o.language ?? '');
-    if (this.trackOffset !== this.offsetMs) {
+    if (!this.trackBuilt) {
       for (const c of Array.from(this.track.cues ?? [])) this.track.removeCue(c);
-      for (const c of this.cues) {
-        const s = (c.start + this.offsetMs) / 1000;
-        const e = (c.end + this.offsetMs) / 1000;
-        const text = this.removeHi ? withoutHearingImpaired(c.text) : c.text;
-        if (e > 0 && text) this.track.addCue(new VTTCue(Math.max(0, s), e, text));
-      }
-      this.trackOffset = this.offsetMs;
+      const add = (cues: Cue[], line?: number) => {
+        for (const c of cues) {
+          if (c.end <= 0 || !c.text) continue;
+          const v = new VTTCue(Math.max(0, c.start) / 1000, c.end / 1000, c.text);
+          if (line !== undefined) v.line = line;
+          this.track?.addCue(v);
+        }
+      };
+      const moved = (cues: Cue[], by: number) =>
+        cues.map((c) => ({ start: c.start + by, end: c.end + by, text: this.said(c.text) }));
+      const one = moved(this.cues, this.offsetMs);
+      // A track cannot blur a line, so one that should be is left out.
+      const two =
+        this.hidden2 || this.dual.blur ? [] : moved(this.cues2, this.offsetMs + this.offset2);
+      if (!two.length) add(one);
+      else if (this.dual.place === 'top') {
+        add(one);
+        add(two, 0);
+      } else add(this.dual.place === 'below' ? stacked(one, two) : stacked(two, one));
+      this.trackBuilt = true;
     }
     const want = this.hidden ? 'disabled' : 'showing';
     if (this.track.mode !== want) this.track.mode = want;
