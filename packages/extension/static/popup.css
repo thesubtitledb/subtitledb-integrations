@@ -635,6 +635,58 @@ input[type="range"]::-moz-range-thumb {
   font-size: 12px;
 }
 
+.now2 {
+  display: flex;
+  align-items: center;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--sep);
+}
+.now2.on {
+  display: block;
+  padding-top: 10px;
+}
+.now2 .row {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0;
+}
+.now2 .row select {
+  color: var(--tint);
+}
+.file2 {
+  position: relative;
+  margin-inline-start: 8px;
+  color: var(--tint);
+  cursor: pointer;
+}
+.file2 input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  font-size: 0;
+  cursor: pointer;
+}
+.file2:focus-within {
+  outline: 2px solid var(--tint);
+}
+.now2-s {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.now2-s.bad {
+  color: var(--red);
+}
+.dot.two {
+  background: var(--orange);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--orange) 25%, transparent);
+}
+.slots {
+  margin-bottom: 10px;
+}
+
 /* ---- videos */
 .vlist {
   overflow: hidden;
@@ -1061,8 +1113,10 @@ input[type="range"]::-moz-range-thumb {
   border-radius: var(--r);
   margin: 4px 0 12px;
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  flex-direction: column;
+  gap: 3px;
+  align-items: center;
+  justify-content: flex-end;
   padding: 0 12px 14px;
   background: linear-gradient(160deg, #3d5a73, #1f2b38 55%, #523c2e);
 }

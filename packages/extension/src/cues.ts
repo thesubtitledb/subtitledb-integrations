@@ -31,6 +31,37 @@ export function sortCues(cues: readonly Cue[]): Cue[] {
   return [...cues].sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
+/**
+ * Two subtitles as one, for a text track: a new cue at every change, with `upper` over
+ * `lower`. As cues of their own the browser would stack them in an order of its choosing.
+ */
+export function stacked(upper: readonly Cue[], lower: readonly Cue[]): Cue[] {
+  const edges = [...new Set([...upper, ...lower].flatMap((c) => [c.start, c.end]))].sort(
+    (a, b) => a - b,
+  );
+  const out: Cue[] = [];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const start = edges[i] as number;
+    const text = [...cuesAt(upper, start), ...cuesAt(lower, start)]
+      .map((c) => c.text)
+      .filter(Boolean)
+      .join('\n');
+    if (text) out.push({ start, end: edges[i + 1] as number, text });
+  }
+  return out;
+}
+
+/**
+ * The start of the line to go back to: the one being said, or the one before when it has
+ * only begun. Null before the first line.
+ */
+export function repeatFrom(cues: readonly Cue[], ms: number): number | null {
+  let i = cues.length - 1;
+  while (i > 0 && (cues[i] as Cue).start > ms - 1000) i--;
+  const start = cues[i]?.start ?? Number.POSITIVE_INFINITY;
+  return start <= ms ? start : null;
+}
+
 /** A run of cue text and the styles it sits inside. */
 export interface Span {
   text: string;

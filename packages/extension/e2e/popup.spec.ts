@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import {
   alignTo,
+  barButton,
   EXTENSION_ID,
   expect,
   ORIGIN,
@@ -142,24 +143,6 @@ async function typeSearch(popup: Page, text: string): Promise<void> {
     .not.toBe('busy');
   if (await popup.locator('#hero').isVisible()) await popup.locator('#heroBack').click();
   await popup.locator('#q').fill(text);
-}
-
-/**
- * A button in the bar over the video. The bar lives in a closed shadow root, which
- * no selector reaches, so it is found in the accessibility tree and clicked where
- * it is drawn.
- */
-async function barButton(page: Page, name: string): Promise<void> {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('DOM.enable');
-  await cdp.send('Accessibility.enable');
-  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-  const node = nodes.find((n) => n.role?.value === 'button' && n.name?.value === name);
-  expect(node, `a bar button named ${name}`).toBeTruthy();
-  const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: node?.backendDOMNodeId });
-  const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = model.content;
-  await page.mouse.click((x1 + x3) / 2, (y1 + y3) / 2);
-  await cdp.detach();
 }
 
 test('the bar on the video syncs and resizes without the popup', async ({ open }) => {

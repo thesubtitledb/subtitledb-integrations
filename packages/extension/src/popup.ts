@@ -20,6 +20,7 @@ import {
   type SubtitleDbError,
   toVtt,
 } from '@subtitledb/core';
+import { MATCHED } from './align.js';
 import { apiFetch, CLIENT, tagRequests } from './api.js';
 import { formatOffset, sortCues } from './cues.js';
 import { byFit, type Fit, fit } from './fit.js';
@@ -41,8 +42,11 @@ import {
   type AiStatus,
   type BarText,
   BOX_COLORS,
+  DEFAULT_DUAL,
   DEFAULT_STYLE,
+  type Dual,
   type FrameScan,
+  KEY_DUAL,
   KEY_LANG,
   KEY_SETTINGS,
   KEY_STYLE,
@@ -51,10 +55,13 @@ import {
   PRESETS,
   type Preset,
   presetOf,
+  readDual,
   readSettings,
   readStyle,
+  type SecondRequest,
   type Settings,
   type Style,
+  secondColor,
   TEXT_COLORS,
 } from './shared.js';
 import { shorterTitles } from './sites.js';
@@ -102,6 +109,8 @@ const COMMON = [
   'fa',
 ];
 const PAGE = 30;
+/** Files tried for the second subtitle before the best timed of them is kept. */
+const TRIES = 3;
 const COLOR_NAMES: Record<string, string> = {
   '#ffffff': 'color.white',
   '#ffd60a': 'color.yellow',
@@ -152,6 +161,10 @@ let result: QueryResult | null = null;
 let shown = PAGE;
 let searchRun = 0;
 let lang = 'en';
+let dual: Dual = DEFAULT_DUAL;
+/** Which subtitle the list of files is for. */
+let slot: 'first' | 'second' = 'first';
+let secondRun = 0;
 let style: Style = DEFAULT_STYLE;
 let settings: Settings = readSettings(null);
 let quality: AiStart['quality'] = 'balanced';
@@ -196,7 +209,7 @@ function allVideos() {
 async function main(): Promise<void> {
   void tagRequests();
   const saved = await chrome.storage.sync
-    .get([KEY_LANG, KEY_STYLE, KEY_SETTINGS])
+    .get([KEY_LANG, KEY_STYLE, KEY_SETTINGS, KEY_DUAL])
     .catch(() => ({}) as Record<string, unknown>);
   settings = readSettings(saved[KEY_SETTINGS]);
   applyTheme();
@@ -207,6 +220,7 @@ async function main(): Promise<void> {
       ? (saved[KEY_LANG] as string)
       : (localeLanguages()[0] ?? 'en');
   style = readStyle(saved[KEY_STYLE]);
+  dual = readDual(saved[KEY_DUAL]);
   wireStatic();
 
   const tab = await targetTab();
@@ -358,20 +372,25 @@ function fillForm(h: MediaHint & { site?: string }): void {
   fillLanguages(null);
 }
 
+/** The language the list is in. */
+const listLang = () => (slot === 'second' && dual.lang) || lang;
+
 function fillLanguages(counts: Record<string, number> | null): void {
-  const sel = $<HTMLSelectElement>('lang');
   const codes = counts
     ? Object.keys(counts).sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0))
     : [...COMMON];
-  if (!codes.includes(lang)) codes.unshift(lang);
-  sel.replaceChildren(
-    ...codes.map((c) =>
+  const options = (now: string) =>
+    (codes.includes(now) || !now ? codes : [now, ...codes]).map((c) =>
       el('option', {
         value: c,
         textContent: counts ? `${languageLabel(c)} (${num(counts[c] ?? 0)})` : languageLabel(c),
-        selected: c === lang,
+        selected: c === now,
       }),
-    ),
+    );
+  $('lang').replaceChildren(...options(listLang()));
+  $('lang2').replaceChildren(
+    el('option', { value: '', textContent: t('dual.none'), selected: !dual.lang }),
+    ...options(dual.lang),
   );
 }
 
@@ -577,18 +596,7 @@ async function search(): Promise<void> {
   $('list').replaceChildren(...[0, 1, 2].map(() => el('li', {}, el('div', { cls: 'skel' }))));
   setState(null);
   $<HTMLButtonElement>('go').disabled = true;
-  const lookup = (h: MediaHint) =>
-    query({
-      hint: h,
-      lang,
-      limit: 100,
-      clientName: CLIENT,
-      downloadClient: CLIENT,
-      fetch: apiFetch,
-      removeWatermark: true,
-      convertTo: 'vtt',
-      cues: true,
-    });
+  const lookup = (h: MediaHint) => filesIn(h, listLang());
   try {
     let got: QueryResult;
     try {
@@ -629,6 +637,20 @@ async function search(): Promise<void> {
   } finally {
     if (mine === searchRun) $<HTMLButtonElement>('go').disabled = false;
   }
+}
+
+function filesIn(hint: MediaHint, language: string): Promise<QueryResult> {
+  return query({
+    hint,
+    lang: language,
+    limit: 100,
+    clientName: CLIENT,
+    downloadClient: CLIENT,
+    fetch: apiFetch,
+    removeWatermark: true,
+    convertTo: 'vtt',
+    cues: true,
+  });
 }
 
 /** The first lookup that finds a title, in order; `notFound` if none does. */
@@ -789,12 +811,17 @@ function chip(label: string, on: boolean): HTMLButtonElement {
 // ------------------------------------------------------------------ results
 
 function fitOf(r: QuerySubtitle): Fit | null {
-  const v = targetVideo();
+  return fitTo(r, targetVideo()?.file);
+}
+
+function fitTo(r: QuerySubtitle, file: string | undefined): Fit | null {
   return fit(
     { durationS: r.subtitle.duration_s, release: r.release },
-    { duration: v?.duration ?? 0, file: v?.file, site: detected.site },
+    { duration: targetVideo()?.duration ?? 0, file, site: detected.site },
   );
 }
+
+const shownId = () => (slot === 'second' ? loaded?.second?.id : loaded?.id);
 
 function renderResults(): void {
   if (!result) return;
@@ -816,8 +843,9 @@ function renderResults(): void {
     $('list').append(el('li', {}, more));
   }
   if (!rows.length) {
-    setState(t('res.noneLang', languageLabel(lang)));
-    aiLead(true);
+    setState(t(slot === 'second' ? 'dual.noneLang' : 'res.noneLang', languageLabel(listLang())));
+    // AI subtitles are the first subtitle's stand-in: starting them takes both off.
+    aiLead(slot === 'first');
   } else {
     setState(null);
     aiLead(false);
@@ -867,22 +895,37 @@ function resultRow(r: QuerySubtitle, scored: boolean): HTMLButtonElement {
       el('span', { cls: 'rn', dir: 'auto' }, r.release || r.label),
       el('span', { cls: 'rm' }, ...meta),
     ),
-    el('span', { cls: 'ra' }, loaded?.id === r.id ? t('res.on') : t('res.show')),
+    el('span', { cls: 'ra' }, shownId() === r.id ? t('res.on') : t('res.show')),
   );
   const b = el('button', { cls: 'res', type: 'button', title: r.release || r.label }, ...kids);
-  if (loaded?.id === r.id) b.setAttribute('aria-current', 'true');
-  b.onclick = () => void pick(b, r);
+  if (shownId() === r.id) b.setAttribute('aria-current', 'true');
+  // The subtitle the row was listed for, wherever the list has moved to by then.
+  const into = slot;
+  const hint = result?.hint;
+  b.onclick = () => void pick(b, r, into, hint);
   return b;
 }
 
-async function pick(b: HTMLButtonElement, r: QuerySubtitle): Promise<void> {
+async function pick(
+  b: HTMLButtonElement,
+  r: QuerySubtitle,
+  into: typeof slot,
+  hint: MediaHint | undefined,
+): Promise<void> {
   if (!target) return;
+  const mine = ++secondRun;
+  say2(null);
   b.setAttribute('aria-busy', 'true');
   (b.querySelector('.ra') as HTMLElement).textContent = t('res.loading');
   try {
-    const got = await r.load();
-    const cues = got.cues ?? parseVtt(got.text);
-    await show({ cues, label: r.release || r.label, language: r.language, id: r.id });
+    const cues = await cuesOf(r);
+    const req = { cues, label: r.release || r.label, language: r.language, id: r.id };
+    if (into === 'second') {
+      // Removed, or another one asked for, while this one loaded.
+      if (mine === secondRun) await showSecond(req);
+      return;
+    }
+    await show({ ...req, ...(hint ? { hint } : {}) });
     // Read by the e2e suite, which needs a line it knows the time of.
     (window as { __tsdbLast?: unknown }).__tsdbLast = { id: r.id, first: sortCues(cues)[0] };
     void chrome.storage.sync.set({ [KEY_LANG]: lang });
@@ -892,6 +935,11 @@ async function pick(b: HTMLButtonElement, r: QuerySubtitle): Promise<void> {
     b.removeAttribute('aria-busy');
     renderResults();
   }
+}
+
+async function cuesOf(r: QuerySubtitle): Promise<Cue[]> {
+  const got = await r.load();
+  return sortCues(got.cues ?? parseVtt(got.text));
 }
 
 function barText(): BarText {
@@ -904,12 +952,17 @@ function barText(): BarText {
     show: t('bar.show'),
     remove: t('bar.remove'),
     label: t('bar.label'),
+    swap: t('bar.swap'),
+    repeat: t('bar.repeat'),
+    hideSecond: t('dual.hide'),
+    showSecond: t('dual.show'),
   };
 }
 
 /** Put cues on the target video, and take any other subtitle off every other frame. */
 async function show(req: Omit<LoadRequest, 'vid' | 'bar' | 'rtl'>): Promise<void> {
   if (!target) return;
+  secondRun++;
   const tg = target;
   const others = frames.map((f) => f.frameId).filter((id) => id !== tg.frameId);
   if (others.length) await run(others, () => globalThis.__tsdb?.clear(), []).catch(() => {});
@@ -920,14 +973,153 @@ async function show(req: Omit<LoadRequest, 'vid' | 'bar' | 'rtl'>): Promise<void
   loaded = res.result;
   stopAiPoll();
   renderAi({ phase: 'idle' });
+  say2(null);
   renderNow();
+  // The language last shown second comes along, unless a second one that fits is there.
+  const now = loaded.second;
+  if (dual.lang && dual.lang !== loaded.language && !(now && (now.timed || !now.id))) {
+    void autoSecond(false);
+  }
+}
+
+// ------------------------------------------------------------------ the second subtitle
+
+/** Put cues under (or over) the ones on screen. The content script times them. */
+async function showSecond(req: Omit<SecondRequest, 'vid'>): Promise<void> {
+  if (!target || !loaded) return;
+  const [res] = await run(
+    [target.frameId],
+    (r: SecondRequest) => globalThis.__tsdb?.loadSecond(r) ?? null,
+    [{ ...req, vid: loaded.vid }],
+  );
+  if (!res?.result) throw new Error(t('res.gone'));
+  loaded = res.result;
+  say2(null);
+  renderNow();
+}
+
+/**
+ * Finds the second subtitle by itself: the files that best fit the video and the first
+ * file's release, then the one of them whose lines begin with the first one's.
+ */
+async function autoSecond(asked: boolean): Promise<void> {
+  const mine = ++secondRun;
+  const stale = () => mine !== secondRun || !loaded || !target;
+  const hint = loaded?.hint ?? result?.hint ?? formHint();
+  const show = hint.seriesImdbId || (!loaded?.hint && result?.title?.media_type === 'tv');
+  if (!(hint.imdbId || hint.seriesImdbId || hint.title) || (show && hint.episode === undefined)) {
+    if (asked) say2(t('dual.needTitle'));
+    return;
+  }
+  const language = dual.lang;
+  say2(t('res.loading'));
+  try {
+    const got = await filesIn(hint, language);
+    if (stale()) return;
+    const release = loaded?.id ? loaded.label : targetVideo()?.file;
+    const rows = byFit(got.results, (r) => fitTo(r, release)).slice(0, TRIES);
+    let best: { score: number; row: QuerySubtitle; cues: Cue[] } | null = null;
+    let failed: unknown = null;
+    for (const row of rows) {
+      let cues: Cue[];
+      try {
+        cues = await cuesOf(row);
+      } catch (err) {
+        failed = err;
+        continue;
+      }
+      if (stale() || !target) return;
+      const [res] = await run([target.frameId], (c: Cue[]) => globalThis.__tsdb?.timing(c) ?? 0, [
+        cues,
+      ]);
+      const score = res?.result ?? 0;
+      if (!best || score > best.score) best = { score, row, cues };
+      if (score >= MATCHED) break;
+    }
+    if (stale()) return;
+    if (!best) {
+      if (failed) throw failed;
+      say2(t('dual.noneLang', languageLabel(language)));
+      return;
+    }
+    const { row, cues } = best;
+    await showSecond({ cues, label: row.release || row.label, language: row.language, id: row.id });
+    if (slot === 'second' && result) renderResults();
+  } catch (err) {
+    if (mine !== secondRun) return;
+    const none = (err as SubtitleDbError)?.code === 'not_found';
+    say2(
+      none
+        ? t('dual.noneLang', languageLabel(language))
+        : t('res.loadFail', (err as Error)?.message ?? 'error'),
+      !none,
+    );
+  }
+}
+
+function say2(text: string | null, bad = false): void {
+  const p = $('state2');
+  p.hidden = !text;
+  p.textContent = text ?? '';
+  p.classList.toggle('bad', bad);
+}
+
+function saveDual(next: Partial<Dual>): void {
+  dual = readDual({ ...dual, ...next });
+  void chrome.storage.sync.set({ [KEY_DUAL]: dual });
+}
+
+/** Which subtitle the list picks a file for. */
+function setSlot(s: typeof slot): void {
+  if (slot === s) return;
+  slot = s;
+  // The list on screen is the other one's.
+  result = null;
+  $('list').replaceChildren();
+  $('rcount').textContent = '';
+  setState(null);
+  renderSlots();
+  if (isResolvableForm()) void search();
+}
+
+function renderSlots(): void {
+  $('slots').hidden = !loaded || !dual.lang;
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name=slot]')) {
+    r.checked = r.value === slot;
+  }
+}
+
+function renderSecond(): void {
+  const s = loaded?.second ?? null;
+  $('add2').hidden = Boolean(s);
+  $('now2').hidden = !s;
+  // The first one can be in the language kept for the second: nothing is shown second then.
+  $<HTMLSelectElement>('lang2').value = dual.lang === loaded?.language ? '' : dual.lang;
+  if (!s) return;
+  $('label2').textContent = s.label;
+  $('meta2').textContent = [
+    ...(s.id
+      ? [tn('now.meta', s.count, languageLabel(s.language), num(s.count))]
+      : [tn('res.lines', s.count, num(s.count)), t('now.fromFile')]),
+    t(s.timed ? 'dual.timed' : 'dual.untimed'),
+  ].join(' · ');
+  $('offset2').textContent = formatOffset(s.offsetMs);
+  $('reset2').hidden = !s.offsetMs;
+  const hide = $('hide2');
+  hide.setAttribute('aria-pressed', String(s.hidden));
+  const label = s.hidden ? t('dual.show') : t('dual.hide');
+  hide.title = label;
+  hide.setAttribute('aria-label', label);
 }
 
 // ------------------------------------------------------------------ what is on screen
 
 function renderNow(): void {
   $('now').hidden = !loaded;
+  if (!loaded) setSlot('first');
+  renderSlots();
   if (!loaded) return;
+  renderSecond();
   $('nowLabel').textContent = loaded.label;
   $('nowMeta').textContent = [
     tn('now.meta', loaded.count, languageLabel(loaded.language), num(loaded.count)),
@@ -1130,14 +1322,34 @@ function renderLook(): void {
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-preset]')) {
     b.setAttribute('aria-pressed', String(b.dataset.preset === p));
   }
-  const s = $('lkSample');
-  s.style.color = style.color;
-  s.style.fontFamily = FAMILY[style.font];
-  s.style.fontWeight = String(style.weight);
-  s.style.textShadow = edgeShadow(style.edge);
-  s.style.fontSize = `${Math.max(12, ((92 * style.size) / 100) * 2.2).toFixed(1)}px`;
+  const px = Math.max(12, ((92 * style.size) / 100) * 2.2);
   const n = Number.parseInt(style.boxColor.slice(1), 16);
-  s.style.background = `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${style.box})`;
+  const sample = (s: HTMLElement, color: string, size: number) => {
+    s.style.color = color;
+    s.style.fontFamily = FAMILY[style.font];
+    s.style.fontWeight = String(style.weight);
+    s.style.textShadow = edgeShadow(style.edge);
+    s.style.fontSize = `${size.toFixed(1)}px`;
+    s.style.background = `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${style.box})`;
+  };
+  sample($('lkSample'), style.color, px);
+
+  set('lkSize2', dual.size, `${Math.round(dual.size * 100)}%`);
+  $<HTMLSelectElement>('lkPlace').value = dual.place;
+  input('lkBlur').checked = dual.blur;
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name=color2]')) {
+    r.checked = r.value === dual.color;
+  }
+  const s2 = $('lkSample2');
+  sample(s2, secondColor(style, dual), px * dual.size);
+  s2.hidden = !dual.lang && !loaded?.second;
+  s2.style.order = dual.place === 'below' ? '1' : '-1';
+  s2.style.marginBottom = dual.place === 'top' ? 'auto' : '';
+}
+
+function saveLook2(next: Partial<Dual>): void {
+  saveDual(next);
+  renderLook();
 }
 
 function saveStyle(next: Partial<Style>): void {
@@ -1147,12 +1359,17 @@ function saveStyle(next: Partial<Style>): void {
   void chrome.storage.sync.set({ [KEY_STYLE]: style });
 }
 
-function swatches(id: string, name: string, colors: readonly string[]): void {
+function swatches(
+  id: string,
+  name: string,
+  colors: readonly string[],
+  save: (c: string) => void,
+): void {
   const box = el('div');
   for (const c of colors) {
     const r = el('input', { type: 'radio', name, value: c });
     r.setAttribute('aria-label', t(COLOR_NAMES[c] ?? c));
-    r.onchange = () => saveStyle({ [name]: c });
+    r.onchange = () => save(c);
     const l = el('label', { title: t(COLOR_NAMES[c] ?? c) }, r);
     l.style.setProperty('--sw', c);
     box.append(l);
@@ -1192,7 +1409,7 @@ function endonym(l: string): string {
 
 // ------------------------------------------------------------------ files
 
-async function loadFile(f: File): Promise<void> {
+async function loadFile(f: File, into: typeof slot): Promise<void> {
   try {
     const text = await f.text();
     const ext = /\.([a-z0-9]+)$/i.exec(f.name)?.[1]?.toLowerCase() ?? '';
@@ -1211,10 +1428,16 @@ async function loadFile(f: File): Promise<void> {
       throw new Error(t('file.notSub'));
     }
     if (!cues.length) throw new Error(t('file.noLines'));
-    await show({ cues, label: f.name, language: corpusLanguage(lang), id: 0 });
+    if (into === 'second') {
+      secondRun++;
+      // Its language is not known, so none is claimed.
+      await showSecond({ cues: sortCues(cues), label: f.name, language: '', id: 0 });
+    } else await show({ cues, label: f.name, language: corpusLanguage(lang), id: 0 });
   } catch (err) {
+    const why = t('file.fail', f.name, (err as Error)?.message ?? t('file.notSub'));
+    if (into === 'second') return say2(why, true);
     $('results').hidden = false;
-    setState(t('file.fail', f.name, (err as Error)?.message ?? t('file.notSub')), true);
+    setState(why, true);
   }
 }
 
@@ -1234,8 +1457,15 @@ function wireStatic(): void {
     input('q').select();
   };
   $('lang').addEventListener('change', () => {
-    lang = $<HTMLSelectElement>('lang').value;
-    void chrome.storage.sync.set({ [KEY_LANG]: lang });
+    const picked = $<HTMLSelectElement>('lang').value;
+    if (slot === 'second') {
+      saveDual({ lang: picked });
+      secondRun++;
+      say2(null);
+    } else {
+      lang = picked;
+      void chrome.storage.sync.set({ [KEY_LANG]: lang });
+    }
     if (isResolvableForm()) void search();
   });
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-shift]')) {
@@ -1255,6 +1485,35 @@ function wireStatic(): void {
     if (result) renderResults();
   };
 
+  // The second subtitle.
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name=slot]')) {
+    r.onchange = () => setSlot(r.value as typeof slot);
+  }
+  $('lang2').onchange = () => {
+    saveDual({ lang: $<HTMLSelectElement>('lang2').value });
+    secondRun++;
+    say2(null);
+    if (!dual.lang) setSlot('first');
+    else void autoSecond(true);
+    renderSlots();
+  };
+  const shift2 = (ms: number) =>
+    void onTarget((v: number) => globalThis.__tsdb?.offsetSecond(v), ms);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-shift2]')) {
+    b.onclick = () => shift2((loaded?.second?.offsetMs ?? 0) + Number(b.dataset.shift2));
+  }
+  $('reset2').onclick = () => shift2(0);
+  $('hide2').onclick = () =>
+    void onTarget((h: boolean) => globalThis.__tsdb?.hideSecond(h), !loaded?.second?.hidden);
+  $('remove2').onclick = () => {
+    // Taken off on purpose: the next film starts with one subtitle again.
+    saveDual({ lang: '' });
+    secondRun++;
+    say2(null);
+    setSlot('first');
+    void onTarget(() => globalThis.__tsdb?.clearSecond(), null);
+  };
+
   // Pages.
   $('lookBtn').onclick = () => openPage(page === 'look' ? null : 'look');
   $('setBtn').onclick = () => openPage(page === 'settings' ? null : 'settings');
@@ -1272,8 +1531,15 @@ function wireStatic(): void {
   slider('lkSize', 'size');
   slider('lkBottom', 'bottom');
   slider('lkBox', 'box');
-  swatches('lkColors', 'color', TEXT_COLORS);
-  swatches('lkBoxColors', 'boxColor', BOX_COLORS);
+  swatches('lkColors', 'color', TEXT_COLORS, (color) => saveStyle({ color }));
+  swatches('lkBoxColors', 'boxColor', BOX_COLORS, (boxColor) => saveStyle({ boxColor }));
+  swatches('lkColors2', 'color2', TEXT_COLORS, (color) => saveLook2({ color }));
+  input('lkSize2').addEventListener('input', () =>
+    saveLook2({ size: Number(input('lkSize2').value) }),
+  );
+  $('lkPlace').onchange = () =>
+    saveLook2({ place: $<HTMLSelectElement>('lkPlace').value as Dual['place'] });
+  input('lkBlur').onchange = () => saveLook2({ blur: input('lkBlur').checked });
   $('lkFont').addEventListener('change', () =>
     saveStyle({ font: $<HTMLSelectElement>('lkFont').value as Style['font'] }),
   );
@@ -1286,7 +1552,10 @@ function wireStatic(): void {
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-preset]')) {
     b.onclick = () => saveStyle(PRESETS[b.dataset.preset as Preset]);
   }
-  $('lkReset').onclick = () => saveStyle(DEFAULT_STYLE);
+  $('lkReset').onclick = () => {
+    saveDual({ ...DEFAULT_DUAL, lang: dual.lang });
+    saveStyle(DEFAULT_STYLE);
+  };
 
   // Settings.
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name=theme]')) {
@@ -1330,10 +1599,16 @@ function wireStatic(): void {
     renderAi({ phase: 'idle' });
   };
 
-  $('file').addEventListener('change', () => {
-    const f = input('file').files?.[0];
-    if (f) void loadFile(f);
-  });
+  for (const [id, into] of [
+    ['file', 'first'],
+    ['file2', 'second'],
+  ] as const) {
+    input(id).addEventListener('change', () => {
+      const f = input(id).files?.[0];
+      // Emptied, so the same file can be picked again after it was removed.
+      if (f) void loadFile(f, into).finally(() => (input(id).value = ''));
+    });
+  }
 }
 
 // ------------------------------------------------------------------ formatting

@@ -23,6 +23,23 @@ The interface is in 23 languages: en ar de es fr he hi id it ja ko nl pl pt_BR p
 ru sr tr uk vi zh_CN zh_TW, Arabic and Hebrew right to left. It follows the browser's
 language unless Settings names one.
 
+Two subtitles can be shown at once, in two languages. With one on screen, pick a second
+language (or load a second file) under it. The extension takes the files that best fit
+the video and the first file's release, times them to the first one and keeps the first
+that matches, trying three at most. The language is remembered: the next film gets its
+second subtitle as soon as the first is picked. The second one has its own sync, hide and
+remove, and its own position (below or above the first, or at the top of the video), size
+and colour on the style page. It can be blurred until the mouse points at it or the video
+is paused. The bar on the video swaps the two, hides the second one, and goes back to the
+start of the line being said, or of the one before when pressed again. Netflix's player
+stops when it is seeked from outside, so that last button is left out there. AI subtitles
+cannot be paired: starting them takes both off.
+
+Files for two languages are often made from different releases, so `src/align.ts` times
+the second by when its lines begin: it finds the shift, the frame rate (film, PAL and
+NTSC) and any place where the shift changes part way through. The popup says "check the
+timing" when the two files do not agree, and shows the second one as its file has it.
+
 AI subtitles run SubBot, the same code as the site and the CDN loader, inside the
 extension. They need a video served as a file over http(s): a stream a site plays
 through its own player (YouTube, Netflix and most paid services) cannot be read.
@@ -49,6 +66,7 @@ call it.
 | `src/popup.ts`                | the popup: video picker, search and suggestions, seasons and episodes, results, sync, style, settings, AI subtitles                                 |
 | `src/titles.ts`               | suggestions (`/app/search/suggest`), a show's seasons (`/v1/by-imdb`), poster addresses                                                             |
 | `src/fit.ts`                  | the match score; pure                                                                                                                               |
+| `src/align.ts`                | times one subtitle to another in a different language; pure                                                                                         |
 | `src/hi.ts`                   | hearing-impaired text out of a line; pure                                                                                                           |
 | `src/i18n.ts`                 | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
 | `src/content.ts`              | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
