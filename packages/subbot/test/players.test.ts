@@ -126,49 +126,85 @@ describe('asking through hls.js', () => {
 });
 
 describe('asking through Shaka', () => {
-  /** Its networking engine, whose class makes the requests. */
+  afterEach(() => vi.unstubAllGlobals());
+
+  type Request = { uris: string[]; headers: Record<string, string> };
+  type Filter = (type: number, r: Request) => unknown;
+  type Plugin = (uri: string, r: Request) => { promise: Promise<object> };
+
+  /**
+   * Its networking engine: the page's filters one after the other, then the plugin of the
+   * scheme, which is looked up before them, as 5.4 does, or after.
+   */
   class Engine {
+    static schemes = new Map<string, Plugin>();
+    static registerScheme = (name: string, plugin: Plugin) => Engine.schemes.set(name, plugin);
     static defaultRetryParameters = () => ({ maxAttempts: 2 });
-    static makeRequest = (uris: string[], retryParameters: object) => ({
-      uris,
-      retryParameters,
-      headers: {} as Record<string, string>,
-    });
-    asked: unknown[] = [];
-    constructor(private readonly answer: () => Promise<object>) {}
-    request(type: number, r: object) {
-      this.asked.push([type, r]);
-      return { promise: this.answer() };
+    static makeRequest = (uris: string[]): Request => ({ uris, headers: {} });
+    private readonly filters = new Set<Filter>();
+    registerRequestFilter = (f: Filter) => this.filters.add(f);
+    unregisterRequestFilter = (f: Filter) => this.filters.delete(f);
+    constructor(private readonly early: boolean) {}
+    request(type: number, r: Request) {
+      const plugin = () => Engine.schemes.get(new URL(r.uris[0] as string).protocol.slice(0, -1));
+      const found = this.early ? plugin() : undefined;
+      const go = async () => {
+        for (const f of this.filters) await f(type, r);
+        return (found ?? plugin())?.(r.uris[0] as string, r).promise;
+      };
+      return { promise: Promise.resolve().then(go) };
     }
   }
-  const through = (engine: Engine) => {
+
+  /** The player, with a page that signs addresses, and what its host was asked for. */
+  function through(early: boolean, status = 206) {
+    const engine = new Engine(early);
+    const seen: unknown[] = [];
+    engine.registerRequestFilter((type, r) => {
+      seen.push([type, r.uris[0], r.headers.Range]);
+      r.headers['x-key'] = 'film';
+      r.uris = [`${r.uris[0]}?signed`];
+    });
+    // What goes this way is taken for the speed of the network.
+    Engine.registerScheme('https', () => ({ promise: Promise.reject(new Error('counted')) }));
+    const asked: Array<[string, RequestInit]> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push([url, init]);
+      return new Response(status < 400 ? 'film' : 'no key', { status });
+    });
     const player = { getAssetUri: () => 'https://x.test/a.mpd', getNetworkingEngine: () => engine };
     const { ask } = planFor(blob, player);
     if (!ask) throw new Error('no way to ask');
-    return ask;
-  };
+    return { ask, seen, asked };
+  }
 
-  it('has its engine make the request, and leaves it what it loaded', async () => {
-    const data = bytes(8);
-    const uri = 'https://y.test/1.m4s';
-    const engine = new Engine(async () => ({ uri, data: new Uint8Array(data, 2, 4), status: 206 }));
-    const answer = await through(engine)('https://x.test/1.m4s', [0, 4], 'media');
-    expect(answer).toMatchObject({ status: 206, url: uri });
-    expect((answer.body as ArrayBuffer).byteLength).toBe(4);
-    expect(answer.body).not.toBe(data);
-    await through(engine)('https://x.test/a.mpd', null, 'list');
-    await through(engine)('https://x.test/film.key', null, 'key');
-    const retryParameters = { maxAttempts: 2 };
-    expect(engine.asked).toEqual([
-      [1, { uris: ['https://x.test/1.m4s'], retryParameters, headers: { Range: 'bytes=0-3' } }],
-      [0, { uris: ['https://x.test/a.mpd'], retryParameters, headers: {} }],
-      [6, { uris: ['https://x.test/film.key'], retryParameters, headers: {} }],
+  it.each([
+    ['before', true],
+    ['after', false],
+  ])('has the page filter the request, looked up %s, and it is not counted', async (_, early) => {
+    const { ask, seen, asked } = through(early);
+    const answer = await ask('https://x.test/1.m4s', [0, 4], 'media');
+    expect(answer.status).toBe(206);
+    expect(new TextDecoder().decode(answer.body as ArrayBuffer)).toBe('film');
+    await ask('https://x.test/a.mpd', null, 'list');
+    await ask('https://x.test/film.key', null, 'key');
+    expect(seen).toEqual([
+      [1, 'https://x.test/1.m4s', 'bytes=0-3'],
+      [0, 'https://x.test/a.mpd', undefined],
+      [6, 'https://x.test/film.key', undefined],
+    ]);
+    expect(asked[0]).toMatchObject([
+      'https://x.test/1.m4s?signed',
+      { headers: { 'x-key': 'film', range: 'bytes=0-3' }, credentials: 'same-origin' },
+    ]);
+    expect(asked[1]).toMatchObject([
+      'https://x.test/a.mpd?signed',
+      { headers: { 'x-key': 'film' } },
     ]);
   });
 
   it('says what the host answered', async () => {
-    const engine = new Engine(() => Promise.reject({ code: 1001, data: ['', 403] }));
-    const answer = await through(engine)('https://x.test/1.m4s', null, 'media');
+    const answer = await through(true, 403).ask('https://x.test/1.m4s', null, 'media');
     expect(answer).toMatchObject({ status: 403 });
   });
 });
@@ -180,7 +216,7 @@ describe('asking as dash.js does', () => {
   type Request = { url: string; headers?: object; credentials?: string };
   /** The player, and a host that answers when `ok` says so. */
   function dash(ok: (init: RequestInit) => boolean, over: object = {}) {
-    const sees: Array<(r: Request) => unknown> = [];
+    const sees = new Set<(r: Request) => unknown>();
     const asked: RequestInit[] = [];
     vi.stubGlobal('location', { href: 'https://site.test/' });
     vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
@@ -191,12 +227,14 @@ describe('asking as dash.js does', () => {
     const player = {
       getSource: () => 'https://x.test/a.mpd',
       on: () => {},
-      addRequestInterceptor: (fn: (r: Request) => unknown) => sees.push(fn),
+      addRequestInterceptor: (fn: (r: Request) => unknown) => sees.add(fn),
+      removeRequestInterceptor: (fn: (r: Request) => unknown) => sees.delete(fn),
+      reset: () => sees.clear(),
       ...over,
     };
     const { ask } = planFor(blob, player);
     if (!ask) throw new Error('no way to ask');
-    return { player, ask, asked, makes: (r: Request) => sees.map((see) => see(r)) };
+    return { player, ask, asked, makes: (r: Request) => [...sees].map((see) => see(r)) };
   }
   const key = (init: RequestInit) => (init.headers as Record<string, string>)['x-key'] === 'film';
 
@@ -225,23 +263,25 @@ describe('asking as dash.js does', () => {
     expect(asked).toHaveLength(3);
   });
 
-  it('does not take the headers of the last film for those of the next', async () => {
-    let film = 'https://x.test/a.mpd';
-    const { player, ask, asked, makes } = dash(key, { getSource: () => film });
-    makes({ url: 'https://x.test/1.m4s', headers: { 'x-key': 'other' } });
-    // Known for this film once asked for; the next one starts without.
-    const first = ask('https://x.test/2.m4s', null, 'media');
+  it('listens again when what it knows is refused, a new key after a reset() say', async () => {
+    let now = 'film';
+    const { ask, asked, makes, player } = dash((init) => {
+      return (init.headers as Record<string, string>)['x-key'] === now;
+    });
+    const first = ask('https://x.test/1.m4s', null, 'media');
     await pass(300);
-    makes({ url: 'https://x.test/3.m4s', headers: { 'x-key': 'film' } });
+    makes({ url: 'https://x.test/2.m4s', headers: { 'x-key': 'film' } });
     await pass(300);
     expect(await first).toMatchObject({ status: 200 });
-    film = 'https://x.test/b.mpd';
-    const next = planFor(blob, player).ask?.('https://x.test/b.mpd', null, 'list');
+    now = 'next';
+    player.reset();
+    // Both of a window.
+    const next = [3, 4].map((n) => ask(`https://x.test/${n}.m4s`, null, 'media'));
     await pass(300);
-    expect(asked.at(-1)?.headers).not.toMatchObject({ 'x-key': 'film' });
-    makes({ url: 'https://x.test/b.mpd', headers: { 'x-key': 'film' } });
+    makes({ url: 'https://x.test/5.m4s', headers: { 'x-key': 'next' } });
     await pass(300);
-    expect(await next).toMatchObject({ status: 200 });
+    expect(await Promise.all(next)).toMatchObject([{ status: 200 }, { status: 200 }]);
+    expect(asked).toHaveLength(6);
   });
 
   it('gives up when the player asks for nothing more', async () => {

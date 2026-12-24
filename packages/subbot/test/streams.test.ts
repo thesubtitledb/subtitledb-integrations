@@ -183,6 +183,9 @@ describe('an HLS stream', () => {
     }
     expect(new Set(asked).size).toBe(asked.length);
     expect(asked.length).toBeLessThan(30);
+    // It ends where its sound does, or as listed when that is later.
+    await src.chunks(src.duration - 15, src.duration);
+    expect(src.duration).toBeCloseTo(Math.max(240, 12 * LONG.reduce((n, d) => n + say(d), 0)), 0);
   });
 
   it('in fragments may start its clock anywhere, and be opened far into the film', async () => {

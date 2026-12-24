@@ -403,6 +403,12 @@ describe('the whole file', () => {
     },
   );
 
+  it('goes on to the end of the sound when the playlist lists less', async () => {
+    const { run } = start({ truth: lines(40), duration: 40, listed: 36 });
+    const { text } = await settle(run);
+    expect(text.match(/-->/g)).toHaveLength(lines(40).length);
+  });
+
   it('is re-done by the quality tier, whose lines replace the live ones', async () => {
     const notice = vi.spyOn(TrackRenderer.prototype, 'status');
     const truth = lines(30);
@@ -806,6 +812,25 @@ describe('a host that answers the player and not a worker', () => {
     // One audio worker took the place of the other, whoever was refused.
     const [free = 0, ...refused] = spawned;
     expect(new Set(refused)).toEqual(new Set([free + 1]));
+  });
+
+  it('is let go of at once when the viewer leaves while the player is asked', async () => {
+    const stop = new AbortController();
+    const { spawn, log } = fakeSpawn({
+      truth: lines(120),
+      duration: 120,
+      guardedAfter: 4,
+      audioHang: 'through the page',
+    });
+    const media = fakeMedia(0, 120);
+    const req = { media, player: hls(() => {}), config: config(), signal: stop.signal };
+    const run = new Subbot(req, { ...DEPS, spawn }).run();
+    await until(() => log.reads.length === 5);
+    await pass(100);
+    const from = performance.now();
+    stop.abort();
+    await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
+    expect(performance.now() - from).toBeLessThan(100);
   });
 
   it('is not asked again for sound the browser cannot play', async () => {

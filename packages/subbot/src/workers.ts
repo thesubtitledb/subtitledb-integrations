@@ -368,19 +368,14 @@ export class AudioWorker {
   }
 
   /** `signal` aborted, nobody waits for it: what is not under way yet is not fetched. */
-  async read(
-    t0: number,
-    t1: number,
-    signal?: AbortSignal,
-  ): Promise<{ t0: number; pcm: Int16Array }> {
-    const m = await this.client.request(
+  read(t0: number, t1: number, signal?: AbortSignal): Promise<Extract<FromAudio, { type: 'pcm' }>> {
+    return this.client.request(
       (id) => {
         signal?.addEventListener('abort', () => this.client.post({ type: 'cancel', id }));
         return { type: 'read', id, t0, t1 };
       },
       (x): x is Extract<FromAudio, { type: 'pcm' }> => x.type === 'pcm',
     );
-    return { t0: m.t0, pcm: m.pcm };
   }
 
   trim(keep: Array<[number, number]>): void {

@@ -277,9 +277,9 @@ as `unsupported_container`.
 The requests are made by a worker, so they carry no `Referer`, no cookies for another
 origin and none of the headers the page has its player add. When the host refuses them the
 page asks instead, the way the player does, for the whole stream and not only for what the
-player loads. With hls.js and Shaka that goes through the player's own loader, so
-`xhrSetup`, a loader of your own and request filters apply. For dash.js and a plain
-element the page uses `fetch`, with cookies where `setXHRWithCredentialsForType` or
+player loads. With hls.js that goes through the player's own loader, so `xhrSetup` and a
+loader of your own apply. With Shaka the page's request filters apply. For dash.js and a
+plain element the page uses `fetch`, with cookies where `setXHRWithCredentialsForType` or
 `crossorigin="use-credentials"` asks for them. A header added with dash.js 5's
 `addRequestInterceptor` is copied from the player's next request to the same host, which
 has to come within 20 seconds; before dash.js 5 it is not copied. A request is given up
@@ -310,7 +310,8 @@ and playback keeps its own URL while the transcription reads the copy.
 In `live`, `covered` is the seconds covered so far, and `heard` is where: a list of
 `[from, to]` pairs in order, and after it one of what the bigger model has gone over as
 well. There is no second list where that model takes no part: with `quality: 'fast'`, with
-a `model` of your own, or on a device with under five cores or 4 GB of memory.
+a `model` of your own, on a device with under five cores or 4 GB of memory, or from when
+it could not be loaded or went on failing.
 
 `identified` names the file shown: `sub_id`, `imdb_id`, `season`, `episode`, `lang`,
 `shift_ms` (added to its cue times), and `matched_sub_id`, the spoken-language file

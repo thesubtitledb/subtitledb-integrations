@@ -86,7 +86,8 @@ export type ToAudio =
 
 export type FromAudio =
   | { type: 'opened'; duration: number; codec: AudioCodec; container: string }
-  | { type: 'pcm'; id: number; t0: number; pcm: Int16Array }
+  /** `duration`: of the film, as far as is known by now. */
+  | { type: 'pcm'; id: number; t0: number; pcm: Int16Array; duration: number }
   /** `[start, end)` of `url`, or all of it. */
   | { type: 'fetch'; n: number; url: string; range: [number, number] | null; what: Wanted }
   | { type: 'error'; id?: number; message: string; code?: string };

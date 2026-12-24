@@ -46,11 +46,18 @@ interface DashLike {
   on: (event: string, fn: (e: unknown) => void) => void;
   getXHRWithCredentialsForType?: (type: string) => boolean;
   /** From dash.js 5 on. */
-  addRequestInterceptor?: (fn: (r: DashRequest) => Promise<DashRequest>) => void;
+  addRequestInterceptor?: (fn: Hear) => void;
+  removeRequestInterceptor?: (fn: Hear) => void;
 }
 
+type Hear = (r: DashRequest) => Promise<DashRequest>;
+
 interface ShakaRequest {
+  uris: string[];
   headers: Record<string, string>;
+  method?: string;
+  body?: BodyInit | null;
+  allowCrossSiteCredentials?: boolean;
 }
 
 interface ShakaResponse {
@@ -66,6 +73,8 @@ interface ShakaLike {
   getManifestType?: () => string | null;
   getNetworkingEngine: () => {
     request: (type: number, request: ShakaRequest) => { promise: Promise<ShakaResponse> };
+    registerRequestFilter: (fn: typeof handOver) => void;
+    unregisterRequestFilter: (fn: typeof handOver) => void;
   } | null;
 }
 
@@ -103,6 +112,7 @@ async function pageAsk(
 ): Promise<Answer> {
   const headers = { ...(like.headers as object), ...(range && { range: rangeOf(range) }) };
   const stop = new AbortController();
+  like.signal?.addEventListener('abort', () => stop.abort());
   const within = (ms: number, what: string) =>
     setTimeout(() => stop.abort(new Error(`${url} ${what}`)), ms);
   let limit = within(ASK_MS, 'did not answer');
@@ -176,26 +186,75 @@ const hlsAsk =
       );
     });
 
+/** What we ask of Shaka, and which bytes. */
+const ours = new WeakMap<ShakaRequest, [number, number] | null>();
+/**
+ * Shaka takes the speed of the network from what it loads of a film, small pieces too, and
+ * picks the picture by it. What goes out under a scheme of our own is not in that.
+ */
+const SCHEME = 'subbot-';
+const plain = (url: string) => url.replace(SCHEME, '');
+
+/** The last of its filters. */
+function handOver(_type: number, r: ShakaRequest): void {
+  if (ours.has(r)) r.uris = r.uris.map((url) => SCHEME + url);
+}
+
+/** What Shaka calls for our scheme: the page asks, with what the filters made of the request. */
+function send(uri: string, r: ShakaRequest) {
+  const url = plain(uri);
+  const range = ours.get(r) ?? null;
+  r.uris = [url];
+  const { Range, ...headers } = r.headers;
+  const credentials = r.allowCrossSiteCredentials ? 'include' : 'same-origin';
+  const stop = new AbortController();
+  const like = { method: r.method, body: r.body, headers, credentials, signal: stop.signal };
+  const promise = pageAsk(url, Range ? range : null, like as RequestInit).then((a) => {
+    // As with its own requests, the page's filters for answers do not see this one.
+    if (a.status >= 400) throw Object.assign(new Error(`${url} answered ${a.status}`), a);
+    const { status, headers = {}, body: data } = a;
+    return {
+      uri: a.url,
+      originalUri: url,
+      originalRequest: r,
+      status,
+      headers,
+      data,
+      fromCache: true,
+    };
+  });
+  return { promise, abort: async () => stop.abort() };
+}
+
 /** Through Shaka's networking engine, and with that the page's filters. */
 const shakaAsk =
   (player: ShakaLike): Ask =>
   async (url, range, what) => {
     const net = player.getNetworkingEngine();
     if (!net) throw new Error('the player is gone');
-    const { makeRequest, defaultRetryParameters } = net.constructor as unknown as {
+    const { makeRequest, defaultRetryParameters, registerScheme } = net.constructor as unknown as {
       makeRequest: (urls: string[], retry: unknown) => ShakaRequest;
       defaultRetryParameters: () => unknown;
+      registerScheme: (scheme: string, plugin: typeof send) => void;
     };
-    const request = makeRequest([url], defaultRetryParameters());
+    for (const scheme of ['http', 'https']) registerScheme(SCHEME + scheme, send);
+    // Behind the page's, however late those came.
+    net.unregisterRequestFilter(handOver);
+    net.registerRequestFilter(handOver);
+    const request = makeRequest([SCHEME + url], defaultRetryParameters());
     if (range) request.headers.Range = rangeOf(range);
+    ours.set(request, range);
+    // Its types of request, which the page's filters look at.
+    const { promise } = net.request({ list: 0, media: 1, key: 6 }[what], request);
+    // The scheme is looked up in this call, as 5.4 does, or after the filters. Those run from
+    // here on, and are to see the address.
+    request.uris = request.uris.map(plain);
     let r: ShakaResponse;
     try {
-      // Its types of request, which the page's filters look at.
-      r = await net.request({ list: 0, media: 1, key: 6 }[what], request).promise;
+      r = await promise;
     } catch (e) {
-      // Its errors: 1001 is what a host answers that is not the thing asked for.
-      const { code, data } = e as { code?: number; data?: unknown[] };
-      if (code === 1001) return no(Number(data?.[1]));
+      const { status } = e as Partial<Answer>;
+      if (status) return no(status);
       throw e;
     }
     const { data } = r;
@@ -208,27 +267,25 @@ const shakaAsk =
     return { status: r.status ?? fine(range), url: at, headers, body: bytes.slice().buffer };
   };
 
-/** What each dash.js sent with its last request to each host, for the film it plays. */
-const sent = new WeakMap<object, { film: string; by: Map<string, RequestInit> }>();
+/** What each dash.js sent with its last request to each host, and what listens for that. */
+const sent = new WeakMap<object, { by: Map<string, RequestInit>; hear: Hear }>();
 /** How long to wait for its next one. It asks for a segment every few seconds of playing. */
 const HEAR_MS = 20_000;
 
-function listen(player: DashLike, film: string): Map<string, RequestInit> {
+function sentBy(player: DashLike) {
   const known = sent.get(player);
-  // The next film may take another key, and the player's reset() between them ends this.
-  if (known?.film === film) return known.by;
+  if (known) return known;
   const by = new Map<string, RequestInit>();
-  sent.set(player, { film, by });
-  // After the page's own, so what those add is seen.
-  player.addRequestInterceptor?.((r) => {
+  const hear: Hear = async (r) => {
     const headers = Object.entries(r.headers ?? {}).filter(([k]) => !/^(range$|cmcd-)/i.test(k));
     by.set(new URL(r.url, location.href).origin, {
       headers: Object.fromEntries(headers),
       credentials: r.credentials === 'include' ? 'include' : 'same-origin',
     });
-    return Promise.resolve(r);
-  });
-  return by;
+    return r;
+  };
+  sent.set(player, { by, hear });
+  return { by, hear };
 }
 
 /**
@@ -236,9 +293,9 @@ function listen(player: DashLike, film: string): Map<string, RequestInit> {
  * set to send, and when that is not enough with what the player sends the same host next.
  */
 const dashAsk =
-  (player: DashLike, film: string): Ask =>
+  (player: DashLike): Ask =>
   async (url, range, what) => {
-    const by = listen(player, film);
+    const { by, hear } = sentBy(player);
     const { origin } = new URL(url);
     const type = what === 'list' ? 'MPD' : 'MediaSegment';
     const cookies = player.getXHRWithCredentialsForType?.(type);
@@ -247,7 +304,14 @@ const dashAsk =
     // A host that wants a header may not even let the page see that it said no.
     const first = await pageAsk(url, range, like ?? plain).catch((e: Error) => e);
     const refused = first instanceof Error || first.status >= 400;
-    if (refused && !like && player.addRequestInterceptor) {
+    if (refused && player.addRequestInterceptor) {
+      // What was known may be of another film or have run out, and the player's reset() ends
+      // the listening. After the page's own again, so what those add is heard.
+      if (by.get(origin) === like) {
+        by.delete(origin);
+        player.removeRequestInterceptor?.(hear);
+        player.addRequestInterceptor(hear);
+      }
       for (let t = 0; t < HEAR_MS && !by.has(origin); t += 250)
         await new Promise((r) => setTimeout(r, 250));
       if (by.has(origin)) return pageAsk(url, range, by.get(origin));
@@ -265,7 +329,7 @@ function streamOf(
   if (isDash(player)) {
     const source = player.getSource();
     const url = typeof source === 'string' ? source : source?.url;
-    return { url, kind: 'dash', ask: dashAsk(player, url ?? '') };
+    return { url, kind: 'dash', ask: dashAsk(player) };
   }
   if (isShaka(player))
     return {

@@ -577,9 +577,14 @@ export class SegmentedSource implements Source {
   /** Segment `i` is `late`. The lengths in a playlist are often rounded, and that adds up. */
   private place(i: number, late: number): void {
     const { part } = this.segments[i] as Segment;
+    // By less than a second each. What is further off has another reason.
+    const before = i - this.segments.findIndex((s) => s.part === part);
+    if (Math.abs(late) > before + 1) return;
     for (const [j, s] of this.segments.entries())
       if (s.part === part && Math.abs(j - i) <= Math.abs(j - (s.by ?? Number.POSITIVE_INFINITY)))
         Object.assign(s, { late, by: i });
+    const last = this.segments.at(-1) as Segment;
+    this.duration = Math.max(this.duration, last.start + last.duration + (last.late ?? 0));
   }
 
   /** The segments that reach into any of `spans`. */

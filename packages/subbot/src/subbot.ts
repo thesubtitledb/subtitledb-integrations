@@ -662,7 +662,9 @@ export class Subbot {
     // Read and listened to while the model comes in: a first line waits for that alone.
     const read = audio.read(w.t0, w.t1, unwanted.signal);
     if (!(await still(Promise.all([read, worker.ears])))) return this.cutNext(tier, worker);
-    const { t0, pcm: got } = await read;
+    const { t0, pcm: got, duration } = await read;
+    // The lengths in a playlist can add up to less than there is.
+    if (this.duration) this.duration = Math.max(this.duration, duration);
     // The last codec frame runs on into the next window. One that is done already would
     // lose its first line to this one.
     const pcm = got.subarray(0, Math.max(0, Math.floor((w.t1 - t0) * RATE)));
@@ -797,7 +799,7 @@ export class Subbot {
         let e = err as SubbotError;
         if (!failed && e.code === 'audio_unreadable') {
           const still = await this.byPlayer(e).catch((x: SubbotError) => x);
-          if (!still) continue;
+          if (!still || this.stopped) continue;
           e = still;
         }
         if (++failed > (this.covered.spans.length ? TRIES : FIRST_TRIES)) {

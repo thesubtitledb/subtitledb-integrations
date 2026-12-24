@@ -145,7 +145,7 @@ export class AudioRole {
       const decoded = this.decoding.then(run, run);
       this.decoding = decoded;
       const { t0: at, pcm } = await decoded;
-      this.post({ type: 'pcm', id, t0: at, pcm }, [pcm.buffer]);
+      this.post({ type: 'pcm', id, t0: at, pcm, duration: s.duration }, [pcm.buffer]);
     } finally {
       this.reading.delete(id);
     }
