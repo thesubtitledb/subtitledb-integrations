@@ -7,6 +7,9 @@ import { RATE } from '../src/audio/resample.js';
 import type { Segment } from '../src/cues.js';
 import type { Spawn, WorkerLike } from '../src/workers.js';
 
+/** What one AAC frame lasts, at 48 kHz. */
+const FRAME = 1024 / 48000;
+
 export interface Truth {
   t0: number;
   t1: number;
@@ -46,6 +49,8 @@ export interface FakeOptions {
   untold?: boolean;
   /** Reads that fail before the first one that works. */
   badReads?: number;
+  /** A line that began before the window comes back too: what is left of it. */
+  rests?: boolean;
   /** Lines the model has room for in one window. */
   room?: number;
   /** Milliseconds a read from this time on takes, and to open the film one from its start. */
@@ -147,7 +152,9 @@ class FakeWorker implements WorkerLike {
           this.reply({ type: 'error', id: m.id, message: 'Failed to fetch', code }, ms);
           return;
         }
-        const pcm = new Int16Array(Math.max(0, Math.round((t1 - m.t0) * RATE))).fill(1000);
+        // Sound comes in codec frames, and the last one runs on past what was asked for.
+        const end = Math.min(this.o.duration, Math.ceil(t1 / FRAME - 1e-6) * FRAME);
+        const pcm = new Int16Array(Math.max(0, Math.round((end - m.t0) * RATE))).fill(1000);
         this.reply({ type: 'pcm', id: m.id, t0: m.t0, pcm }, this.o.readMs?.(m.t0) ?? 1);
       } else if (m.type === 'cancel') this.log.cancelled++;
       else if (m.type === 'trim') this.log.keeps.push(m.keep);
@@ -180,7 +187,13 @@ class FakeWorker implements WorkerLike {
         return;
       }
       const suffix = this.o.suffix?.[this.model] ?? '';
-      const said = this.o.truth.filter((l) => l.t0 >= m.t0 - 0.05 && l.t0 < t1);
+      const said = this.o.truth.flatMap((l) => {
+        if (l.t0 >= m.t0 - 0.05) return l.t0 < t1 ? [l] : [];
+        // Of a line that began before the window the model hears the rest.
+        return this.o.rests && l.t1 > m.t0 + 0.5
+          ? [{ ...l, t0: m.t0, text: `rest of ${l.text}` }]
+          : [];
+      });
       const cut = said[this.o.room ?? said.length]?.t0;
       const segments: Segment[] = said
         .filter((l) => cut === undefined || l.t0 < cut)

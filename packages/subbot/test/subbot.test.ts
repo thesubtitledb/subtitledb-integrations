@@ -376,6 +376,33 @@ describe('the whole file', () => {
     expect(states.at(-1)).toEqual({ state: 'complete', cues: truth.length });
   });
 
+  it.each([23, 0])(
+    'keeps the first line of a window that is met from behind, from %i s on',
+    async (at) => {
+      // Talk without a pause: the larger model, or a seek, comes in the middle of a sentence,
+      // and what is before that is heard last, up to there.
+      const truth = Array.from({ length: 12 }, (_, i) => ({
+        t0: 5 * i,
+        t1: 5 * i + 5,
+        text: `sentence ${i}`,
+      }));
+      const { log, media, run } = start(
+        { truth, duration: 60, rests: true },
+        { quality: at ? 'balanced' : 'fast' },
+        at,
+      );
+      if (!at) {
+        await until(() => log.windows.length > 0);
+        media.seek(38);
+      }
+      const { text } = await settle(run);
+      const sec = (t = '') => t.split(':').reduce((n, x) => 60 * n + Number(x), 0);
+      const on = [...text.matchAll(/^(\S+) --> (\S+)/gm)].map((m) => [sec(m[1]), sec(m[2])]);
+      const silent = on.map(([from], i) => (from ?? 0) - (on[i - 1]?.[1] ?? 0));
+      expect(Math.max(...silent, 60 - (on.at(-1)?.[1] ?? 0))).toBeLessThan(1);
+    },
+  );
+
   it('is re-done by the quality tier, whose lines replace the live ones', async () => {
     const notice = vi.spyOn(TrackRenderer.prototype, 'status');
     const truth = lines(30);

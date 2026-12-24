@@ -30,11 +30,11 @@ function host(files: Files, found = 'https://x.test/v/list') {
   };
 }
 
-/** A playlist of segments, with a line before each where there is one. */
-const list = (names: string[], before: (i: number) => string = () => '') =>
+/** A playlist of segments, with a line before each where there is one. `say`: how long it says they are. */
+const list = (names: string[], before: (i: number) => string = () => '', say = (d: number) => d) =>
   [
     '#EXTM3U',
-    ...names.map((n, i) => `${before(i)}\n#EXTINF:${LONG[i % 5]},\n${n}`),
+    ...names.map((n, i) => `${before(i)}\n#EXTINF:${say(LONG[i % 5] as number)},\n${n}`),
     '#EXT-X-ENDLIST',
   ].join('\n');
 
@@ -164,6 +164,25 @@ describe('an HLS stream', () => {
     const by = 2 ** 33 / 90000 - 9;
     const files = Object.fromEntries(LONG.map((_, i) => [`${i}.ts`, later(ts(i), by)]));
     await same({ ...files, 'list.m3u8': list(Object.keys(files)) }, 0);
+  });
+
+  it.each([
+    ['rounded up', Math.ceil],
+    ['a twentieth short', (d: number) => 0.95 * d],
+  ])('whose playlist has the lengths %s is read where its sound is', async (_, say) => {
+    // Four minutes on one clock: by the end the playlist is twelve seconds off it.
+    const files: Files = {};
+    for (let i = 0; i < 60; i++) files[`${i}.ts`] = later(ts(i % 5), 20 * Math.floor(i / 5));
+    files['list.m3u8'] = list(Object.keys(files), undefined, say);
+    const { open, asked } = host(files);
+    const src = await open();
+    for (const from of [200, 100, 0]) {
+      const times = (await src.chunks(from, from + 15)).map((c) => c.ts);
+      const gaps = [...times, from + 15].map((t, i) => t - (times[i - 1] ?? from));
+      expect(Math.max(...gaps)).toBeLessThan(0.1);
+    }
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(asked.length).toBeLessThan(30);
   });
 
   it('in fragments may start its clock anywhere, and be opened far into the film', async () => {

@@ -662,7 +662,10 @@ export class Subbot {
     // Read and listened to while the model comes in: a first line waits for that alone.
     const read = audio.read(w.t0, w.t1, unwanted.signal);
     if (!(await still(Promise.all([read, worker.ears])))) return this.cutNext(tier, worker);
-    const { t0, pcm } = await read;
+    const { t0, pcm: got } = await read;
+    // The last codec frame runs on into the next window. One that is done already would
+    // lose its first line to this one.
+    const pcm = got.subarray(0, Math.max(0, Math.floor((w.t1 - t0) * RATE)));
     // A file that does not say how long it is ends where nothing more comes.
     if (!pcm.length && !this.duration) {
       this.duration = Math.max(SEAM, w.t0);
@@ -700,7 +703,7 @@ export class Subbot {
     // Nobody paused: the quietest point near the end.
     const to = c.paused ? c.to : quietestAt(pcm, Math.max(c.from + LEAST / 2, len - 1.5), len);
     // What comes back may be a codec frame short of what was asked for.
-    const t1 = to < len ? t0 + to : Math.max(t0 + len, w.t1);
+    const t1 = to < len ? t0 + to : w.t1;
     return this.take({
       tier,
       t0: Math.min(from, at),

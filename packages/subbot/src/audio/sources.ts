@@ -324,6 +324,9 @@ interface Segment extends Piece {
   init: Piece | null;
   part: number;
   gap?: boolean;
+  /** How much later than `start` it is, as the nearest segment heard has it, and which that is. */
+  late?: number;
+  by?: number;
 }
 
 interface Init {
@@ -509,13 +512,11 @@ export class SegmentedSource implements Source {
       const { chunks, format, at } =
         seg.init || fragments.length ? await this.fmp4(seg, bytes, fragments) : this.ts(seg, bytes);
       const ahead = at === null ? 0 : await this.clock(i, at);
+      const film = (t: number) => t - ahead - TURN * Math.round((t - ahead - seg.start) / TURN);
+      if (at !== null) this.place(i, film(at) - seg.start);
       if (!chunks.length) return chunks;
       const codec = this.other(format as AudioCodec);
-      return chunks.map((c) => {
-        const t = c.ts - ahead;
-        const ts = t - TURN * Math.round((t - seg.start) / TURN);
-        return { ...c, ts, ...(codec && { codec }) };
-      });
+      return chunks.map((c) => ({ ...c, ts: film(c.ts), ...(codec && { codec }) }));
     });
   }
 
@@ -573,20 +574,40 @@ export class SegmentedSource implements Source {
     return this.ahead.get(part) ?? own;
   }
 
-  async chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]> {
-    const want = [...this.segments.keys()].filter((i) => {
-      const s = this.segments[i] as Segment;
-      return s.start + s.duration > t0 - 0.5 && s.start < t1 + 0.5;
+  /** Segment `i` is `late`. The lengths in a playlist are often rounded, and that adds up. */
+  private place(i: number, late: number): void {
+    const { part } = this.segments[i] as Segment;
+    for (const [j, s] of this.segments.entries())
+      if (s.part === part && Math.abs(j - i) <= Math.abs(j - (s.by ?? Number.POSITIVE_INFINITY)))
+        Object.assign(s, { late, by: i });
+  }
+
+  /** The segments that reach into any of `spans`. */
+  private within(spans: Array<[number, number]>): number[] {
+    const at = (s: Segment) => s.start + (s.late ?? 0);
+    return this.segments.flatMap((s, i) => {
+      const next = this.segments[i + 1];
+      const end = Math.max(at(s) + s.duration, next?.part === s.part ? at(next) : 0);
+      return spans.some(([a, b]) => at(s) < b && end > a) ? [i] : [];
     });
-    const got = await readAll(want, (i) => this.segment(i), signal);
+  }
+
+  async chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]> {
+    let want: number[] = [];
+    let got: EncodedChunk[][] = [];
+    // What is heard can show that the window is in other segments than the ones listed there.
+    for (;;) {
+      const next = this.within([[t0 - 0.5, t1 + 0.5]]);
+      if (next.join() === want.join()) break;
+      want = next;
+      got = await readAll(want, (i) => this.segment(i), signal);
+    }
     return got.flat().filter((c) => c.ts < t1 && c.ts >= t0 - 0.5);
   }
 
   trim(keep: Array<[number, number]>): void {
-    for (const i of [...this.cache.keys()]) {
-      const s = this.segments[i] as Segment;
-      if (!keep.some(([a, b]) => s.start < b && s.start + s.duration > a)) this.cache.delete(i);
-    }
+    const kept = new Set(this.within(keep));
+    for (const i of [...this.cache.keys()]) if (!kept.has(i)) this.cache.delete(i);
   }
 }
 
