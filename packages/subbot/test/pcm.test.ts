@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { AudioCodec } from '../src/audio/codec.js';
+import { joined, runs } from '../src/audio/decode.js';
 import { quietestAt } from '../src/audio/pcm.js';
 import { downmix, RATE, resample, toFloat32, toInt16 } from '../src/audio/resample.js';
 
@@ -15,6 +17,26 @@ describe('quietestAt', () => {
 
   it('answers the end of a span too short to judge', () => {
     expect(quietestAt(fill(RATE, 1), 0.5, 0.55)).toBe(0.55);
+  });
+});
+
+describe('a window with something missing', () => {
+  it('is decoded in runs, each put where its times say', () => {
+    const other = { kind: 'aac', codec: 'mp4a.40.2', sampleRate: 44100, channels: 1 } as AudioCodec;
+    const frame = (ts: number, codec?: AudioCodec) => ({ ts, dur: 0.02, data: fill8, codec });
+    const fill8 = new Uint8Array(1);
+    const cut = runs([frame(0), frame(0.02), frame(3), frame(3.02), frame(3.04, other)]);
+    expect(cut.map((r) => r.map((c) => c.ts))).toEqual([[0, 0.02], [3, 3.02], [3.04]]);
+    // In an MP4 the frame before a hole is as long as that; and a part may end before its media.
+    const back = runs([{ ...frame(0), dur: 3 }, frame(3), frame(3.02), frame(1)]);
+    expect(back.map((r) => r.map((c) => c.ts))).toEqual([[0], [3, 3.02], [1]]);
+
+    const none = { t0: 0, pcm: fill(0, 0) };
+    const parts = [none, { t0: 1, pcm: fill(RATE, 5) }, { t0: 3, pcm: fill(RATE, 7) }];
+    const { t0, pcm } = joined(parts, 0);
+    expect([t0, pcm.length / RATE]).toEqual([1, 3]);
+    expect([0.5, 1.5, 2.5].map((s) => pcm[s * RATE])).toEqual([5, 0, 7]);
+    expect(joined([none], 9).t0).toBe(9);
   });
 });
 

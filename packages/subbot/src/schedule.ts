@@ -6,20 +6,28 @@
  * within seconds and keeps seeing them. The quality tier re-does everything with a
  * larger model in longer windows, nearest the playhead first, then from the start of
  * the file, and its cues replace the live ones as they land. A seek moves both.
+ *
+ * A window is asked for by length and cut by ear: `phrase` ends it in a pause, so no
+ * word is split over two windows, and the next one starts where it was cut.
  */
 export type Span = [number, number];
 
-/** A sorted set of disjoint spans. */
+/** A gap shorter than this is where two windows meet, not work. */
+export const SEAM = 0.5;
+
+/** A sorted set of disjoint spans. Spans less than `seam` apart are one. */
 export class Intervals {
   spans: Span[] = [];
+
+  constructor(private readonly seam = 1e-6) {}
 
   add(a: number, b: number): void {
     if (b <= a) return;
     const out: Span[] = [];
     let s: Span = [a, b];
     for (const [x, y] of this.spans) {
-      if (y < s[0] - 1e-6) out.push([x, y]);
-      else if (x > s[1] + 1e-6) out.push([x, y]);
+      if (y < s[0] - this.seam) out.push([x, y]);
+      else if (x > s[1] + this.seam) out.push([x, y]);
       else s = [Math.min(x, s[0]), Math.max(y, s[1])];
     }
     out.push(s);
@@ -33,8 +41,15 @@ export class Intervals {
 
   /** The end of the span containing `t`, or `t` when none does. */
   until(t: number): number {
-    for (const [x, y] of this.spans) if (x <= t + 1e-6 && y > t) return y;
+    for (const [x, y] of this.spans) if (x <= t + this.seam && y > t) return y;
     return t;
+  }
+
+  /** Where the stretch before `t` that nothing covers starts. */
+  since(t: number): number {
+    let from = 0;
+    for (const [x, y] of this.spans) if (x < t) from = Math.min(t, y);
+    return from;
   }
 
   /** The gaps inside `[a, b)`. */
@@ -61,67 +76,105 @@ export class Intervals {
 export interface Window {
   t0: number;
   t1: number;
+  /** Nothing said before this is wanted: the playhead, when the window starts ahead of it. */
+  at?: number;
+  /** What comes after it is covered, or there is nothing after it. */
+  last?: boolean;
 }
 
-export interface LivePlan {
-  /** Seconds of the first window: short, so the first cue lands fast. */
-  first: number;
-  /** Later windows. */
-  step: number;
-  /** How far ahead of the playhead to go. Beyond it the live tier idles. */
+export interface WindowPlan {
+  /** Seconds of audio a window asks for. It is cut in a pause inside them. */
+  size: number;
+  /** How far ahead of the playhead to go. */
   lead: number;
 }
 
 /** No lead limit: the live tier works ahead as fast as it can, to the end of the file. */
-export const LIVE: LivePlan = { first: 2, step: 6, lead: Number.POSITIVE_INFINITY };
+export const LIVE: WindowPlan = { size: 15, lead: Number.POSITIVE_INFINITY };
+export const QUALITY: WindowPlan = LIVE;
+/** The least a first line is cut to, in seconds. A word alone gives the model little to go on. */
+export const LEAST = 1.5;
+/** A window at the playhead is read from this far before it: a viewer lands in the middle of a line. */
+export const BACK = 2;
+/** The bigger model is fetched and started once the live tier is this far ahead. */
+export const POOL_LEAD = 30;
 /** A live window this far from where the viewer seeked to is not worth finishing. */
 export const FAR = 30;
-export const QUALITY_WINDOW = 15;
+const work = ([a, b]: Span) => b - a >= SEAM;
 
-/**
- * The next live window: the first gap at or after the playhead that neither tier has
- * covered, within the lead. `audioUntil` bounds it to decoded audio.
- */
-export function nextLive(
-  playhead: number,
-  done: Intervals,
-  audioUntil: (t: number) => number,
-  duration: number,
-  plan: LivePlan = LIVE,
-  fresh = false,
-): Window | null {
-  const horizon = Math.min(duration || Number.POSITIVE_INFINITY, playhead + plan.lead);
-  // A gap earlier than one second of audio is a rounding seam, not work.
-  const gap = done.gaps(playhead, horizon).find(([a, b]) => b - a >= 0.5);
-  if (!gap) return null;
-  const want = fresh ? plan.first : plan.step;
-  const t0 = gap[0];
-  const t1 = Math.min(gap[1], t0 + want, audioUntil(t0));
-  if (t1 - t0 < 0.5) return null;
-  return { t0, t1 };
+/** Whether every window of a file this long has been done. */
+export function finished(done: Intervals, duration: number): boolean {
+  return !done.gaps(0, duration).some(work);
 }
 
 /**
- * The next quality window: the nearest gap after the playhead first, so what the
- * viewer is about to watch is upgraded soonest, then the earliest gap in the file.
+ * The next window of a tier: the first gap at or after the playhead, within the lead,
+ * and with `behind` the first in the file after that.
  */
-export function nextQuality(
+export function nextWindow(
   playhead: number,
   done: Intervals,
-  audioUntil: (t: number) => number,
   duration: number,
-  size = QUALITY_WINDOW,
+  plan: WindowPlan,
+  behind = false,
 ): Window | null {
   const end = duration || Number.POSITIVE_INFINITY;
-  const ahead = done.gaps(playhead, end).find(([a, b]) => b - a >= 0.5);
-  const behind = done.gaps(0, playhead).find(([a, b]) => b - a >= 0.5);
-  const gap = ahead ?? behind;
+  const gap =
+    done.gaps(playhead, Math.min(end, playhead + plan.lead)).find(work) ??
+    (behind ? done.gaps(0, playhead).find(work) : undefined);
   if (!gap) return null;
-  const t0 = gap[0];
-  const t1 = Math.min(gap[1], t0 + size, audioUntil(t0));
-  if (t1 - t0 < 0.5) return null;
-  return { t0, t1 };
+  const t0 = gap[0] === playhead ? Math.max(done.since(playhead), playhead - BACK) : gap[0];
+  const full = gap[0] + plan.size;
+  const t1 = gap[1] - full < SEAM ? gap[1] : full;
+  return {
+    t0,
+    t1,
+    ...(t0 < gap[0] ? { at: gap[0] } : {}),
+    ...(t1 === gap[1] ? { last: true } : {}),
+  };
 }
+
+/**
+ * Where to cut `len` seconds of audio, from where the voice detector heard speech in it.
+ * What comes before the first word is left out. All that is said is taken when it ends in
+ * the window, or when this is the `last` one of a gap. When it runs on past the end the cut
+ * is in the last pause of the second half: the model reads a full window better than a
+ * short one. With `soon` it is in the first pause that many seconds in.
+ *
+ * `paused` is false when there is no such pause, and `to` is then the end. An empty phrase
+ * (`to` is `from`) says to start again there: the window opened in silence, and one that
+ * starts at the first word holds more. Null when nobody speaks from `at` on.
+ */
+export function phrase(
+  spans: readonly Span[],
+  len: number,
+  { at = 0, soon, last = false }: { at?: number; soon?: number; last?: boolean } = {},
+): { from: number; to: number; paused: boolean } | null {
+  const said = spans.filter(([, b]) => b > at + 0.1);
+  const first = said[0];
+  if (!first) return null;
+  const from = Math.max(0, first[0] - LEAD_IN);
+  const end = (said[said.length - 1] as Span)[1];
+  // At the window's edge the next word may be a moment away: only a real pause counts.
+  const ends = last || len - end >= TAIL;
+  let to = ends ? Math.min(len, end + TAIL) : undefined;
+  if (soon !== undefined || !ends) {
+    const least = soon ?? (len - from) / 2;
+    for (let i = 0; i + 1 < said.length; i++) {
+      const a = (said[i] as Span)[1];
+      if (a - from < least) continue;
+      to = Math.min(a + TAIL, (a + (said[i + 1] as Span)[0]) / 2);
+      if (soon !== undefined) break;
+    }
+  }
+  if (!ends && from - at > 1 && (soon === undefined || to === undefined))
+    return { from, to: from, paused: true };
+  return { from, to: to ?? len, paused: to !== undefined };
+}
+
+/** Seconds of room before the first word, and after the last. */
+const LEAD_IN = 0.2;
+const TAIL = 0.3;
 
 /** Thread count for the quality pool: none on a small machine, three at most. */
 export function qualityWorkers(cores: number, memoryGb: number | undefined): number {

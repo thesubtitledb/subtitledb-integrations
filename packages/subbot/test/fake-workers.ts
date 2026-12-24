@@ -2,10 +2,13 @@
  * In-process stand-ins for the two worker roles, driven by a script of "truth"
  * lines, so the orchestrator can be run under vitest with no WASM and no WebCodecs.
  */
-import type { FromAsr, FromAudio, ToAsr, ToAudio } from '../src/asr/protocol.js';
+import type { AsrOptions, FromAsr, FromAudio, ToAsr, ToAudio } from '../src/asr/protocol.js';
 import { RATE } from '../src/audio/resample.js';
 import type { Segment } from '../src/cues.js';
 import type { Spawn, WorkerLike } from '../src/workers.js';
+
+/** What one AAC frame lasts, at 48 kHz. */
+const FRAME = 1024 / 48000;
 
 export interface Truth {
   t0: number;
@@ -22,11 +25,40 @@ export interface FakeOptions {
   suffix?: Record<string, string>;
   /** Fail the audio open with this code. */
   audioError?: string;
-  /** Never answer the audio open, as a source that is still connecting. */
-  audioHang?: boolean;
+  /** Never answer the audio open, as a source that is still connecting; or only the page's. */
+  audioHang?: boolean | 'through the page';
   /** Fail the ASR engine on init with this message, as a CSP that refuses the glue. */
   asrError?: string;
-  random?: boolean;
+  /** The host answers the player and no worker: the page has to ask it for this URL. */
+  guarded?: string;
+  /** It lets anybody have the playlist and this many reads, and after that only the player. */
+  guardedAfter?: number;
+  /** No voice detector on this device. */
+  noVad?: boolean;
+  /** Milliseconds until the model is in, by model name. */
+  loadMs?: Record<string, number>;
+  /** A model that cannot be downloaded. */
+  noModel?: string;
+  /** A model whose worker is killed while it loads it, as when memory runs out. */
+  killed?: string;
+  /** Windows of a model that fail, and those it gets lost in: it breaks off with no line done. */
+  bad?: (model: string, t0: number, t1: number) => 'fails' | 'lost' | false;
+  /** Nothing can be kept on this device. */
+  noStore?: boolean;
+  /** The file does not say how long it is. */
+  untold?: boolean;
+  /** What it says when it is opened, where that is not all. */
+  listed?: number;
+  /** Reads that fail before the first one that works. */
+  badReads?: number;
+  /** A line that began before the window comes back too: what is left of it. */
+  rests?: boolean;
+  /** Lines the model has room for in one window. */
+  room?: number;
+  /** Milliseconds a read from this time on takes, and to open the film one from its start. */
+  readMs?: (t0: number) => number;
+  /** Milliseconds the voice detector takes for a window. */
+  listenMs?: number;
   lang?: string;
   /** The language each window in turn comes back in; `lang` after the list. */
   langs?: string[];
@@ -37,8 +69,15 @@ export interface FakeLog {
   terminated: number;
   /** `load` messages: models asked for after the engine, by a worker taken over warm. */
   loads: number;
-  windows: Array<{ model: string; t0: number; t1: number }>;
+  /** What the models were given. `done`: and answered, not stopped on the way by a seek. */
+  windows: Array<{ model: string; t0: number; t1: number; opts: AsrOptions; done: boolean }>;
   reads: Array<[number, number]>;
+  /** Reads nobody waited for any more. */
+  cancelled: number;
+  /** What the voice detector was given. */
+  listens: Array<[number, number]>;
+  /** What the audio worker was told to keep, each time it was. */
+  keeps: Array<Array<[number, number]>>;
 }
 
 class FakeWorker implements WorkerLike {
@@ -49,16 +88,24 @@ class FakeWorker implements WorkerLike {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private dead = false;
   private windows = 0;
+  private hears = false;
+  private up = false;
+  private byPage = false;
 
   constructor(
     private readonly o: FakeOptions,
     private readonly log: FakeLog,
   ) {}
 
-  private reply(m: FromAsr | FromAudio, delay = 0): void {
+  /** Messages of one call arrive in order; two timers a millisecond apart may not. */
+  private reply(m: FromAsr | FromAudio, delay = 0, ...then: FromAsr[]): void {
     const t = setTimeout(() => {
       this.timers.delete(t);
-      if (!this.dead) this.onmessage?.({ data: m });
+      for (const data of [m, ...then]) {
+        if (data.type === 'listening') this.hears = true;
+        if (data.type === 'ready') this.up = true;
+        if (!this.dead) this.onmessage?.({ data });
+      }
     }, delay);
     this.timers.add(t);
   }
@@ -77,21 +124,13 @@ class FakeWorker implements WorkerLike {
         this.reply({ type: 'progress', what: 'wasm', loaded: 1, total: 1 }, 1);
         if (m.load) this.loadModel();
       } else {
-        if (this.o.audioHang) return;
-        if (this.o.audioError) {
-          this.reply({ type: 'error', message: 'cannot open', code: this.o.audioError }, 1);
-          return;
-        }
-        this.reply(
-          {
-            type: 'opened',
-            duration: this.o.duration,
-            codec: { kind: 'aac', codec: 'mp4a.40.2', sampleRate: 48000, channels: 2 },
-            container: 'mp4',
-            random: this.o.random ?? true,
-          },
-          1,
-        );
+        this.byPage = Boolean(m.ask);
+        if (this.o.audioHang === true || (this.o.audioHang && m.ask)) return;
+        const { audioError: code, guarded: url } = this.o;
+        if (code) this.reply({ type: 'error', message: 'cannot open', code }, 1);
+        else if (!url) this.open();
+        else if (m.ask) this.reply({ type: 'fetch', n: 1, url, range: null, what: 'list' }, 1);
+        else this.reply({ type: 'error', message: `${url} answered 403` }, 1);
       }
       return;
     }
@@ -101,21 +140,67 @@ class FakeWorker implements WorkerLike {
       return;
     }
     if (this.role === 'audio') {
-      if (m.type === 'read') {
+      if (m.type === 'fetched') {
+        const said = m.answer && `${this.o.guarded} answered ${m.answer.status}`;
+        if (m.answer?.status === 200) this.open();
+        else this.reply({ type: 'error', message: said ?? (m as { message: string }).message }, 1);
+      } else if (m.type === 'read') {
         const t1 = Math.min(m.t1, this.o.duration);
         this.log.reads.push([m.t0, t1]);
-        const pcm = new Int16Array(Math.max(0, Math.round((t1 - m.t0) * RATE))).fill(1000);
-        this.reply({ type: 'pcm', id: m.id, t0: m.t0, pcm }, 1);
-      }
+        const no = !this.byPage && this.log.reads.length > (this.o.guardedAfter ?? 1e9);
+        if (no || this.log.reads.length <= (this.o.badReads ?? 0)) {
+          const code = 'audio_unreadable';
+          const ms = this.o.readMs?.(m.t0) ?? 1;
+          this.reply({ type: 'error', id: m.id, message: 'Failed to fetch', code }, ms);
+          return;
+        }
+        // Sound comes in codec frames, and the last one runs on past what was asked for.
+        const end = Math.min(this.o.duration, Math.ceil(t1 / FRAME - 1e-6) * FRAME);
+        const pcm = new Int16Array(Math.max(0, Math.round((end - m.t0) * RATE))).fill(1000);
+        const { duration } = this.o;
+        const ms = this.o.readMs?.(m.t0) ?? 1;
+        this.reply({ type: 'pcm', id: m.id, t0: m.t0, pcm, duration }, ms);
+      } else if (m.type === 'cancel') this.log.cancelled++;
+      else if (m.type === 'trim') this.log.keeps.push(m.keep);
+      return;
+    }
+    if (m.type === 'vad') {
+      if (!this.hears) throw new Error('asked to listen before it could');
+      const t1 = m.t0 + m.pcm.length / RATE;
+      this.log.listens.push([m.t0, t1]);
+      // The voice detector hears the lines and nothing else.
+      const spans = this.o.truth
+        .filter((l) => l.t1 > m.t0 && l.t0 < t1)
+        .map((l): [number, number] => [Math.max(m.t0, l.t0), Math.min(t1, l.t1)]);
+      this.reply({ type: 'spans', id: m.id, spans: this.o.noVad ? null : spans }, this.o.listenMs);
       return;
     }
     if (m.type === 'transcribe') {
+      if (!this.up) throw new Error('asked to transcribe before its model was in');
       const len = m.pcm.length / RATE;
       const t1 = m.t0 + len;
-      this.log.windows.push({ model: this.model, t0: m.t0, t1 });
+      const window = { model: this.model, t0: m.t0, t1, opts: m.opts, done: false };
+      this.log.windows.push(window);
+      const bad = this.o.bad?.(this.model, m.t0, t1);
+      if (bad === 'fails') {
+        this.reply({ type: 'error', id: m.id, message: 'memory access out of bounds' }, 1);
+        return;
+      }
+      if (bad === 'lost') {
+        this.reply({ type: 'done', id: m.id, segments: [], lang: 'en', ms: 1, cut: m.t0 }, 1);
+        return;
+      }
       const suffix = this.o.suffix?.[this.model] ?? '';
-      const segments: Segment[] = this.o.truth
-        .filter((l) => l.t0 >= m.t0 - 0.05 && l.t0 < t1)
+      const said = this.o.truth.flatMap((l) => {
+        if (l.t0 >= m.t0 - 0.05) return l.t0 < t1 ? [l] : [];
+        // Of a line that began before the window the model hears the rest.
+        return this.o.rests && l.t1 > m.t0 + 0.5
+          ? [{ ...l, t0: m.t0, text: `rest of ${l.text}` }]
+          : [];
+      });
+      const cut = said[this.o.room ?? said.length]?.t0;
+      const segments: Segment[] = said
+        .filter((l) => cut === undefined || l.t0 < cut)
         .map((l) => ({
           t0: l.t0,
           t1: Math.min(l.t1, t1),
@@ -124,18 +209,48 @@ class FakeWorker implements WorkerLike {
           p: 0.9,
         }));
       const ms = len * (this.o.msPerSec?.[this.model] ?? 10);
+      this.timers.add(
+        setTimeout(() => {
+          window.done = true;
+        }, ms),
+      );
       for (const s of segments) this.reply({ type: 'segment', id: m.id, segment: s }, ms / 2);
       const lang = this.o.langs?.[this.windows++] ?? this.o.lang ?? 'en';
-      this.reply({ type: 'done', id: m.id, segments, lang, ms }, ms);
+      this.reply({ type: 'done', id: m.id, segments, lang, ms, ...(cut ? { cut } : {}) }, ms);
     } else if (m.type === 'detect') {
       this.reply({ type: 'lang', id: m.id, lang: this.o.lang ?? 'en', p: 0.9 }, 1);
     }
   }
 
+  private open(): void {
+    this.reply(
+      {
+        type: 'opened',
+        duration: this.o.untold ? 0 : (this.o.listed ?? this.o.duration),
+        codec: { kind: 'aac', codec: 'mp4a.40.2', sampleRate: 48000, channels: 2 },
+        container: 'mp4',
+      },
+      this.o.readMs?.(0) ?? 1,
+    );
+  }
+
   private loadModel(): void {
+    if (this.model === this.o.killed) {
+      const t = setTimeout(() => this.onerror?.({ message: 'out of memory' }), 1);
+      this.timers.add(t);
+      return;
+    }
+    if (this.model === this.o.noModel) {
+      this.reply({ type: 'error', message: 'the model answered 503' }, 1);
+      return;
+    }
     this.reply({ type: 'progress', what: 'model', loaded: 10, total: 100 }, 1);
     this.reply({ type: 'progress', what: 'model', loaded: 100, total: 100 }, 2);
-    this.reply({ type: 'ready' }, 3);
+    this.reply({ type: 'listening' }, 2);
+    this.reply({ type: 'ready' }, this.o.loadMs?.[this.model] ?? 3, {
+      type: 'stored',
+      kept: !this.o.noStore,
+    });
   }
 
   terminate(): void {
@@ -147,7 +262,16 @@ class FakeWorker implements WorkerLike {
 }
 
 export function fakeSpawn(o: FakeOptions): { spawn: Spawn; log: FakeLog } {
-  const log: FakeLog = { spawned: 0, terminated: 0, loads: 0, windows: [], reads: [] };
+  const log: FakeLog = {
+    spawned: 0,
+    terminated: 0,
+    loads: 0,
+    windows: [],
+    reads: [],
+    cancelled: 0,
+    listens: [],
+    keeps: [],
+  };
   const spawn: Spawn = () => {
     log.spawned++;
     return new FakeWorker(o, log);

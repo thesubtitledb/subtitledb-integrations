@@ -9,7 +9,16 @@
  * is never found relative to the blob; its URL is passed in and the bytes fetched
  * by hand.
  */
-import type { AsrOptions, FromAsr, FromAudio, SourceSpec, ToAsr, ToAudio } from './asr/protocol.js';
+import type {
+  Answer,
+  AsrOptions,
+  FromAsr,
+  FromAudio,
+  SourceSpec,
+  ToAsr,
+  ToAudio,
+  Wanted,
+} from './asr/protocol.js';
 import type { AudioCodec } from './audio/codec.js';
 import type { Segment } from './cues.js';
 import { SubbotError } from './errors.js';
@@ -61,7 +70,7 @@ class Client<Out, In extends { type: string; id?: number }> {
 
   constructor(
     spawn: Spawn,
-    public onFail: (e: Error) => void,
+    private readonly onFail: (e: Error) => void,
   ) {
     this.worker = spawn();
     this.worker.onmessage = ({ data }) => this.receive(data as In);
@@ -103,10 +112,18 @@ class Client<Out, In extends { type: string; id?: number }> {
 
   private fail(e: Error): void {
     if (this.dead) return;
+    this.stop(e);
+    this.onFail(e);
+  }
+
+  /** No more of it, whichever way it ended: a worker that failed still holds its memory. */
+  private stop(e: Error): void {
     this.dead = true;
+    this.worker.onmessage = null;
+    this.worker.onerror = null;
+    this.worker.terminate();
     for (const w of this.waiting.values()) w.reject(e);
     this.waiting.clear();
-    this.onFail(e);
   }
 
   post(m: Out, transfer: Transferable[] = []): void {
@@ -133,15 +150,8 @@ class Client<Out, In extends { type: string; id?: number }> {
   }
 
   terminate(): void {
-    if (this.terminated) return;
-    this.dead = true;
     this.terminated = true;
-    this.worker.onmessage = null;
-    this.worker.onerror = null;
-    this.worker.terminate();
-    const e = new SubbotError('the worker was stopped', 'aborted');
-    for (const w of this.waiting.values()) w.reject(e);
-    this.waiting.clear();
+    if (!this.dead) this.stop(new SubbotError('the worker was stopped', 'aborted'));
   }
 }
 
@@ -156,9 +166,10 @@ export type LoadProgress = (what: 'wasm' | 'model' | 'vad', loaded: number, tota
 
 export interface Done {
   segments: Segment[];
-  spans?: Array<[number, number]>;
   lang: string;
   ms: number;
+  /** The model broke off, and its last whole line ends there. */
+  cut?: number;
 }
 
 /**
@@ -170,27 +181,40 @@ export interface Done {
 export class AsrWorker {
   private client: Client<ToAsr, FromAsr>;
   readonly ready: Promise<void>;
+  /** It can tell where somebody speaks, well before the model is in. */
+  readonly ears: Promise<void>;
   private rejectReady: ((e: Error) => void) | null = null;
   private loading: boolean;
   busy: { t0: number; t1: number; started: number } | null = null;
+  /** The model is in. */
+  up = false;
+  /** The models are kept on this device: stopping this worker does not cost a download. */
+  stored = false;
   onProgress: LoadProgress;
 
   constructor(
     spawn: Spawn,
     readonly assets: AsrAssets,
     onProgress: LoadProgress,
-    onFail: (e: Error) => void,
+    public onFail: (e: Error) => void,
     load = true,
   ) {
     this.onProgress = onProgress;
     this.loading = load;
-    this.client = new Client<ToAsr, FromAsr>(spawn, onFail);
+    this.client = new Client<ToAsr, FromAsr>(spawn, (e) => {
+      // Gone before its model was in: whoever waits for that hears of it.
+      this.rejectReady?.(e);
+      this.onFail(e);
+    });
     this.ready = new Promise<void>((resolve, reject) => {
       const off = this.client.on((m) => {
         if (m.type === 'progress') this.onProgress(m.what, m.loaded, m.total);
         else if (m.type === 'ready') {
-          off();
+          this.up = true;
           resolve();
+        } else if (m.type === 'stored') {
+          off();
+          this.stored = m.kept;
         } else if (m.type === 'error' && m.id === undefined) {
           off();
           reject(new SubbotError(m.message, 'model_download'));
@@ -201,15 +225,20 @@ export class AsrWorker {
     // Observed through work(), not here: a worker stopped before it was ready must not
     // be an unhandled rejection.
     this.ready.catch(() => {});
+    const listening = new Promise<void>((resolve) => {
+      const off = this.client.on((m) => {
+        if (m.type !== 'listening') return;
+        off();
+        resolve();
+      });
+    });
+    this.ears = Promise.race([listening, this.ready]);
+    this.ears.catch(() => {});
     this.client.post({ type: 'init', role: 'asr', ...assets, load });
   }
 
   get dead(): boolean {
     return this.client.dead;
-  }
-
-  set onFail(fn: (e: Error) => void) {
-    this.client.onFail = fn;
   }
 
   /** Fetch and load the model, once. `ready` resolves when it is in. */
@@ -231,20 +260,24 @@ export class AsrWorker {
       const m = await this.client.request(
         (id) => ({ type: 'transcribe', id, pcm, t0, opts }),
         (x): x is Extract<FromAsr, { type: 'done' }> => x.type === 'done',
-        [pcm.buffer],
+        [],
         (x) => {
           if (x.type === 'segment') onSegment?.(x.segment);
         },
       );
-      return {
-        segments: m.segments,
-        lang: m.lang,
-        ms: m.ms,
-        ...(m.spans ? { spans: m.spans } : {}),
-      };
+      return m;
     } finally {
       this.busy = null;
     }
+  }
+
+  /** Where somebody speaks in `pcm`, in file time. Null without a voice detector. */
+  async listen(pcm: Int16Array, t0: number): Promise<Array<[number, number]> | null> {
+    const m = await this.client.request(
+      (id) => ({ type: 'vad', id, pcm, t0 }),
+      (x): x is Extract<FromAsr, { type: 'spans' }> => x.type === 'spans',
+    );
+    return m.spans;
   }
 
   async detect(pcm: Int16Array): Promise<{ lang: string; p: number }> {
@@ -266,30 +299,40 @@ export interface Opened {
   duration: number;
   codec: AudioCodec;
   container: string;
-  random: boolean;
 }
 
-/** The audio reader. */
+/** A request made in the page: `[start, end)` of `url`, or all of it. */
+export type Ask = (url: string, range: [number, number] | null, what: Wanted) => Promise<Answer>;
+
+/** What the page has for a request, in milliseconds: until it is answered, and for all of it. */
+export const ASK_MS = 30_000;
+export const LOAD_MS = 120_000;
+
+/** The audio reader. With `ask` it makes no requests itself: the page does, that way. */
 export class AudioWorker {
   private client: Client<ToAudio, FromAudio>;
-  coverage: Array<[number, number]> = [];
   opened: Opened | null = null;
   private onOpened: ((o: Opened) => void) | null = null;
   private onStopped: ((e: Error) => void) | null = null;
 
-  constructor(spawn: Spawn, onFail: (e: Error) => void) {
-    this.client = new Client<ToAudio, FromAudio>(spawn, onFail);
+  constructor(
+    spawn: Spawn,
+    onFail: (e: Error) => void,
+    private readonly ask?: Ask,
+  ) {
+    // What goes wrong before it is open is for whoever opens it: there may be another way.
+    this.client = new Client<ToAudio, FromAudio>(spawn, (e) =>
+      this.opened ? onFail(e) : this.onStopped?.(e),
+    );
     this.client.on((m) => {
-      if (m.type === 'coverage') this.coverage = m.spans;
+      if (m.type === 'fetch') void this.fetch(m);
       if (m.type === 'opened') {
         this.opened = m;
-        if (m.random) this.coverage = [[0, m.duration]];
         this.onOpened?.(m);
       }
     });
   }
 
-  /** Open the source. Resolves on the first `opened`, which for a feed waits for bytes. */
   open(source: SourceSpec, language?: string): Promise<Opened> {
     return new Promise<Opened>((resolve, reject) => {
       this.onOpened = resolve;
@@ -301,20 +344,38 @@ export class AudioWorker {
           reject(new SubbotError(m.message, (m.code as SubbotError['code']) ?? 'audio_unreadable'));
         }
       });
-      this.client.post({ type: 'init', role: 'audio', source, language });
+      this.client.post({ type: 'init', role: 'audio', source, language, ask: Boolean(this.ask) });
     });
   }
 
-  async read(t0: number, t1: number): Promise<{ t0: number; pcm: Int16Array }> {
-    const m = await this.client.request(
-      (id) => ({ type: 'read', id, t0, t1 }),
-      (x): x is Extract<FromAudio, { type: 'pcm' }> => x.type === 'pcm',
-    );
-    return { t0: m.t0, pcm: m.pcm };
+  private async fetch(m: Extract<FromAudio, { type: 'fetch' }>): Promise<void> {
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const answer = await Promise.race([
+        (this.ask as Ask)(m.url, m.range, m.what),
+        new Promise<never>((_, reject) => {
+          limit = setTimeout(() => reject(new Error(`${m.url} did not answer`)), LOAD_MS);
+        }),
+      ]);
+      const { body } = answer;
+      this.client.post({ type: 'fetched', n: m.n, answer }, typeof body === 'string' ? [] : [body]);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.client.post({ type: 'fetched', n: m.n, answer: null, message });
+    } finally {
+      clearTimeout(limit);
+    }
   }
 
-  feed(bytes: Uint8Array, init: boolean, start: number | null): void {
-    this.client.post({ type: 'feed', bytes, init, start });
+  /** `signal` aborted, nobody waits for it: what is not under way yet is not fetched. */
+  read(t0: number, t1: number, signal?: AbortSignal): Promise<Extract<FromAudio, { type: 'pcm' }>> {
+    return this.client.request(
+      (id) => {
+        signal?.addEventListener('abort', () => this.client.post({ type: 'cancel', id }));
+        return { type: 'read', id, t0, t1 };
+      },
+      (x): x is Extract<FromAudio, { type: 'pcm' }> => x.type === 'pcm',
+    );
   }
 
   trim(keep: Array<[number, number]>): void {

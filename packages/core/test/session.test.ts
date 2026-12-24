@@ -520,6 +520,14 @@ describe('on-device transcription', () => {
     expect(quiet.warm).not.toHaveBeenCalled();
   });
 
+  it('warms the engine while the lookup is out when the row is sure to come', async () => {
+    const transcriber = Object.assign(vi.fn(vtt), { warm: vi.fn() });
+    const { s } = session([BY_IMDB], { transcribe: { when: 'always' }, transcriber });
+    const lookup = s.resolve({ imdbId: 'tt0133093' });
+    expect(transcriber.warm).toHaveBeenCalledTimes(1);
+    expect((await lookup).candidates.at(-1)?.synthetic).toBe(true);
+  });
+
   it('does not offer one without a transcriber, so a dead row is never shown', async () => {
     const { s } = session([EMPTY], { transcribe: true });
     const r = await s.resolve({ imdbId: 'tt0133093' });

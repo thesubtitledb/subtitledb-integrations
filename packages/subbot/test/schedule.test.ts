@@ -1,12 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { Intervals, LIVE, nextLive, nextQuality, qualityWorkers } from '../src/schedule.js';
+import {
+  BACK,
+  Intervals,
+  LEAST,
+  LIVE,
+  nextWindow,
+  phrase,
+  QUALITY,
+  qualityWorkers,
+  type Span,
+} from '../src/schedule.js';
+
+const taken = (...spans: Span[]) => {
+  const iv = new Intervals();
+  for (const [a, b] of spans) iv.add(a, b);
+  return iv;
+};
 
 describe('Intervals', () => {
   it('merges, answers containment and lists gaps', () => {
-    const s = new Intervals();
-    s.add(0, 4);
-    s.add(4, 8);
-    s.add(10, 12);
+    const s = taken([0, 4], [4, 8], [10, 12]);
     expect(s.spans).toEqual([
       [0, 8],
       [10, 12],
@@ -21,47 +34,128 @@ describe('Intervals', () => {
     expect(s.until(9)).toBe(9);
     expect(s.total()).toBe(10);
   });
-});
 
-describe('nextLive', () => {
-  const audio = (t: number) => t + 100;
-
-  it('starts with a short window at the playhead', () => {
-    expect(nextLive(10, new Intervals(), audio, 600, LIVE, true)).toEqual({ t0: 10, t1: 12 });
-  });
-
-  it('then takes the step, and goes on ahead with no lead limit', () => {
-    const done = new Intervals();
-    done.add(10, 14);
-    expect(nextLive(10, done, audio, 600)).toEqual({ t0: 14, t1: 20 });
-    done.add(14, 400);
-    expect(nextLive(10, done, audio, 600)).toEqual({ t0: 400, t1: 406 });
-    done.add(400, 600);
-    expect(nextLive(10, done, audio, 600)).toBeNull();
-    // A plan with a lead stops there.
-    const near = new Intervals();
-    near.add(10, 40);
-    expect(nextLive(10, near, audio, 600, { ...LIVE, lead: 30 })).toBeNull();
-  });
-
-  it('is bounded by the decoded audio and the duration', () => {
-    expect(nextLive(10, new Intervals(), (t) => t + 2, 600)).toEqual({ t0: 10, t1: 12 });
-    expect(nextLive(10, new Intervals(), (t) => t + 0.2, 600)).toBeNull();
-    expect(nextLive(598, new Intervals(), audio, 600)).toEqual({ t0: 598, t1: 600 });
+  it('says where the uncovered stretch before a time starts', () => {
+    const s = taken([0, 4], [10, 12]);
+    expect(s.since(9)).toBe(4);
+    expect(s.since(11)).toBe(11);
+    expect(s.since(20)).toBe(12);
+    expect(new Intervals().since(5)).toBe(0);
   });
 });
 
-describe('nextQuality', () => {
-  const audio = (t: number) => t + 100;
+describe('nextWindow', () => {
+  it('starts a little before the playhead, for the line being said there', () => {
+    expect(nextWindow(10, taken(), 600, LIVE)).toEqual({
+      t0: 10 - BACK,
+      t1: 10 + LIVE.size,
+      at: 10,
+    });
+    // Not into what is covered, and not before the file.
+    expect(nextWindow(10, taken([0, 9.5]), 600, LIVE)?.t0).toBe(9.5);
+    expect(nextWindow(0.5, taken(), 600, LIVE)?.t0).toBe(0);
+    expect(nextWindow(0, taken(), 600, LIVE)).toEqual({ t0: 0, t1: LIVE.size });
+  });
 
-  it('takes the gap ahead of the playhead before the one behind', () => {
-    const done = new Intervals();
-    done.add(100, 130);
-    expect(nextQuality(100, done, audio, 600)).toEqual({ t0: 130, t1: 145 });
-    done.add(130, 600);
-    expect(nextQuality(100, done, audio, 600)).toEqual({ t0: 0, t1: 15 });
-    done.add(0, 100);
-    expect(nextQuality(100, done, audio, 600)).toBeNull();
+  it('goes on where the last one was cut, with no lead limit', () => {
+    expect(nextWindow(10, taken([8, 14.3]), 600, LIVE)).toEqual({
+      t0: 14.3,
+      t1: 14.3 + LIVE.size,
+    });
+    expect(nextWindow(10, taken([8, 400]), 600, LIVE)?.t0).toBe(400);
+    expect(nextWindow(10, taken([8, 600]), 600, LIVE)).toBeNull();
+    expect(nextWindow(10, taken([8, 40]), 600, { ...LIVE, lead: 30 })).toBeNull();
+  });
+
+  it('is bounded by the file and what comes next', () => {
+    expect(nextWindow(598, taken([0, 598]), 600, LIVE)).toEqual({
+      t0: 598,
+      t1: 600,
+      last: true,
+    });
+    expect(nextWindow(10, taken([0, 10], [13, 40]), 600, LIVE)).toEqual({
+      t0: 10,
+      t1: 13,
+      last: true,
+    });
+  });
+
+  it('fills what is behind the playhead last, and only when told to', () => {
+    const done = taken([100, 600]);
+    expect(nextWindow(100, done, 600, QUALITY)).toBeNull();
+    expect(nextWindow(100, done, 600, QUALITY, true)).toEqual({ t0: 0, t1: QUALITY.size });
+    expect(nextWindow(100, taken([100, 130]), 600, QUALITY, true)?.t0).toBe(130);
+    expect(nextWindow(100, taken([0, 600]), 600, QUALITY, true)).toBeNull();
+  });
+});
+
+describe('phrase', () => {
+  const said: Span[] = [
+    [1, 2.6],
+    [3, 5],
+    [5.6, 7.2],
+  ];
+
+  it('leaves out the silence before the first word and ends in the last pause', () => {
+    const c = phrase(said, 8);
+    expect(c?.from).toBeCloseTo(0.8);
+    expect(c?.to).toBeGreaterThan(7.2);
+    expect(c?.to).toBeLessThan(8);
+    expect(c?.paused).toBe(true);
+  });
+
+  it('ends in the first pause when a line is wanted soon', () => {
+    const c = phrase(said, 8, { soon: LEAST });
+    expect(c?.to).toBeGreaterThan(2.6);
+    expect(c?.to).toBeLessThan(3);
+    // A word on its own is not a phrase.
+    const blip: Span[] = [[0.5, 0.9], ...said];
+    expect(phrase(blip, 8, { soon: LEAST })?.to).toBeGreaterThan(2.6);
+    expect(phrase(said, 8, { soon: 3 })?.to).toBeGreaterThan(5);
+  });
+
+  it('does not take the edge of the window for a pause', () => {
+    const c = phrase(
+      [
+        [0, 5],
+        [5.4, 7.9],
+      ],
+      8,
+    );
+    expect(c?.to).toBeGreaterThan(5);
+    expect(c?.to).toBeLessThan(5.4);
+    expect(phrase([[0, 8]], 8)).toEqual({ from: 0, to: 8, paused: false });
+  });
+
+  it('cuts talk that goes on in the second half, or not in a pause at all', () => {
+    const on: Span[] = [
+      [0.5, 2.5],
+      [3, 8],
+    ];
+    expect(phrase(on, 8)).toMatchObject({ to: 8, paused: false });
+    // Nothing is left for another window: no cut, and no short one after it.
+    expect(phrase(on, 8, { last: true })).toMatchObject({ to: 8, paused: true });
+    expect(phrase([[0.5, 2.5]], 8)?.to).toBeCloseTo(2.8);
+  });
+
+  it('starts again at the first word when the window opened in silence and the talk goes on', () => {
+    const on: Span[] = [
+      [5, 6.8],
+      [7, 8],
+    ];
+    expect(phrase(on, 8)).toEqual({ from: 4.8, to: 4.8, paused: true });
+    // A viewer who waits gets the phrase there is.
+    expect(phrase(on, 8, { soon: LEAST })?.to).toBeCloseTo(6.9);
+    expect(phrase([[5, 8]], 8, { soon: LEAST })).toEqual({ from: 4.8, to: 4.8, paused: true });
+    expect(phrase([[5, 7.5]], 8)?.to).toBeCloseTo(7.8);
+  });
+
+  it('skips a line that was over before the playhead, not the one it lands in', () => {
+    const c = phrase(said, 8, { soon: LEAST, at: 2.8 });
+    expect(c?.from).toBeCloseTo(2.8);
+    expect(phrase(said, 8, { soon: LEAST, at: 2 })?.from).toBeCloseTo(0.8);
+    expect(phrase(said, 8, { at: 7.5 })).toBeNull();
+    expect(phrase([], 8)).toBeNull();
   });
 });
 

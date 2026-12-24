@@ -1,7 +1,5 @@
 /** The embind surface of wasm/subbot.cpp. Everything answers JSON text. */
 export interface SubbotModule {
-  /** Grow the heap once to hold `bytes` more, before a load. */
-  reserve(bytes: number): boolean;
   load_model(bytes: Uint8Array, flashAttn: boolean): boolean;
   load_vad(bytes: Uint8Array): boolean;
   vad(audio: Float32Array, optsJson: string): string;

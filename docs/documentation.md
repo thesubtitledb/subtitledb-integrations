@@ -214,19 +214,20 @@ attach(video, {
 ```
 
 The engine is SubBot, whisper.cpp built to WebAssembly and run in workers. The first
-line is on screen within a few seconds of the click with the models already cached: a
-two second window from the playhead goes through the small model first, then the
-engine works ahead of the viewer in six second steps as fast as it can. Behind
-that a second tier re-does every window with a bigger model, nearest the playhead
-first and then from the start of the file, and its lines replace the first ones as
-they land. When every second is covered the complete WebVTT is handed to the player
-as the track's file, so what the viewer picked is what fills, and what fills is
-finally a subtitle like any other. The page's thread never decodes anything; every
-window is read, decoded and transcribed in workers and the buffers are transferred.
+line is on screen within a second or two of the click with the models already cached:
+the phrase at the playhead goes through the small model first, then the engine works
+ahead of the viewer as fast as it can. Once it is half a minute ahead a second tier
+downloads a bigger model and re-does every window with it, nearest the playhead first
+and then from the start of the file, and its lines replace the first ones as they land.
+When every second is covered the complete WebVTT is handed to the player as the track's
+file, so what the viewer picked is what fills, and what fills is finally a subtitle like
+any other. The page's thread never decodes anything; every window is read, decoded and
+transcribed in workers.
 
 While it works, a small pill sits in the top corner of the video with a progress ring,
 one word and the percentage: `Downloading`, `Starting`, `Listening`, `Transcribing` (the
-share of the file done), and `Ready` before it fades. Its x hides it for the rest of the
+share of the work done, which is twice over the file where the larger model takes part),
+and `Ready` before it fades. Its x hides it for the rest of the
 run. It needs no stylesheet. `status: false` turns it off, for a page that shows progress
 itself from `onState`.
 
@@ -253,20 +254,38 @@ the default is the whisper.cpp mirror on HuggingFace, which needs a [wider
 CSP](cdn.md#on-device-transcription).
 
 `language` is detected by default, and fixed for the rest of the run once two windows
-that gave lines agree on it. Set it when you know it. `translate` is Whisper's own
+that gave lines agree on it. Set it when you know it; `pt-BR` is heard as `pt`, and a
+language Whisper does not know is detected. `translate` is Whisper's own
 and only ever targets English, so `autoSelect: 'locale'` on a foreign film is not
 satisfied by it.
 
 The audio comes from wherever the player gets it. A plain element is read from its
 source: a file, or a URL that answers byte ranges. hls.js, dash.js and Shaka are read
-from their manifest, which is the index the backfill needs, and when the manifest
-cannot be read their own loaded segments are used instead, which covers what the
-player buffers and no more. Pass the player object to `attach` where you can; for a
-library this repo has no binding for (dash.js), attach the element and name the
-player as `owner`. Native HLS in Safari is read from the playlist the element names.
-The containers read are MP4 (flat and fragmented), Matroska and WebM, MPEG-TS, HLS and
-DASH; the codecs are what the browser's own `AudioDecoder` takes, AAC, Opus, FLAC, MP3
-and Vorbis among them. AC-3, E-AC-3 and DTS are reported as `unsupported_codec`.
+from their manifest, which is the index the backfill needs. Pass the player object to
+`attach` where you can; for a library this repo has no binding for (dash.js), attach
+the element and name the player as `owner`. A player that has one of them inside (Plyr
+with hls.js), or an engine of its own (Video.js), does not tell what it streams: name the
+inner one as `owner`, or give the address of the stream as `source`. Native HLS in Safari
+is read from the playlist the element names. Of several soundtracks the default one is
+heard, or the one in `language` when you set it, and not one the viewer changed to. The
+containers read are MP4 (flat and fragmented), Matroska and WebM, MPEG-TS, HLS and DASH;
+the codecs are what the browser's own `AudioDecoder` takes, AAC, Opus, FLAC, MP3 and
+Vorbis among them. HLS encrypted with AES-128 is read with the key its playlist names.
+AC-3, E-AC-3, DTS and audio under DRM are reported as `unsupported_codec`, a live stream
+as `unsupported_container`.
+
+The requests are made by a worker, so they carry no `Referer`, no cookies for another
+origin and none of the headers the page has its player add. When the host refuses them the
+page asks instead, the way the player does, for the whole stream and not only for what the
+player loads. With hls.js that goes through the player's own loader, so `xhrSetup` and a
+loader of your own apply. With Shaka the page's request filters apply. For dash.js and a
+plain element the page uses `fetch`, with cookies where `setXHRWithCredentialsForType` or
+`crossorigin="use-credentials"` asks for them. A header added with dash.js 5's
+`addRequestInterceptor` is copied from the player's next request to the same host, which
+has to come within 20 seconds; before dash.js 5 it is not copied. A request is given up
+when nothing answers it for 30 seconds, or when it takes over two minutes. When this way
+fails too the error carries both answers. An address that works only once is not covered:
+give `source` one that lasts.
 
 `source` is the escape hatch for a media element whose own source a `fetch` cannot
 read. A `<video>` plays a cross-origin file that carries no CORS header, but reading its
@@ -281,22 +300,27 @@ and playback keeps its own URL while the transcription reads the copy.
 { state: 'warm', model }                                  // before any select: engine ready, model in memory or not
 { state: 'loading', step: 'engine' | 'model' | 'audio', loaded, total }
 { state: 'listening' }                                    // ready, first window running
-{ state: 'live', covered, duration, language }            // seconds covered so far
+{ state: 'live', covered, heard, duration, language }     // below
 { state: 'paused' }                                       // captions turned off in the browser's menu
 { state: 'complete', cues }
 { state: 'identified', identified }                     // a corpus file replaced the transcription
 { state: 'error', error }
 ```
 
+In `live`, `covered` is the seconds covered so far, and `heard` is where: a list of
+`[from, to]` pairs in order, and after it one of what the bigger model has gone over as
+well. There is no second list where that model takes no part: with `quality: 'fast'`, with
+a `model` of your own, on a device with under five cores or 4 GB of memory, or from when
+it could not be loaded or went on failing.
+
 `identified` names the file shown: `sub_id`, `imdb_id`, `season`, `episode`, `lang`,
 `shift_ms` (added to its cue times), and `matched_sub_id`, the spoken-language file
 that held the words. The same object is on the loaded subtitle as `identified`.
 
-`status` is the one piece of UI the engine draws itself: a small line in the corner of
-the video while the models download, gone at the first cue. Turn it off when the page
-shows `onState` its own way. The cues go through the element's own text track and
-the browser renders them; a player that owns its captions and switches the native
-track off gets an overlay instead.
+`status` is the one piece of UI the engine draws itself, the pill described above. Turn
+it off when the page shows `onState` its own way. The cues go through the element's own
+text track and the browser renders them; a player that owns its captions and switches
+the native track off gets an overlay instead.
 
 ## The handle
 

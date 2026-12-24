@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { ToAsr } from '../src/asr/protocol.js';
-import { AsrWorker, type WorkerLike } from '../src/workers.js';
+import { AsrWorker, AudioWorker, type WorkerLike } from '../src/workers.js';
 
 /** A worker that answers by hand, so the client's bookkeeping can be watched. */
 function manual() {
   const sent: ToAsr[] = [];
-  const w: WorkerLike & { answer: (m: unknown) => void } = {
+  const w: WorkerLike & { answer: (m: unknown) => void; stopped: number } = {
     onmessage: null,
     onerror: null,
+    stopped: 0,
     postMessage: (m) => sent.push(m as ToAsr),
-    terminate: () => {},
+    terminate: () => w.stopped++,
     answer: (m) => w.onmessage?.({ data: m }),
   };
   return { w, sent };
@@ -56,7 +57,7 @@ describe('AsrWorker', () => {
         tokenTimestamps: true,
         maxLen: 0,
         singleSegment: true,
-        maxTokens: 20,
+        maxChars: 80,
       },
       (s) => got.push(s.text),
     );
@@ -95,6 +96,23 @@ describe('AsrWorker', () => {
     await expect(q).rejects.toMatchObject({ code: 'worker_failed', message: 'boom' });
     expect(failed).toHaveLength(1);
     expect(a.dead).toBe(true);
+    // What is left of it holds hundreds of megabytes.
+    expect(w.stopped).toBe(1);
+  });
+
+  it('tells whoever waits for the model when the worker is killed while it loads', async () => {
+    const { w } = manual();
+    const failed: Error[] = [];
+    const a = new AsrWorker(
+      () => w,
+      assets,
+      () => {},
+      (e) => failed.push(e),
+    );
+    const ready = expect(a.ready).rejects.toMatchObject({ code: 'worker_failed' });
+    w.onerror?.({ message: 'out of memory' });
+    await ready;
+    expect(failed).toHaveLength(1);
   });
 
   it('rejects what is pending as aborted when stopped on purpose', async () => {
@@ -109,5 +127,37 @@ describe('AsrWorker', () => {
     a.terminate();
     await expect(ready).rejects.toMatchObject({ code: 'aborted' });
     await expect(a.detect(new Int16Array(1))).rejects.toMatchObject({ code: 'aborted' });
+  });
+});
+
+describe('AudioWorker', () => {
+  const source = { kind: 'url' as const, url: 'https://x.test/a.mp4' };
+
+  it('tells whoever opens it what went wrong, and the run only once it was open', async () => {
+    for (const goes of ['by an error', 'by a crash']) {
+      const { w } = manual();
+      const failed: Error[] = [];
+      const a = new AudioWorker(
+        () => w,
+        (e) => failed.push(e),
+      );
+      const opening = expect(a.open(source)).rejects.toThrow('refused');
+      if (goes === 'by an error') w.answer({ type: 'error', message: 'refused' });
+      else w.onerror?.({ message: 'refused' });
+      await opening;
+      expect(failed).toEqual([]);
+      expect(w.stopped).toBe(1);
+    }
+    const { w } = manual();
+    const failed: Error[] = [];
+    const a = new AudioWorker(
+      () => w,
+      (e) => failed.push(e),
+    );
+    const opening = a.open(source);
+    w.answer({ type: 'opened', duration: 9, codec: {}, container: 'mp4' });
+    expect(await opening).toMatchObject({ duration: 9 });
+    w.onerror?.({ message: 'boom' });
+    expect(failed).toHaveLength(1);
   });
 });

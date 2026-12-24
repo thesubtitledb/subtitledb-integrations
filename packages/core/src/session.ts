@@ -291,6 +291,11 @@ export class SubtitleSession {
         return empty;
       }
 
+      // With 'always' the row comes whatever the lookup says: the engine gets ready
+      // while that is out.
+      const cfg = this.transcribeConfig();
+      if (cfg?.when === 'always') this.warm(cfg);
+
       const match = await this.cache.resolve(key, () =>
         findSubtitles({
           client: this.client,
@@ -434,13 +439,17 @@ export class SubtitleSession {
     const cfg = this.transcribeConfig();
     if (!cfg) return null;
     if (cfg.when === 'no-match' && candidates.length > 0) return null;
-    // The row is about to be on screen: an engine that can get ready now does.
+    this.warm(cfg);
+    return syntheticCandidate(cfg.language);
+  }
+
+  /** The transcription row is about to be on screen: an engine that can get ready now does. */
+  private warm(cfg: ResolvedTranscribe): void {
     try {
-      this.opts.transcriber.warm?.(cfg);
+      this.opts.transcriber?.warm?.(cfg);
     } catch (err) {
       this.report(err);
     }
-    return syntheticCandidate(cfg.language);
   }
 
   /**

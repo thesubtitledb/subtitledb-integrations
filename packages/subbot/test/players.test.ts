@@ -1,26 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planFor } from '../src/players.js';
+import { pass, steppedClock } from './clock.js';
 
-const media = (src: string) => ({ currentSrc: src, src }) as unknown as HTMLMediaElement;
+const media = (src: string) =>
+  ({ currentSrc: src, src, baseURI: 'https://x.test/w/' }) as unknown as HTMLMediaElement;
+const blob = media('blob:https://x.test/1');
+const bytes = (n: number) => new Uint8Array(n).buffer;
 
 describe('planFor', () => {
   it('reads a plain element from its own source, by extension', () => {
-    expect(planFor(media('https://x.test/a.mp4'), null).spec).toEqual({
-      kind: 'url',
-      url: 'https://x.test/a.mp4',
-    });
-    expect(planFor(media('https://x.test/a.m3u8?t=1'), null).spec).toEqual({
-      kind: 'hls',
-      url: 'https://x.test/a.m3u8?t=1',
-    });
-    expect(planFor(media('https://x.test/a.mpd'), null).spec).toEqual({
-      kind: 'dash',
-      url: 'https://x.test/a.mpd',
-    });
-    expect(planFor(media('blob:https://x.test/1'), null).spec).toEqual({
-      kind: 'url',
-      url: 'blob:https://x.test/1',
-    });
+    const spec = (src: string) => planFor(media(src), null).spec;
+    expect(spec('https://x.test/a.mp4')).toEqual({ kind: 'url', url: 'https://x.test/a.mp4' });
+    expect(spec('https://x.test/a.m3u8?t=1').kind).toBe('hls');
+    expect(spec('https://x.test/a.mpd').kind).toBe('dash');
+    expect(spec('blob:https://x.test/1').kind).toBe('url');
   });
 
   it('throws no_source for an element with nothing to read', () => {
@@ -28,51 +21,273 @@ describe('planFor', () => {
   });
 
   it('prefers the override', () => {
-    expect(planFor(media('blob:x'), null, 'https://x.test/cors/a.mp4').spec).toEqual({
-      kind: 'url',
-      url: 'https://x.test/cors/a.mp4',
-    });
+    const { spec } = planFor(blob, null, 'https://x.test/cors/a.mp4');
+    expect(spec).toEqual({ kind: 'url', url: 'https://x.test/cors/a.mp4' });
   });
 
-  it('reads the manifest of hls.js, with its appended audio as the fallback', () => {
-    const handlers = new Map<string, (e: string, d: unknown) => void>();
-    const hls = {
-      url: 'https://x.test/live.m3u8',
-      levels: [],
-      on: (e: string, fn: (e: string, d: unknown) => void) => handlers.set(e, fn),
-      off: (e: string) => handlers.delete(e),
+  it('makes an address full, since a worker has no page to start from', () => {
+    const url = 'https://x.test/w/a.mpd';
+    expect(planFor(blob, null, 'a.mpd').spec).toEqual({ kind: 'dash', url });
+    const dash = { getSource: () => 'a.mpd', on: () => {} };
+    expect(planFor(blob, dash).spec).toEqual({ kind: 'dash', url });
+  });
+
+  it('reads the manifest of a player, whatever its address looks like', () => {
+    const url = 'https://x.test/play?id=7';
+    const on = () => {};
+    const hls = { url, levels: [], on };
+    expect(planFor(blob, hls).spec).toEqual({ kind: 'hls', url });
+    // dash.js may have been given the parsed manifest.
+    for (const source of [url, { url }])
+      expect(planFor(blob, { getSource: () => source, on }).spec).toEqual({ kind: 'dash', url });
+    const shaka = (type: string | null) => ({
+      getAssetUri: () => url,
+      getManifestType: () => type,
+      getNetworkingEngine: () => null,
+    });
+    expect(planFor(blob, shaka('HLS')).spec.kind).toBe('hls');
+    expect(planFor(blob, shaka('DASH')).spec.kind).toBe('dash');
+    expect(planFor(blob, shaka(null)).spec.kind).toBe('url');
+  });
+});
+
+describe('asking for a plain file', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is done by the page, and not for a film that would come whole', async () => {
+    const { ask } = planFor(media('https://x.test/a.mp4'), null);
+    const whole = (length: string) => () =>
+      Promise.resolve(new Response('film', { headers: { 'content-length': length } }));
+    vi.stubGlobal('fetch', async (_url: string, { headers }: { headers: { range: string } }) =>
+      headers.range === 'bytes=0-3' ? new Response('film', { status: 206 }) : whole('4')(),
+    );
+    expect(await ask?.('https://x.test/a.mp4', [0, 4], 'media')).toMatchObject({ status: 206 });
+    vi.stubGlobal('fetch', async () => new Response('film'));
+    await expect(ask?.('https://x.test/a.mp4', [0, 4], 'media')).rejects.toThrow('no byte ranges');
+    vi.stubGlobal('fetch', whole('4000000000'));
+    await expect(ask?.('https://x.test/a.mp4', [0, 4], 'media')).rejects.toThrow('no byte ranges');
+    // A file the page chose is read where it is.
+    expect(planFor(blob, null).ask).toBeUndefined();
+  });
+});
+
+describe('asking through hls.js', () => {
+  /** What its loaders were asked for. Each answers with `answer`. */
+  function hls(answer: (to: Record<string, (x: object) => void>) => void, own: string[] = []) {
+    const asked: Array<[string, object]> = [];
+    const named = (name: string) => [
+      name,
+      class {
+        load(what: object, _how: object, to: Record<string, (x: object) => void>) {
+          asked.push([name, what]);
+          answer(to);
+        }
+      },
+    ];
+    const config = Object.fromEntries(['loader', ...own].map(named));
+    const player = { url: 'https://x.test/a.m3u8', levels: [], on: () => {}, config };
+    const { ask } = planFor(blob, player);
+    if (!ask) throw new Error('no way to ask');
+    return { ask, asked };
+  }
+
+  it('uses its loader, and calls each request what the player calls it', async () => {
+    const url = 'https://y.test/a.m3u8';
+    const { ask, asked } = hls((to) => to.onSuccess?.({ url, data: bytes(3) }));
+    expect(await ask('https://x.test/a.m3u8', null, 'list')).toMatchObject({ status: 200, url });
+    expect(await ask('https://x.test/1.ts', [10, 13], 'media')).toMatchObject({ status: 206 });
+    await ask('https://x.test/sound.m3u8', null, 'list');
+    await ask('https://x.test/film.key', null, 'key');
+    const text = { headers: {}, responseType: 'text' };
+    const data = { headers: {}, responseType: 'arraybuffer' };
+    const range = { rangeStart: 10, rangeEnd: 13 };
+    expect(asked.map(([, what]) => what)).toEqual([
+      { ...text, url: 'https://x.test/a.m3u8', type: 'manifest' },
+      { ...data, url: 'https://x.test/1.ts', type: 'media-fragment', ...range },
+      { ...text, url: 'https://x.test/sound.m3u8', type: 'level' },
+      { ...data, url: 'https://x.test/film.key', type: 'key' },
+    ]);
+  });
+
+  it('uses the loaders the page gave it for each', async () => {
+    const { ask, asked } = hls((to) => to.onSuccess?.({ data: '' }), ['pLoader', 'fLoader']);
+    await ask('https://x.test/a.m3u8', null, 'list');
+    await ask('https://x.test/1.ts', null, 'media');
+    await ask('https://x.test/film.key', null, 'key');
+    expect(asked.map(([by]) => by)).toEqual(['pLoader', 'fLoader', 'loader']);
+  });
+
+  it('says what the host answered, or that it did not', async () => {
+    const no = hls((to) => to.onError?.({ code: 403 }));
+    expect(await no.ask('https://x.test/1.ts', null, 'media')).toMatchObject({ status: 403 });
+    const gone = hls((to) => to.onError?.({ code: 0 }));
+    await expect(gone.ask('https://x.test/1.ts', null, 'media')).rejects.toThrow('not be reached');
+  });
+});
+
+describe('asking through Shaka', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  type Request = { uris: string[]; headers: Record<string, string> };
+  type Filter = (type: number, r: Request) => unknown;
+  type Plugin = (uri: string, r: Request) => { promise: Promise<object> };
+
+  /**
+   * Its networking engine: the page's filters one after the other, then the plugin of the
+   * scheme, which is looked up before them, as 5.4 does, or after.
+   */
+  class Engine {
+    static schemes = new Map<string, Plugin>();
+    static registerScheme = (name: string, plugin: Plugin) => Engine.schemes.set(name, plugin);
+    static defaultRetryParameters = () => ({ maxAttempts: 2 });
+    static makeRequest = (uris: string[]): Request => ({ uris, headers: {} });
+    private readonly filters = new Set<Filter>();
+    registerRequestFilter = (f: Filter) => this.filters.add(f);
+    unregisterRequestFilter = (f: Filter) => this.filters.delete(f);
+    constructor(private readonly early: boolean) {}
+    request(type: number, r: Request) {
+      const plugin = () => Engine.schemes.get(new URL(r.uris[0] as string).protocol.slice(0, -1));
+      const found = this.early ? plugin() : undefined;
+      const go = async () => {
+        for (const f of this.filters) await f(type, r);
+        return (found ?? plugin())?.(r.uris[0] as string, r).promise;
+      };
+      return { promise: Promise.resolve().then(go) };
+    }
+  }
+
+  /** The player, with a page that signs addresses, and what its host was asked for. */
+  function through(early: boolean, status = 206) {
+    const engine = new Engine(early);
+    const seen: unknown[] = [];
+    engine.registerRequestFilter((type, r) => {
+      seen.push([type, r.uris[0], r.headers.Range]);
+      r.headers['x-key'] = 'film';
+      r.uris = [`${r.uris[0]}?signed`];
+    });
+    // What goes this way is taken for the speed of the network.
+    Engine.registerScheme('https', () => ({ promise: Promise.reject(new Error('counted')) }));
+    const asked: Array<[string, RequestInit]> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push([url, init]);
+      return new Response(status < 400 ? 'film' : 'no key', { status });
+    });
+    const player = { getAssetUri: () => 'https://x.test/a.mpd', getNetworkingEngine: () => engine };
+    const { ask } = planFor(blob, player);
+    if (!ask) throw new Error('no way to ask');
+    return { ask, seen, asked };
+  }
+
+  it.each([
+    ['before', true],
+    ['after', false],
+  ])('has the page filter the request, looked up %s, and it is not counted', async (_, early) => {
+    const { ask, seen, asked } = through(early);
+    const answer = await ask('https://x.test/1.m4s', [0, 4], 'media');
+    expect(answer.status).toBe(206);
+    expect(new TextDecoder().decode(answer.body as ArrayBuffer)).toBe('film');
+    await ask('https://x.test/a.mpd', null, 'list');
+    await ask('https://x.test/film.key', null, 'key');
+    expect(seen).toEqual([
+      [1, 'https://x.test/1.m4s', 'bytes=0-3'],
+      [0, 'https://x.test/a.mpd', undefined],
+      [6, 'https://x.test/film.key', undefined],
+    ]);
+    expect(asked[0]).toMatchObject([
+      'https://x.test/1.m4s?signed',
+      { headers: { 'x-key': 'film', range: 'bytes=0-3' }, credentials: 'same-origin' },
+    ]);
+    expect(asked[1]).toMatchObject([
+      'https://x.test/a.mpd?signed',
+      { headers: { 'x-key': 'film' } },
+    ]);
+  });
+
+  it('says what the host answered', async () => {
+    const answer = await through(true, 403).ask('https://x.test/1.m4s', null, 'media');
+    expect(answer).toMatchObject({ status: 403 });
+  });
+});
+
+describe('asking as dash.js does', () => {
+  steppedClock();
+  afterEach(() => vi.unstubAllGlobals());
+
+  type Request = { url: string; headers?: object; credentials?: string };
+  /** The player, and a host that answers when `ok` says so. */
+  function dash(ok: (init: RequestInit) => boolean, over: object = {}) {
+    const sees = new Set<(r: Request) => unknown>();
+    const asked: RequestInit[] = [];
+    vi.stubGlobal('location', { href: 'https://site.test/' });
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      asked.push(init);
+      const range = (init.headers as Record<string, string> | undefined)?.range;
+      return new Response('x', { status: ok(init) ? (range ? 206 : 200) : 403 });
+    });
+    const player = {
+      getSource: () => 'https://x.test/a.mpd',
+      on: () => {},
+      addRequestInterceptor: (fn: (r: Request) => unknown) => sees.add(fn),
+      removeRequestInterceptor: (fn: (r: Request) => unknown) => sees.delete(fn),
+      reset: () => sees.clear(),
+      ...over,
     };
-    const plan = planFor(media('blob:x'), hls);
-    expect(plan.spec).toEqual({ kind: 'hls', url: 'https://x.test/live.m3u8' });
-    expect(plan.fallback?.spec).toEqual({ kind: 'feed', container: 'mp4' });
-    const fed: Array<[number, boolean, number | null]> = [];
-    const off = plan.fallback?.hook?.((b, init, start) => fed.push([b.length, init, start]));
-    handlers.get('hlsBufferAppending')?.('hlsBufferAppending', {
-      type: 'video',
-      data: new Uint8Array(3),
+    const { ask } = planFor(blob, player);
+    if (!ask) throw new Error('no way to ask');
+    return { player, ask, asked, makes: (r: Request) => [...sees].map((see) => see(r)) };
+  }
+  const key = (init: RequestInit) => (init.headers as Record<string, string>)['x-key'] === 'film';
+
+  it('sends the cookies the player is set to send', async () => {
+    const { ask, asked } = dash((i) => i.credentials === 'include', {
+      getXHRWithCredentialsForType: (type: string) => type === 'MPD',
     });
-    handlers.get('hlsBufferAppending')?.('hlsBufferAppending', {
-      type: 'audio',
-      data: new Uint8Array(5),
-      frag: { start: 12 },
-    });
-    expect(fed).toEqual([[5, false, 12]]);
-    off?.();
-    expect(handlers.size).toBe(0);
+    expect(await ask('https://x.test/a.mpd', null, 'list')).toMatchObject({ status: 200 });
+    expect(asked).toHaveLength(1);
   });
 
-  it('reads the MPD of dash.js and the asset of Shaka', () => {
-    const dash = { getSource: () => 'https://x.test/a.mpd', on: () => {}, off: () => {} };
-    expect(planFor(media('blob:x'), dash).spec).toEqual({
-      kind: 'dash',
-      url: 'https://x.test/a.mpd',
+  it('waits for its next request to that host when refused, and sends the same headers', async () => {
+    const { ask, asked, makes } = dash(key);
+    const answer = ask('https://x.test/1.m4s', [0, 4], 'media');
+    await pass(3000);
+    // To another host: none of our business there.
+    makes({ url: 'https://ads.test/9.m4s', headers: { 'x-key': 'ads' } });
+    await pass(3000);
+    expect(asked).toHaveLength(1);
+    makes({ url: 'https://x.test/9.m4s', headers: { 'x-key': 'film', Range: 'bytes=9-10' } });
+    await pass(300);
+    expect(await answer).toMatchObject({ status: 206 });
+    expect(asked[1]?.headers).toEqual({ 'x-key': 'film', range: 'bytes=0-3' });
+    // Known from here on.
+    await ask('https://x.test/2.m4s', null, 'media');
+    expect(asked).toHaveLength(3);
+  });
+
+  it('listens again when what it knows is refused, a new key after a reset() say', async () => {
+    let now = 'film';
+    const { ask, asked, makes, player } = dash((init) => {
+      return (init.headers as Record<string, string>)['x-key'] === now;
     });
-    const shaka = { getAssetUri: () => 'https://x.test/a.m3u8', getNetworkingEngine: () => null };
-    expect(planFor(media('blob:x'), shaka).spec).toEqual({
-      kind: 'hls',
-      url: 'https://x.test/a.m3u8',
-    });
-    const unloaded = { getAssetUri: () => null, getNetworkingEngine: () => null };
-    expect(planFor(media('blob:x'), unloaded).spec).toEqual({ kind: 'feed', container: 'mp4' });
+    const first = ask('https://x.test/1.m4s', null, 'media');
+    await pass(300);
+    makes({ url: 'https://x.test/2.m4s', headers: { 'x-key': 'film' } });
+    await pass(300);
+    expect(await first).toMatchObject({ status: 200 });
+    now = 'next';
+    player.reset();
+    // Both of a window.
+    const next = [3, 4].map((n) => ask(`https://x.test/${n}.m4s`, null, 'media'));
+    await pass(300);
+    makes({ url: 'https://x.test/5.m4s', headers: { 'x-key': 'next' } });
+    await pass(300);
+    expect(await Promise.all(next)).toMatchObject([{ status: 200 }, { status: 200 }]);
+    expect(asked).toHaveLength(6);
+  });
+
+  it('gives up when the player asks for nothing more', async () => {
+    const { ask } = dash(key);
+    const answer = ask('https://x.test/a.mpd', null, 'list');
+    await pass(30_000);
+    expect(await answer).toMatchObject({ status: 403 });
   });
 });

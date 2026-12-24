@@ -85,17 +85,6 @@ static JsLoader js_loader(const emscripten::val &bytes) {
   return JsLoader{bytes, bytes["length"].as<size_t>(), 0, std::vector<uint8_t>(1 << 20), 0, 0};
 }
 
-// Grow the heap once, ahead of a load, instead of step by step under it. Every
-// growth remaps the memory, and the steps of a model load add up to more than the
-// load itself. malloc and free: the memory stays grown, the block goes back to the
-// allocator.
-static bool reserve(double bytes) {
-  void *p = std::malloc(static_cast<size_t>(bytes));
-  if (!p) return false;
-  std::free(p);
-  return true;
-}
-
 static bool load_model(const emscripten::val &bytes, bool flash_attn) {
   quiet_once();
   if (g_ctx) {
@@ -141,15 +130,15 @@ static std::string vad(const emscripten::val &audio, const std::string &opts_jso
   p.max_speech_duration_s = o.value("max_speech_s", 30.0f);
   p.speech_pad_ms = o.value("pad_ms", 30);
   whisper_vad_segments *segs = whisper_vad_segments_from_samples(g_vad, p, pcm.data(), pcm.size());
+  // Not an empty list: that says nobody speaks here.
+  if (!segs) return "{\"error\":\"the voice detector failed\"}";
   json out = json::array();
-  if (segs) {
-    int n = whisper_vad_segments_n_segments(segs);
-    for (int i = 0; i < n; i++) {
-      out.push_back({whisper_vad_segments_get_segment_t0(segs, i) / 100.0f,
-                     whisper_vad_segments_get_segment_t1(segs, i) / 100.0f});
-    }
-    whisper_vad_free_segments(segs);
+  int n = whisper_vad_segments_n_segments(segs);
+  for (int i = 0; i < n; i++) {
+    out.push_back({whisper_vad_segments_get_segment_t0(segs, i) / 100.0f,
+                   whisper_vad_segments_get_segment_t1(segs, i) / 100.0f});
   }
+  whisper_vad_free_segments(segs);
   return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
@@ -171,8 +160,32 @@ static void on_progress(whisper_context *, whisper_state *, int progress, void *
   EM_ASM({ if (Module['onProgress']) Module['onProgress']($0); }, progress);
 }
 
+// Ends a window the decoder does not end itself: past `max_chars`, which is more than
+// anybody says in the time, or where whisper.cpp stops it without a result. Characters and
+// not tokens: a second of Thai takes twice the tokens of a second of English.
+struct Stop {
+  int max_chars;
+  bool hit;
+};
+static void stop_at(whisper_context *ctx, whisper_state *, const whisper_token_data *tokens, int n,
+                    float *logits, void *user) {
+  Stop *stop = static_cast<Stop *>(user);
+  const whisper_token eot = whisper_token_eot(ctx);
+  int chars = 0;
+  for (int i = 0; i < n; i++) {
+    if (tokens[i].id >= eot) continue;
+    for (const char *c = whisper_token_to_str(ctx, tokens[i].id); *c; c++) chars += (*c & 0xC0) != 0x80;
+  }
+  const bool long_enough = stop->max_chars && chars >= stop->max_chars;
+  if (!long_enough && n < whisper_n_text_ctx(ctx) / 2 - 5) return;
+  stop->hit = true;
+  std::fill(logits, logits + whisper_n_vocab(ctx), -INFINITY);
+  logits[eot] = 0;
+}
+
 // Transcribe one stretch of 16 kHz mono PCM. Options, all optional:
-//   language        "en", "auto" (default auto on a multilingual model)
+//   language        "en", "auto" (default auto on a multilingual model, and for a language
+//                   it does not know)
 //   translate       bool, to English
 //   audio_ctx       encoder context, 0 = the full 1500 (30 s). 1500 * seconds / 30
 //                   makes a short window cost what it is worth.
@@ -186,11 +199,16 @@ static void on_progress(whisper_context *, whisper_state *, int progress, void *
 //   best_of         int, greedy candidates, default 1
 //   prompt          string, initial prompt
 //   no_speech_thold float, default 0.6
-//   max_tokens      int, 0 = no limit
+//   max_chars       int, 0 = no limit
 //   time_offset     seconds added to every timestamp in the result
+//
+// A single segment the limits ended has `cut` next to its lines: the second its last whole
+// line ends at, or it starts at when there is none. What came after that is left out.
 static std::string transcribe(const emscripten::val &audio, const std::string &opts_json) {
   if (!g_ctx) return "{\"error\":\"no model\"}";
   std::vector<float> pcm = emscripten::convertJSArrayToNumberVector<float>(audio);
+  // whisper.cpp would answer with the window before.
+  if (pcm.empty()) return "{\"lang\":\"\",\"segments\":[]}";
   json o = json::parse(opts_json, nullptr, false);
   if (o.is_discarded()) o = json::object();
 
@@ -208,8 +226,7 @@ static std::string transcribe(const emscripten::val &audio, const std::string &o
   p.token_timestamps = o.value("token_timestamps", false);
   p.max_len = o.value("max_len", 0);
   p.split_on_word = o.value("split_on_word", true);
-  p.max_tokens = o.value("max_tokens", 0);
-  p.audio_ctx = o.value("audio_ctx", 0);
+  p.audio_ctx = std::min(o.value("audio_ctx", 0), whisper_n_audio_ctx(g_ctx));
   p.temperature = o.value("temperature", 0.0f);
   p.temperature_inc = o.value("fallback", false) ? 0.2f : 0.0f;
   p.no_speech_thold = o.value("no_speech_thold", 0.6f);
@@ -218,9 +235,13 @@ static std::string transcribe(const emscripten::val &audio, const std::string &o
   p.beam_search.beam_size = beam > 1 ? beam : 1;
   p.new_segment_callback = on_segment;
   p.progress_callback = on_progress;
+  Stop stop{o.value("max_chars", 0), false};
+  p.logits_filter_callback = stop_at;
+  p.logits_filter_callback_user_data = &stop;
 
   g_pending_lang = o.value("language", std::string("auto"));
   if (!is_multilingual()) g_pending_lang = "en";
+  else if (whisper_lang_id(g_pending_lang.c_str()) < 0) g_pending_lang = "auto";
   p.language = g_pending_lang.c_str();
   p.detect_language = false;
 
@@ -238,32 +259,46 @@ static std::string transcribe(const emscripten::val &audio, const std::string &o
   }
   int lang_id = whisper_full_lang_id(g_ctx);
   out["lang"] = lang_id >= 0 ? whisper_lang_str(lang_id) : "";
+  // One segment holds the whole window. It is cut into lines here, where the model wrote
+  // a timestamp: whisper's own way of cutting drops what comes after the last one, to be
+  // heard again in another pass, and words come out twice.
   json segs = json::array();
+  const whisper_token beg = whisper_token_beg(g_ctx), eot = whisper_token_eot(g_ctx);
   int n = whisper_full_n_segments(g_ctx);
   for (int i = 0; i < n; i++) {
-    json s = {{"t0", whisper_full_get_segment_t0(g_ctx, i) / 100.0 + off},
-              {"t1", whisper_full_get_segment_t1(g_ctx, i) / 100.0 + off},
-              {"text", whisper_full_get_segment_text(g_ctx, i)},
-              {"nsp", whisper_full_get_segment_no_speech_prob(g_ctx, i)}};
-    int nt = whisper_full_n_tokens(g_ctx, i);
-    double psum = 0;
-    int pc = 0;
+    const double last = whisper_full_get_segment_t1(g_ctx, i) / 100.0;
+    double t0 = whisper_full_get_segment_t0(g_ctx, i) / 100.0, psum = 0;
+    std::string text;
     json toks = json::array();
+    int pc = 0;
+    auto line = [&](double t1) {
+      if (pc) {
+        json s = {{"t0", t0 + off}, {"t1", t1 + off}, {"text", text},
+                  {"nsp", whisper_full_get_segment_no_speech_prob(g_ctx, i)}, {"p", std::exp(psum / pc)}};
+        if (p.token_timestamps) s["tokens"] = toks;
+        segs.push_back(s);
+      }
+      text.clear();
+      toks = json::array();
+      psum = pc = 0;
+      t0 = t1;
+    };
+    const int nt = whisper_full_n_tokens(g_ctx, i);
+    // Timestamps count from where the pass that wrote them starts.
+    const double pass = nt ? t0 - (whisper_full_get_token_data(g_ctx, i, 0).tid - beg) * 0.02 : 0;
     for (int t = 0; t < nt; t++) {
       whisper_token_data d = whisper_full_get_token_data(g_ctx, i, t);
-      if (d.id >= whisper_token_eot(g_ctx)) continue;  // special and timestamp tokens
-      psum += d.p;
+      if (p.single_segment && d.id >= beg) line(pass + (d.id - beg) * 0.02);
+      if (d.id >= eot) continue;  // special and timestamp tokens
+      const char *word = whisper_full_get_token_text(g_ctx, i, t);
+      text += word;
+      psum += d.plog;
       pc++;
-      if (p.token_timestamps) {
-        toks.push_back({{"text", whisper_full_get_token_text(g_ctx, i, t)},
-                        {"t0", d.t0 / 100.0 + off},
-                        {"t1", d.t1 / 100.0 + off},
-                        {"p", d.p}});
-      }
+      if (p.token_timestamps)
+        toks.push_back({{"text", word}, {"t0", d.t0 / 100.0 + off}, {"t1", d.t1 / 100.0 + off}, {"p", d.p}});
     }
-    s["p"] = pc ? psum / pc : 0.0;
-    if (p.token_timestamps) s["tokens"] = toks;
-    segs.push_back(s);
+    if (stop.hit && p.single_segment && n == 1) out["cut"] = t0 + off;
+    else line(last);
   }
   out["segments"] = segs;
   return out.dump(-1, ' ', false, json::error_handler_t::replace);
@@ -273,7 +308,7 @@ static std::string transcribe(const emscripten::val &audio, const std::string &o
 static int audio_ctx_for(size_t samples) {
   double frames = 1500.0 * samples / 16000.0 / 30.0;
   int n = static_cast<int>((frames + 7.0) / 8.0) * 8;
-  return n < 64 ? 64 : n;
+  return std::clamp(n, 64, 1500);
 }
 
 // Language of a stretch, with the context trimmed to it. The detection step's
@@ -342,7 +377,6 @@ static void free_all() {
 }
 
 EMSCRIPTEN_BINDINGS(subbot) {
-  emscripten::function("reserve", &reserve);
   emscripten::function("load_model", &load_model);
   emscripten::function("load_vad", &load_vad);
   emscripten::function("vad", &vad);

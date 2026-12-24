@@ -19,7 +19,15 @@ export {
   MODELS,
   modelUrl,
 } from './asr/models.js';
-export type { AsrOptions, FromAsr, FromAudio, SourceSpec, ToAsr, ToAudio } from './asr/protocol.js';
+export type {
+  Answer,
+  AsrOptions,
+  FromAsr,
+  FromAudio,
+  SourceSpec,
+  ToAsr,
+  ToAudio,
+} from './asr/protocol.js';
 export type { Cue, Segment, Tier } from './cues.js';
 export { CueStore, segmentsToCues } from './cues.js';
 export type { SubbotErrorCode } from './errors.js';
@@ -27,20 +35,13 @@ export { SubbotError } from './errors.js';
 export type { Plan } from './players.js';
 export { planFor } from './players.js';
 export { TrackRenderer } from './render.js';
-export type { LivePlan, Span, Window } from './schedule.js';
-export {
-  Intervals,
-  LIVE,
-  nextLive,
-  nextQuality,
-  QUALITY_WINDOW,
-  qualityWorkers,
-} from './schedule.js';
+export type { Span, Window, WindowPlan } from './schedule.js';
+export { Intervals, LIVE, nextWindow, phrase, QUALITY, qualityWorkers } from './schedule.js';
 export type { RunDeps, SubbotState } from './subbot.js';
 export { IDENTIFY_WORDS, Subbot, tiersFor, warmTranscription, wordCount } from './subbot.js';
 export { cuesToVtt, formatTimestamp } from './vtt.js';
 export { dropWarm, takeWarm, WARM_TTL_MS, warmUp } from './warm.js';
-export type { Spawn, WorkerLike } from './workers.js';
+export type { Ask, Spawn, WorkerLike } from './workers.js';
 export { AsrWorker, AudioWorker, spawnFrom } from './workers.js';
 
 export function runTranscription(

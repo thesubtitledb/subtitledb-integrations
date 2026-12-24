@@ -8,7 +8,8 @@ import {
   wordCount,
 } from '../src/subbot.js';
 import { dropWarm } from '../src/warm.js';
-import { fakeMedia, fakeSpawn, type Truth } from './fake-workers.js';
+import { settle, steppedClock, until } from './clock.js';
+import { type FakeOptions, fakeMedia, fakeSpawn, type Truth } from './fake-workers.js';
 
 const DEPS = {
   workerUrl: 'https://cdn.test/v/1/w.js',
@@ -37,9 +38,13 @@ const FOUND: IdentifiedText = {
   },
 };
 
-function start(identify: TranscribeRequest['identify'], over: Partial<ResolvedTranscribe> = {}) {
+function start(
+  identify: TranscribeRequest['identify'],
+  over: Partial<ResolvedTranscribe> = {},
+  fake: Partial<FakeOptions> = {},
+) {
   const duration = 120;
-  const { spawn, log } = fakeSpawn({ truth: lines(duration), duration });
+  const { spawn, log } = fakeSpawn({ truth: lines(duration), duration, ...fake });
   const states: SubbotState[] = [];
   const req: TranscribeRequest = {
     media: fakeMedia(0, duration),
@@ -59,6 +64,7 @@ function start(identify: TranscribeRequest['identify'], over: Partial<ResolvedTr
   return { log, states, run: new Subbot(req, { ...DEPS, spawn }).run() };
 }
 
+steppedClock();
 beforeEach(() => {
   vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
 });
@@ -75,7 +81,7 @@ describe('identify', () => {
   it('swaps the corpus file in on a match and stops transcribing', async () => {
     const identify = vi.fn(async () => FOUND);
     const { run, states, log } = start(identify);
-    const r = await run;
+    const r = await settle(run);
     expect(r.text).toBe(FOUND.text);
     expect(r.identified?.sub_id).toBe(501);
     expect(identify).toHaveBeenCalledOnce();
@@ -92,10 +98,26 @@ describe('identify', () => {
     expect(covered).toBeLessThan(60);
   });
 
+  it('takes a match that comes while the bigger model is still loading', async () => {
+    const loading = { log: { spawned: 0 } };
+    const identify = async () => {
+      await until(() => loading.log.spawned === 3);
+      return FOUND;
+    };
+    const { run, log } = start(
+      identify,
+      { quality: 'balanced' },
+      { loadMs: { 'base-q8_0': 5000 } },
+    );
+    loading.log = log;
+    expect((await settle(run)).identified?.sub_id).toBe(501);
+    expect(log.terminated).toBe(3);
+  });
+
   it('asks three times at most, then finishes the transcription', async () => {
     const identify = vi.fn(async () => null);
     const { run, states } = start(identify);
-    const r = await run;
+    const r = await settle(run);
     expect(identify).toHaveBeenCalledTimes(IDENTIFY_WORDS.length);
     expect(r.identified).toBeUndefined();
     expect(states.at(-1)?.state).toBe('complete');
@@ -106,7 +128,7 @@ describe('identify', () => {
     const reference = lines(120).map((l) => ({ start_ms: l.t0 * 1000, text: l.text }));
     const identify = vi.fn(async () => ({ ...FOUND, reference }));
     const { run, states, log } = start(identify);
-    const r = await run;
+    const r = await settle(run);
     expect(r.identified?.sub_id).toBe(501);
     expect(identify).toHaveBeenCalledOnce();
     expect(states.at(-1)?.state).toBe('identified');
@@ -126,7 +148,7 @@ describe('identify', () => {
     ];
     const identify = vi.fn(async () => ({ ...FOUND, reference }));
     const { run, states } = start(identify);
-    const r = await run;
+    const r = await settle(run);
     expect(r.identified).toBeUndefined();
     expect(identify).toHaveBeenCalledTimes(IDENTIFY_WORDS.length);
     expect(states.at(-1)?.state).toBe('complete');
@@ -134,8 +156,8 @@ describe('identify', () => {
 
   it('never asks when translating, or when the session gave no lookup', async () => {
     const identify = vi.fn(async () => FOUND);
-    expect((await start(identify, { task: 'translate' }).run).identified).toBeUndefined();
+    expect((await settle(start(identify, { task: 'translate' }).run)).identified).toBeUndefined();
     expect(identify).not.toHaveBeenCalled();
-    expect((await start(undefined).run).identified).toBeUndefined();
+    expect((await settle(start(undefined).run)).identified).toBeUndefined();
   });
 });
