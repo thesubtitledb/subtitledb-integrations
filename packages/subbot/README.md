@@ -85,11 +85,11 @@ address, as HuggingFace does, the later ones go there straight away.
 
 The quality pool, up to three workers with the bigger model, re-does every window in
 fifteen second pieces, nearest the playhead first and then from the start of the
-file. Its cues replace the live ones; of a line that one of its windows cuts in two the rest
-stays, for the next window may be left out. The pool, its download included, starts once the
-live tier is thirty seconds ahead, so it never competes with it for the network or the
-cores, and once that has found out the language: English has a bigger model of its own.
-The first of its workers downloads the model and the others take it from the Cache API;
+file. Its cues replace the live ones, and where it hears nobody they go; of a line that one of its
+windows cuts in two the rest stays, for the next window may be left out. The pool, its download
+included, starts once the live tier is thirty seconds ahead, so it never competes with it for the
+network or the cores, and once that has found out the language: English has a bigger model of its
+own. The first of its workers downloads the model and the others take it from the Cache API;
 where nothing can be kept there is only the first. When the English model cannot be had, or
 fails for good, the one for all languages takes over, and when that one fails the live tier
 does the whole file. The run is over once both have covered it: what the bigger model got lost
@@ -146,10 +146,12 @@ seven English ones. When they outweigh the others by 45 seconds (`DOUBT` in `src
 the film goes on in another language, or is sung. The model for all languages takes over then.
 It does all of that stretch again, and the window before, as the English one is sure of a part of
 it, and wrong. The English model comes back where two minutes more are in English than in other
-languages (`GOES_ON`), as after a long scene, but once: a film it gets lost in again stays with
-the other. Not where nothing can be kept, either, as it would be downloaded again. No other model
-is fetched with less than five minutes to go, or less than half of a short film (`WORTH`): a song
-under the credits is left to the live tier.
+languages (`GOES_ON`), as after a long scene. If it gets lost again before it has been sure of two
+minutes, the film stays with the other. Where nothing can be kept it does not come back, as it
+would be downloaded again. No other model is fetched with less than five minutes to go, or less
+than half of a short film (`WORTH`): a song under the credits is left to the live tier. With under
+five cores the model for all languages may be too slow to do it alone, and the small one would have
+to, to the end. The English one is given up after two minutes there, and not after 45 seconds.
 
 A film may change its language. The first step of Whisper's decoder has the odds of every
 language in it, so each window comes back with the one it sounds like most, and how many times
@@ -160,9 +162,9 @@ again in it when together that is 500 times likelier (`OTHER` in `src/subbot.ts`
 a language in music too, but is not that sure of it: in 18 films in one language this happens
 once in 2669 windows. One window of clear English is enough, and Spanish takes two or three, as
 Whisper takes it to be only 30 to 50 times likelier than English. A window with less than three
-seconds of speech counts for less, by how much is said in it, and one with two languages in it is
-written in one of them. Languages that Whisper mixes up stay mixed up: a film in Urdu may be
-partly in Hindi.
+seconds of speech counts for less, by how much is said in it, so a word in the old language does not
+hide a scene in the new one. One with two languages in it is written in one of them. Languages that
+Whisper mixes up stay mixed up: a film in Urdu may be partly in Hindi.
 
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and

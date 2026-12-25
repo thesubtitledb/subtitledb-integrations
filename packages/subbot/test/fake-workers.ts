@@ -70,6 +70,8 @@ export interface FakeOptions {
   badReads?: number;
   /** A line that began before the window comes back too: what is left of it. */
   rests?: boolean;
+  /** When a line is said to start, by its text: Whisper may have it begin where the last one ended. */
+  starts?: Record<string, number>;
   /** Lines the model has room for in one window. */
   room?: number;
   /** Milliseconds a read from this time on takes, and to open the film one from its start. */
@@ -253,7 +255,7 @@ class FakeWorker implements WorkerLike {
       const segments: Segment[] = said
         .filter((l) => cut === undefined || l.t0 < cut)
         .map((l) => ({
-          t0: l.t0,
+          t0: this.o.starts?.[l.text] ?? l.t0,
           t1: Math.min(l.t1, t1),
           text: l.text + suffix + (early ? ' or so' : ''),
           nsp: 0.1,
