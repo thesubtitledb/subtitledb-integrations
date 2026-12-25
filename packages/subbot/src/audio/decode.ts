@@ -7,7 +7,7 @@
  * decoder gives it rather than asked for, because conversion in `copyTo` is the
  * part of the API browsers disagree on.
  */
-import type { AudioCodec, EncodedChunk } from './codec.js';
+import { type AudioCodec, aacConfig, type EncodedChunk } from './codec.js';
 import { downmix, RATE, resample, toInt16 } from './resample.js';
 
 declare const AudioDecoder: {
@@ -118,6 +118,39 @@ function planes(d: AudioDataLike): Float32Array[] {
   return out;
 }
 
+/** A frame of 5.1 AAC at 48 kHz: a tone in the centre, silence in the other channels. */
+const TONE = 'AYAAhCESEAAyBkBGAAZAyBgyAAHA';
+let centre: Promise<number> | undefined;
+
+/**
+ * Which channel this browser gives as the centre of 5.1 AAC, heard from a frame with sound in no
+ * other. The standard leaves the order as it is in the file, where the centre comes first.
+ * Chrome, Firefox and a new WebKit give it third, in every codec. -1: not found.
+ */
+async function findCentre(): Promise<number> {
+  let at = -1;
+  const dec = new AudioDecoder({
+    output: (d) => {
+      at = Math.max(
+        at,
+        planes(d).findIndex((p) => p.some((v) => Math.abs(v) > 0.01)),
+      );
+      d.close();
+    },
+    // The flush fails then.
+    error: () => {},
+  });
+  const description = aacConfig(2, 3, 6);
+  dec.configure({ codec: 'mp4a.40.2', sampleRate: 48_000, numberOfChannels: 6, description });
+  const data = Uint8Array.from(atob(TONE), (c) => c.charCodeAt(0));
+  for (const i of [0, 1, 2]) {
+    dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: i * 21_333, data }));
+  }
+  await dec.flush();
+  dec.close();
+  return at;
+}
+
 /**
  * Frames that start further apart than this do not follow on one another, in seconds. How
  * long a frame says it is tells nothing: in an MP4 the one before a hole is as long as that.
@@ -165,6 +198,8 @@ export class PcmDecoder {
   private decoder: AudioDecoderLike | null = null;
   private outputs: Array<{ ts: number; mono: Float32Array; rate: number }> = [];
   private failed: Error | null = null;
+  /** Which channel is the centre, where there are five and more. */
+  private centre = -1;
 
   constructor(readonly codec: AudioCodec) {}
 
@@ -175,7 +210,7 @@ export class PcmDecoder {
         try {
           this.outputs.push({
             ts: d.timestamp / 1e6,
-            mono: downmix(planes(d)),
+            mono: downmix(planes(d), this.centre),
             rate: d.sampleRate,
           });
         } finally {
@@ -196,6 +231,12 @@ export class PcmDecoder {
    */
   async decode(chunks: EncodedChunk[], from: number, clock: Clock = new Map()): Promise<Pcm> {
     if (chunks.length === 0) return { t0: from, pcm: new Int16Array(0) };
+    if (this.codec.channels > 4) {
+      centre ??= findCentre().catch(() => -1);
+      const c = await centre;
+      // Third in AAC, it is third in the others too.
+      if (c === 2 || this.codec.kind === 'aac') this.centre = c;
+    }
     const dec = this.open();
     this.outputs = [];
     this.failed = null;

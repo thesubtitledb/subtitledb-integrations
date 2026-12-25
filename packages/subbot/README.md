@@ -25,6 +25,18 @@ the new part alone. A server without Range support sends the whole file, which i
 while it arrives. HLS and DASH segments are read as fragmented MP4, MPEG-TS or bare
 AAC; WebM segments are not. Their audio is kept until the last tier has covered it.
 
+Two channels are averaged. Of five and more it is five sixths the centre, where a film has its
+talk, and a twelfth each left and right (`downmix` in `src/audio/resample.ts`). In the 5.1
+sound of three films, 791 words, the small model gets 29% of them wrong that way and the base
+model 22%, against 44% and 37% with the average of all six. Browsers may differ in the order of
+the channels, so `src/audio/decode.ts` asks: it decodes a frame that has sound in the centre
+alone.
+
+The model gets a window at full volume, its loudest sample at one. At the volume most films
+have, that changes nothing. Of nine films made 20 dB quieter the small model gets 14.9% of the
+words wrong with it and 16.5% without, the base model 9.8% and 10.8%. The voice detector gets
+the sound as it is.
+
 The parts of a stream each have a clock. A DASH period says how far it is from the film's.
 An HLS playlist does not, so a part (all of it, or what follows a discontinuity) starts
 where its first segment is put, as players have it: with the sound or the picture,
@@ -167,9 +179,10 @@ by four columns. `wasm/vad.c` is the voice detector, Silero's network (6.2, MIT)
 
 ## Tests
 
-`npm test` runs the demuxers against the fixtures in `test/media` (Sintel, twenty
-seconds, in every container), the scheduler, the cue rules, the worker client and
-the orchestrator against fake workers. `e2e/subbot.spec.ts` selects the row on a real
-element, with the real worker, build and model, under a plain `<video>`, hls.js,
-dash.js and Shaka, and measures the time to the first cue. Each of the three players is run
-again on a host that answers it alone.
+`npm test` runs the demuxers against the fixtures in `test/media` (Sintel, twenty seconds,
+in every container), the scheduler, the cue rules, the worker client and the orchestrator
+against fake workers. `tears-51.webm` there is ten seconds of the 5.1 sound of Tears of
+Steel ((CC) Blender Foundation, mango.blender.org). `e2e/subbot.spec.ts` selects the row
+on a real element, with the real worker, build and model, under a plain `<video>`, hls.js,
+dash.js and Shaka, and measures the time to the first cue. Each of the three players is
+run again on a host that answers it alone.

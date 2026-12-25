@@ -272,7 +272,7 @@ export class AsrRole {
     const mod = this.mod as SubbotModule;
     const { promising } = WebAssembly as Suspendable;
     this.wanted = wanted;
-    mod.bring(toFloat32(pcm), JSON.stringify(opts), Boolean(promising));
+    mod.bring(toFloat32(pcm, true), JSON.stringify(opts), Boolean(promising));
     await (promising ? promising(mod[name])() : mod[name]());
     return JSON.parse(mod.came());
   }

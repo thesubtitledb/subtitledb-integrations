@@ -260,20 +260,21 @@ language Whisper does not know is detected. `translate` is Whisper's own
 and only ever targets English, so `autoSelect: 'locale'` on a foreign film is not
 satisfied by it.
 
-The audio comes from wherever the player gets it. A plain element is read from its
-source: a file, or a URL that answers byte ranges. hls.js, dash.js and Shaka are read
-from their manifest, which is the index the backfill needs. Pass the player object to
-`attach` where you can; for a library this repo has no binding for (dash.js), attach
-the element and name the player as `owner`. A player that has one of them inside (Plyr
-with hls.js), or an engine of its own (Video.js), does not tell what it streams: name the
-inner one as `owner`, or give the address of the stream as `source`. Native HLS in Safari
-is read from the playlist the element names. Of several soundtracks the default one is
-heard, or the one in `language` when you set it, and not one the viewer changed to. The
-containers read are MP4 (flat and fragmented), Matroska and WebM, MPEG-TS, HLS and DASH;
-the codecs are what the browser's own `AudioDecoder` takes, AAC, Opus, FLAC, MP3 and
-Vorbis among them. HLS encrypted with AES-128 is read with the key its playlist names.
-AC-3, E-AC-3, DTS and audio under DRM are reported as `unsupported_codec`, a live stream
-as `unsupported_container`.
+The audio comes from wherever the player gets it. A plain element is read from its source:
+a file, or a URL that answers byte ranges. hls.js, dash.js and Shaka are read from their
+manifest, which is the index the backfill needs. Pass the player object to `attach` where
+you can; for a library this repo has no binding for (dash.js), attach the element and name
+the player as `owner`. A player that has one of them inside (Plyr with hls.js), or an
+engine of its own (Video.js), does not tell what it streams: name the inner one as
+`owner`, or give the address of the stream as `source`. Native HLS in Safari is read from
+the playlist the element names. Of several soundtracks the default one is heard, or the
+one in `language` when you set it, and not one the viewer changed to. Of surround sound it
+is mostly the centre channel, where a film has its talk. The containers read are MP4 (flat
+and fragmented), Matroska and WebM, MPEG-TS, HLS and DASH; the codecs are what the
+browser's own `AudioDecoder` takes, AAC, Opus, FLAC, MP3 and Vorbis among them. HLS
+encrypted with AES-128 is read with the key its playlist names. AC-3, E-AC-3, DTS and
+audio under DRM are reported as `unsupported_codec`, a live stream as
+`unsupported_container`.
 
 The requests are made by a worker, so they carry no `Referer`, no cookies for another
 origin and none of the headers the page has its player add. When the host refuses them the

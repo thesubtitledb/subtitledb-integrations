@@ -159,6 +159,17 @@ test('plain video again, model cached: the budget holds', async () => {
   await run('native', true, 17);
 });
 
+/** Ten seconds of a battle in Tears of Steel. In the average of its channels nobody hears the line. */
+test('5.1 sound: the talk in the centre is heard over the others', async () => {
+  await page.evaluate(() =>
+    (window as unknown as Driver).__subbot.mount('native', 'vendor/subbot/tears-51.webm'),
+  );
+  await page.evaluate(() => (window as unknown as Driver).__subbot.select(0));
+  await expect
+    .poll(async () => (await report()).vtt, { timeout: 60_000 })
+    .toMatch(/broke my heart/i);
+});
+
 test('dash.js, reading the MPD the element does not know', async () => {
   await run('dashjs', true, 17);
 });

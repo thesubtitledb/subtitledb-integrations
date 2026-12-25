@@ -1,20 +1,29 @@
 /**
  * Decoded audio to what Whisper eats: one channel, 16 kHz, 16-bit.
  *
- * Downmix is a plain average. The resampler low-passes with a short windowed sinc
- * before interpolating, because a bare linear resample from 48 kHz folds everything
- * above 8 kHz back into the band the model listens to, and sibilants are up there.
+ * The resampler low-passes with a short windowed sinc before interpolating, because a bare
+ * linear resample from 48 kHz folds everything above 8 kHz back into the band the model
+ * listens to, and sibilants are up there.
  */
 export const RATE = 16_000;
 
-export function downmix(channels: Float32Array[]): Float32Array {
+/**
+ * One channel of them all: the average, or from five on mostly the centre. A film has its talk
+ * there, and in the average the music and effects of the others drown it. A little of left and
+ * right stays in, for a film with nothing in the centre. `centre` is its place among the first
+ * three, which are the front ones. -1: not known.
+ */
+export function downmix(channels: Float32Array[], centre = -1): Float32Array {
   const first = channels[0];
   if (!first) return new Float32Array(0);
   if (channels.length === 1) return first;
+  const film = channels.length > 4 && centre >= 0;
+  const heard = film ? channels.slice(0, 3) : channels;
   const n = first.length;
   const out = new Float32Array(n);
-  const k = 1 / channels.length;
-  for (const ch of channels) {
+  for (const [c, ch] of heard.entries()) {
+    let k = 1 / channels.length;
+    if (film) k = c === centre ? 5 / 6 : 1 / 12;
     for (let i = 0; i < n; i++) out[i] = (out[i] as number) + (ch[i] ?? 0) * k;
   }
   return out;
@@ -103,8 +112,14 @@ export function toInt16(f: Float32Array): Int16Array {
   return out;
 }
 
-export function toFloat32(i: Int16Array): Float32Array {
+/** Samples from -1 to 1. With `loud` the loudest is there: the model misses words that are quiet. */
+export function toFloat32(i: Int16Array, loud = false): Float32Array {
+  let full = 32768;
+  if (loud) {
+    full = 1;
+    for (const v of i) full = Math.max(full, Math.abs(v));
+  }
   const out = new Float32Array(i.length);
-  for (let k = 0; k < i.length; k++) out[k] = (i[k] as number) / 32768;
+  for (let k = 0; k < i.length; k++) out[k] = (i[k] as number) / full;
   return out;
 }
