@@ -20,13 +20,8 @@ export function downmix(channels: Float32Array[]): Float32Array {
   return out;
 }
 
-const taps = new Map<number, Float32Array>();
-
 /** A Hann-windowed sinc low-pass at `cutoff` of the input rate, 33 taps. */
 function lowpass(ratio: number): Float32Array {
-  const key = Math.round(ratio * 10000);
-  const held = taps.get(key);
-  if (held) return held;
   const N = 33;
   const fc = Math.min(0.5, 0.45 * ratio);
   const h = new Float32Array(N);
@@ -39,36 +34,62 @@ function lowpass(ratio: number): Float32Array {
     sum += h[i] as number;
   }
   for (let i = 0; i < N; i++) h[i] = (h[i] as number) / sum;
-  taps.set(key, h);
   return h;
 }
 
-/** Resample mono float audio from `inRate` to `outRate`. */
-export function resample(input: Float32Array, inRate: number, outRate: number): Float32Array {
-  if (inRate === outRate || input.length === 0) return input;
-  let src = input;
-  if (outRate < inRate) {
-    const h = lowpass(outRate / inRate);
-    const half = (h.length - 1) >> 1;
-    src = new Float32Array(input.length);
-    for (let i = 0; i < input.length; i++) {
-      let acc = 0;
-      for (let k = 0; k < h.length; k++) {
-        const j = i + k - half;
-        if (j >= 0 && j < input.length) acc += (h[k] as number) * (input[j] as number);
-      }
-      src[i] = acc;
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+const filters = new Map<string, Float32Array[]>();
+
+/**
+ * The low-pass and the line between two of the samples it gives, as one filter for each
+ * place between two input samples that an output falls on. 36 taps, the last ones zero.
+ */
+function filtersFor(inRate: number, outRate: number): Float32Array[] {
+  const key = `${inRate}/${outRate}`;
+  const held = filters.get(key);
+  if (held) return held;
+  const h = outRate < inRate ? lowpass(outRate / inRate) : new Float32Array([1]);
+  const all = Array.from({ length: outRate / gcd(inRate, outRate) }, (_, i) => {
+    const part = ((i * inRate) % outRate) / outRate;
+    const f = new Float32Array(36);
+    for (let k = 0; k <= h.length; k++) f[k] = (h[k] ?? 0) * (1 - part) + (h[k - 1] ?? 0) * part;
+    return f;
+  });
+  filters.set(key, all);
+  return all;
+}
+
+/** Resample mono float audio from `inRate` to `outRate`, from sample `from` on. */
+export function resample(
+  input: Float32Array,
+  inRate: number,
+  outRate: number,
+  from = 0,
+): Float32Array {
+  if (from >= input.length) return new Float32Array(0);
+  if (inRate === outRate) return from ? input.subarray(from) : input;
+  const all = filtersFor(inRate, outRate);
+  const half = outRate < inRate ? 16 : 0;
+  const x = new Float32Array(input.length + 64);
+  x.set(input, half);
+  const n = Math.round(((input.length - from) * outRate) / inRate);
+  const out = new Float32Array(Math.max(1, n));
+  for (let i = 0, k = 0; i < out.length; i++) {
+    const f = all[k] as Float32Array;
+    if (++k === all.length) k = 0;
+    let at = from + Math.floor((i * inRate) / outRate);
+    // Four sums at a time: one alone waits for each addition before the next.
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    let d = 0;
+    for (let j = 0; j < 36; j += 4, at += 4) {
+      a += (f[j] as number) * (x[at] as number);
+      b += (f[j + 1] as number) * (x[at + 1] as number);
+      c += (f[j + 2] as number) * (x[at + 2] as number);
+      d += (f[j + 3] as number) * (x[at + 3] as number);
     }
-  }
-  const outLen = Math.max(1, Math.round((input.length * outRate) / inRate));
-  const out = new Float32Array(outLen);
-  const step = inRate / outRate;
-  for (let i = 0; i < outLen; i++) {
-    const pos = i * step;
-    const i0 = Math.floor(pos);
-    const i1 = Math.min(i0 + 1, src.length - 1);
-    const frac = pos - i0;
-    out[i] = (src[i0] ?? 0) * (1 - frac) + (src[i1] ?? 0) * frac;
+    out[i] = a + b + c + d;
   }
   return out;
 }

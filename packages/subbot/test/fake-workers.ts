@@ -17,6 +17,9 @@ import type { Spawn, WorkerLike } from '../src/workers.js';
 /** What one AAC frame lasts, at 48 kHz. */
 const FRAME = 1024 / 48000;
 
+/** Whether a worker sees to its messages in the middle of a window. */
+const interrupts = () => 'promising' in WebAssembly;
+
 export interface Truth {
   t0: number;
   t1: number;
@@ -40,10 +43,9 @@ export interface FakeOptions {
   guarded?: string;
   /** It lets anybody have the playlist and this many reads, and after that only the player. */
   guardedAfter?: number;
-  /** No voice detector on this device. */
-  noVad?: boolean;
-  /** Milliseconds until the model is in, by model name. */
+  /** Milliseconds until the model is in, by model name, and until its commonest words are. */
   loadMs?: Record<string, number>;
+  earlyMs?: number;
   /** A model that cannot be downloaded. */
   noModel?: string;
   /** A model whose worker is killed while it loads it, as when memory runs out. */
@@ -78,6 +80,8 @@ export interface FakeLog {
   loads: number;
   /** What the models were given. `done`: and answered, not stopped on the way by a seek. */
   windows: Array<{ model: string; t0: number; t1: number; opts: AsrOptions; done: boolean }>;
+  /** What a model on its way was given to listen to: where each window starts. */
+  heard: number[];
   /** What the audio workers were told to open. */
   opens: SourceSpec[];
   reads: Array<[number, number]>;
@@ -99,7 +103,13 @@ class FakeWorker implements WorkerLike {
   private windows = 0;
   private hears = false;
   private up = false;
+  private early = false;
   private byPage = false;
+  private writing: {
+    id: number;
+    answer: ReturnType<typeof setTimeout>;
+    until: number;
+  } | null = null;
 
   constructor(
     private readonly o: FakeOptions,
@@ -112,6 +122,7 @@ class FakeWorker implements WorkerLike {
       this.timers.delete(t);
       for (const data of [m, ...then]) {
         if (data.type === 'listening') this.hears = true;
+        if (data.type === 'early') this.early = true;
         if (data.type === 'ready') this.up = true;
         if (!this.dead) this.onmessage?.({ data });
       }
@@ -182,11 +193,16 @@ class FakeWorker implements WorkerLike {
       const spans = this.o.truth
         .filter((l) => l.t1 > m.t0 && l.t0 < t1)
         .map((l): [number, number] => [Math.max(m.t0, l.t0), Math.min(t1, l.t1)]);
-      this.reply({ type: 'spans', id: m.id, spans: this.o.noVad ? null : spans }, this.o.listenMs);
+      // Where a window cannot be interrupted, whatever comes in waits for its end.
+      const left = this.writing && !interrupts() ? this.writing.until - performance.now() : 0;
+      const ms = left + (this.o.listenMs ?? 0);
+      this.reply({ type: 'spans', id: m.id, spans }, ms);
       return;
     }
+    if (m.type === 'hear') this.log.heard.push(m.t0);
     if (m.type === 'transcribe') {
-      if (!this.up) throw new Error('asked to transcribe before its model was in');
+      const early = !this.up;
+      if (early && !this.early) throw new Error('asked to transcribe before its model was in');
       const len = m.pcm.length / RATE;
       const t1 = m.t0 + len;
       const window = { model: this.model, t0: m.t0, t1, opts: m.opts, done: false };
@@ -214,21 +230,25 @@ class FakeWorker implements WorkerLike {
         .map((l) => ({
           t0: l.t0,
           t1: Math.min(l.t1, t1),
-          text: l.text + suffix,
+          text: l.text + suffix + (early ? ' or so' : ''),
           nsp: 0.1,
           p: 0.9,
         }));
       const ms = len * (this.o.msPerSec?.[this.model] ?? 10);
-      this.timers.add(
-        setTimeout(() => {
-          window.done = true;
-        }, ms),
-      );
-      for (const s of segments) this.reply({ type: 'segment', id: m.id, segment: s }, ms / 2);
       const lang = this.o.langs?.[this.windows++] ?? this.o.lang ?? 'en';
-      this.reply({ type: 'done', id: m.id, segments, lang, ms, ...(cut ? { cut } : {}) }, ms);
-    } else if (m.type === 'detect') {
-      this.reply({ type: 'lang', id: m.id, lang: this.o.lang ?? 'en', p: 0.9 }, 1);
+      const more = { ...(cut ? { cut } : {}), ...(early ? { early } : {}) };
+      const answer = setTimeout(() => {
+        this.writing = null;
+        window.done = true;
+        this.reply({ type: 'done', id: m.id, segments, lang, ms, ...more });
+      }, ms);
+      this.timers.add(answer);
+      this.writing = { id: m.id, answer, until: performance.now() + ms };
+    }
+    if (m.type === 'cancel' && this.writing?.id === m.id && interrupts()) {
+      clearTimeout(this.writing.answer);
+      this.writing = null;
+      this.reply({ type: 'error', id: m.id, message: 'nobody waits for it', code: 'aborted' }, 1);
     }
   }
 
@@ -261,6 +281,7 @@ class FakeWorker implements WorkerLike {
     this.reply({ type: 'progress', what: 'model', loaded: 10, total: 100 }, 1);
     this.reply({ type: 'progress', what: 'model', loaded: 100, total: 100 }, 2);
     this.reply({ type: 'listening' }, 2);
+    if (this.o.earlyMs) this.reply({ type: 'early' }, this.o.earlyMs);
     this.reply({ type: 'ready' }, this.o.loadMs?.[this.model] ?? 3, {
       type: 'stored',
       kept: !this.o.noStore,
@@ -285,6 +306,7 @@ export function fakeSpawn(o: FakeOptions): { spawn: Spawn; log: FakeLog } {
     reads: [],
     cancelled: 0,
     listens: [],
+    heard: [],
     keeps: [],
   };
   const spawn: Spawn = () => {

@@ -181,9 +181,12 @@ for (const entry of ENTRIES) {
 
 // ---- what is served with it ------------------------------------------------
 
-// The whisper.cpp build the worker instantiates. Unhashed: it is versioned by the
-// directory like everything else here, and the worker fetches it by that name.
-await cp(join(root, 'packages/subbot/wasm/dist/subbot.wasm'), join(versioned, 'subbot.wasm'));
+// The whisper.cpp builds, of which the worker takes the one for its browser, and the voice
+// detector. Unhashed: they are versioned by the directory like everything else here, and
+// fetched by name.
+const engines = join(root, 'packages/subbot/wasm/dist');
+for (const name of await readdir(engines))
+  if (/\.(wasm|bin)$/.test(name)) await cp(join(engines, name), join(versioned, name));
 
 await cp(join(here, 'public/_headers'), join(out, '_headers'));
 await cp(join(here, 'public/_redirects'), join(out, '_redirects'));

@@ -96,7 +96,7 @@ bindings or the resolver that picks between them. A page with a player costs abo
 bindings: a `<video>` that Video.js has taken over is still a `<video>`, and putting a
 plain text track on one publishes something the player renders nothing from.
 
-Auto sync then fetches its worker, engine and voice detector, 1.3 MB that the browser keeps.
+Auto sync then fetches its worker, engine and voice detector, 0.9 MB that the browser keeps.
 
 Nothing subtitle-related is downloaded until a selection is made, and no request is
 made at all until you call `attach`, `query`, `get`, `sync` or `debug`.
@@ -387,10 +387,10 @@ permissive CORS fails by rendering nothing at all rather than by reporting an er
 
 ### On-device transcription and auto sync
 
-If you turn on `transcribe`, selecting the transcription row loads the engine chunk
-and its worker from this CDN, the whisper.cpp build next to them, and the models from
-HuggingFace; the workers are created from a blob. That needs four more directives,
-and none of them apply until someone actually clicks the row:
+If you turn on `transcribe`, offering the transcription row loads the engine chunk and
+its worker from this CDN, and the whisper.cpp build and the voice detector next to them.
+Selecting it loads the models from HuggingFace. The workers are created from a blob. That
+needs four more directives, and none of them apply before the row is offered:
 
 ```
 worker-src  blob:
@@ -404,11 +404,11 @@ worker chunk from this CDN, which `script-src` already allows for the loader.
 covers the build (fetched from here) and the models (the HuggingFace hub, which
 redirects downloads to `*.hf.co`). This is a deliberate third-party exposure: a visitor
 who runs transcription fetches the model bytes from HuggingFace. Nothing loads from it
-unless transcription is both enabled and selected, or a file is put in time by auto sync,
-and `models` in the `transcribe` options points the download at a copy you host instead.
+unless transcription is both enabled and selected, and `models` in the `transcribe`
+options points the download at a copy you host instead.
 
-Auto sync runs in the same worker and needs the same directives, from the first file it is to
-compare. Of the models it fetches the voice detector alone, 0.9 MB, always from HuggingFace.
+Auto sync runs in the same worker and needs the same directives but for HuggingFace, from the
+first file it is to compare: it uses no model, only the voice detector, which comes from here.
 Where the policy forbids that, it answers `failed` and leaves the file as it came.
 
 ## Self-hosting

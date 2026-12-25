@@ -87,6 +87,27 @@ describe('attach fetches the smaller half when it can', () => {
   });
 });
 
+describe('what a chunk needs is asked for along with it', () => {
+  it('and the transcription is, once its row is sure to be offered', async () => {
+    const asked: string[] = [];
+    const document = {
+      createElement: () => ({}),
+      querySelector: () => null,
+      head: { append: (link: { href: string }) => asked.push(link.href) },
+    };
+    vi.stubGlobal('document', document);
+    for (const when of ['no-match', 'always'] as const) {
+      const { attach } = await fresh();
+      asked.length = 0;
+      const { ready } = attach(video(), { transcribe: { when } });
+      const files = [...(when === 'always' ? ['subbot-worker.mjs'] : []), 'core.mjs'];
+      expect(asked).toEqual(files.map((f) => FIXTURES + f));
+      await ready;
+    }
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('what the chunk is handed', () => {
   it('the name the API knows the loader by, on lookups and downloads', async () => {
     const { attach, engine } = await fresh();

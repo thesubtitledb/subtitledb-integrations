@@ -14,7 +14,6 @@ export type { Quality, TierModels } from './asr/models.js';
 export {
   audioCtxFor,
   DEFAULT_MODELS_URL,
-  DEFAULT_VAD_URL,
   MODEL_BYTES,
   MODELS,
   modelUrl,

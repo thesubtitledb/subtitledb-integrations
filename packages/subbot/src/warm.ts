@@ -35,7 +35,7 @@ export function running(): () => void {
 }
 
 function keyOf(a: AsrAssets): string {
-  return `${a.wasmUrl}|${a.modelUrl}|${a.vadUrl}|${a.cacheName}`;
+  return `${a.wasmUrl}|${a.modelUrl}|${a.cacheName}`;
 }
 
 /**

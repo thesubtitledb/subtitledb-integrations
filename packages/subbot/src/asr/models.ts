@@ -9,8 +9,6 @@
  * self-hosted copy.
  */
 export const DEFAULT_MODELS_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/';
-export const DEFAULT_VAD_URL =
-  'https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin';
 
 export type Quality = 'fast' | 'balanced' | 'best';
 
@@ -35,6 +33,41 @@ export const MODEL_BYTES: Record<string, number> = {
   'base.en-q8_0': 81_770_000,
   'small-q8_0': 264_000_000,
 };
+
+/**
+ * Where things are in a model's file, for a first visit to take them in the order a first
+ * line needs them: `head`, the end of what tells about the rest, `words`, the rows of its
+ * table of words, of `row` bytes each, and `ears`, the half that listens. A file of another
+ * size is taken as it comes.
+ */
+export interface Layout {
+  size: number;
+  head: number;
+  words: number;
+  row: number;
+  ears: number;
+}
+
+const LAYOUTS: Record<string, Layout> = {
+  'tiny-q8_0': {
+    size: 43_537_433,
+    head: 1_260_641,
+    words: 3_564_739,
+    row: 408,
+    ears: 34_865_131,
+  },
+  'base-q8_0': {
+    size: 81_768_585,
+    head: 1_490_017,
+    words: 4_562_115,
+    row: 544,
+    ears: 59_735_739,
+  },
+};
+
+export function layoutOf(url: string): Layout | null {
+  return LAYOUTS[/\/ggml-([\w.-]+)\.bin$/.exec(url)?.[1] ?? ''] ?? null;
+}
 
 export function modelUrl(name: string, base = DEFAULT_MODELS_URL): string {
   if (/^https?:/.test(name)) return name;

@@ -9,7 +9,6 @@ import {
   type Ask,
   AsrWorker,
   AudioWorker,
-  DEFAULT_VAD_URL,
   LOAD_MS,
   type Plan,
   planFor,
@@ -124,7 +123,6 @@ export class Ears {
     const { pcm, t0 } = await this.sound((audio) => audio.read(from, to, undefined, whole));
     const listener = this.listener as AsrWorker;
     const speech = await this.answer(listener.ears.then(() => listener.listen(pcm, t0)));
-    if (!speech) throw new SubbotError('the voice detector could not be loaded', 'model_download');
     // Not quite what was asked for: whole segments, and less where a stream has a hole.
     const heard = { from: t0, to: t0 + pcm.length / RATE, speech };
     this.film.heard.push(heard);
@@ -187,12 +185,7 @@ export class Ears {
     this.listener ??= this.started(
       new AsrWorker(
         this.spawn,
-        {
-          wasmUrl: this.deps.wasmUrl,
-          modelUrl: null,
-          vadUrl: DEFAULT_VAD_URL,
-          cacheName: 'subtitledb-subbot',
-        },
+        { wasmUrl: this.deps.wasmUrl, modelUrl: null, cacheName: 'subtitledb-subbot' },
         () => {},
         (e) => this.close(e),
       ),

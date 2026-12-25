@@ -19,9 +19,10 @@ The audio worker opens the source and answers windows of 16 kHz mono PCM. It dem
 MP4 (flat and fragmented), Matroska and WebM, MPEG-TS, HLS and DASH itself, reads the
 least it can (a flat MP4 with its index in front opens with one request, or two when the
 index is over 256 KB, as a film's is; a window of it is a few more, six at a time), and
-decodes with the browser's `AudioDecoder`. Nothing is
-decoded ahead of a request. A server without Range support sends the whole file, which is
-read while it arrives. HLS and DASH segments are read as fragmented MP4, MPEG-TS or bare
+decodes with the browser's `AudioDecoder`, four seconds at a time, so that a window a
+viewer waits for is not behind a long one. A window that goes on from one before it decodes
+the new part alone. A server without Range support sends the whole file, which is read
+while it arrives. HLS and DASH segments are read as fragmented MP4, MPEG-TS or bare
 AAC; WebM segments are not. Their audio is kept until the last tier has covered it.
 
 The parts of a stream each have a clock. A DASH period says how far it is from the film's.
@@ -46,9 +47,19 @@ the model reads better with more to go on.
 It is started before the click. When the session offers the transcription row it
 calls the engine's `warm`, and `src/warm.ts` spawns the live worker then: the engine
 is compiled, and the model loaded into it when a past run left it in the Cache API. A
-model that is not there is not downloaded, that waits for the select. The run that follows takes the worker over, so the click pays for the first
-window alone. One warm worker per page, dropped after five minutes without a select,
-and none started while a run is on.
+model that is not there is not downloaded, that waits for the select. The run that follows
+takes the worker over, so the click pays for the first window alone. One warm worker per
+page, dropped after five minutes without a select, and none started while a run is on.
+
+A model that is not on the device yet comes in parts, in the order the first window needs
+them (`orderOf` in `src/asr/asr-role.ts`): the half that listens, which is given the window
+while the rest comes in, then the one that writes and the commonest words. English is
+written with those, and such a window once more when the rarer words are in. Those, storing
+the file and listening to the next window all wait until the first line is written.
+`LAYOUTS` in `src/asr/models.ts` says where in a file each part is; a model that is not in
+there, or a host without Range support, is read whole. The parts are asked for four pieces
+at a time (`src/asr/fetch-cached.ts`), and where the host sends a request on to another
+address, as HuggingFace does, the later ones go there straight away.
 
 The quality pool, up to three workers with the bigger model, re-does every window in
 fifteen second pieces, nearest the playhead first and then from the start of the
@@ -66,9 +77,13 @@ starts at the first word and ends in a pause of its second half, and the next on
 where it was cut. Only talk without such a pause is cut elsewhere, where it is quietest.
 
 A window picked before a seek, or before the model was in, is picked again from where the
-viewer is. A seek also drops a live window that is far away, unless it is done in a second
-or so, by stopping that worker and starting another; there is no other way to interrupt a
-decode. While the seek bar is dragged nothing new is read until it rests.
+viewer is. A seek also gives up a window that is not what comes next any more. Where the
+browser cannot interrupt one, a live window that is far away is dropped, unless it is done
+in a second or so, by stopping that worker and starting another. While the seek bar is
+dragged nothing new is read until it rests.
+
+While a window is written the one after it is read, and listened to where windows can be
+interrupted, so the model has the next one at once.
 
 A read or a window that fails is tried again, for three minutes in all: a connection drops
 and comes back, and the lines so far stay on screen. Seven seconds when nothing has been
@@ -107,10 +122,10 @@ download of the film.
 ## Models
 
 q8_0 on purpose: on single-thread WebAssembly it is the fastest quantisation measured
-(a second of talk takes tiny 0.1 s and base 0.18 s on one core of a PC without AVX) and
-within a point of f16 on accuracy. By default the models come from the whisper.cpp mirror
-on HuggingFace and are kept in the Cache API; `models` points at a self-hosted copy. The
-Silero VAD model is fetched with them.
+(a second of talk takes tiny 0.05 s and base 0.09 s on one core of a PC without AVX, and a
+quarter of that on a new one) and within a point of f16 on accuracy. By default the models
+come from the whisper.cpp mirror on HuggingFace and are kept in the Cache API; `models`
+points at a self-hosted copy.
 
 | quality    | live              | behind              |
 | ---------- | ----------------- | ------------------- |
@@ -120,24 +135,35 @@ Silero VAD model is fetched with them.
 
 ## The WebAssembly build
 
-`wasm/build.sh` builds `wasm/dist/subbot.{js,wasm}` from a pinned whisper.cpp with
-Emscripten 7.0.5: single thread (no SharedArrayBuffer, so it runs on any page), SIMD, no
-filesystem, embind. `wasm/subbot.cpp` is the binding: load a model, load the VAD,
-transcribe a float buffer with the options that matter here (trimmed encoder context,
-greedy, no fallbacks, a limit on what is written, streaming segments), detect a language.
-The model is read straight off the JavaScript array, so a cached one is in memory in under
-a hundred milliseconds. An engine takes 170 MB with the small model in it and 290 MB with
-the base model. The built files are committed because CI has no Emscripten.
+`wasm/build.sh` builds `wasm/dist` from a pinned whisper.cpp with Emscripten 7.0.5: single
+thread (no SharedArrayBuffer, so it runs on any page), SIMD, no filesystem, embind. There
+are three engines, which differ in how they multiply, and `src/asr/engine.ts` picks one:
+`subbot-relaxed.wasm` where relaxed SIMD's byte dot product comes out right,
+`subbot-bytes.wasm` on ARM without it, `subbot.wasm` everywhere else. `wasm/subbot.cpp` is
+the binding: load a model, whole or in parts, load the voice detector, transcribe a float
+buffer with the options that matter here (trimmed encoder context, greedy, no fallbacks, a
+limit on what is written). The model is read straight off the JavaScript array, so a cached
+one is in memory in under a hundred milliseconds. An engine takes 170 MB with the small
+model in it and 290 MB with the base model. The built files are committed because CI has no
+Emscripten.
+
+A window rests every 10 ms where the browser has JavaScript Promise Integration (Chrome
+137, Firefox 153, Safari 27; `wasm/rest.js`). The worker sees to its messages then: a model
+goes on coming in, the next window is listened to, and one the viewer has gone away from is
+given up.
 
 `wasm/whisper.patch` goes on whisper.cpp at build time; `build.sh` lists what it does.
 Most of it is work a short window does not need: thirty seconds encoded to detect a
 language, the same window encoded twice, positions padded to the next 256, logits for
 tokens nobody samples.
 
-`wasm/kernels.c` holds the matrix products, which are four fifths of a window. ggml has
-no WebAssembly code for whole blocks of a product, only for one row by one column at a
-time; these take eight columns or four rows at once. `kernels.test.c` checks them against
-the same products worked out one element at a time, and `build.sh` runs it before it links.
+`wasm/kernels.c` holds the matrix products, the attention and the convolutions, which are
+nine tenths of a window, in whole numbers. ggml's WebAssembly code takes one row by one
+column at a time; here the weights are laid out once, as the model is read, for eight rows
+by four columns. `wasm/vad.c` is the voice detector, Silero's network (6.2, MIT) written out;
+`wasm/silero.mjs` makes its weights, `subbot-vad.bin`, from the file in whisper.cpp.
+`kernels.test.c` checks both against the same sums worked out one element at a time, and
+`build.sh` runs it with every build before it links.
 
 ## Tests
 

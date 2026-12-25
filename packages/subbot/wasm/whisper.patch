@@ -23,121 +23,99 @@ index ab82e3d6..596236fc 100644
      GGML_TENSOR_BINARY_OP_LOCALS
  
      const int ith = params->ith;
-diff --git a/ggml/src/ggml-cpu/simd-gemm.h b/ggml/src/ggml-cpu/simd-gemm.h
-index 4b9396d5..b3113447 100644
---- a/ggml/src/ggml-cpu/simd-gemm.h
-+++ b/ggml/src/ggml-cpu/simd-gemm.h
-@@ -15,6 +15,9 @@
- #elif defined(__AVX2__) || defined(__AVX__)
-     static constexpr int GEMM_RM = 6;
-     static constexpr int GEMM_RN = 2; // 12+2+1 = 15/16
-+#elif defined(__wasm_simd128__)
-+    static constexpr int GEMM_RM = 4;
-+    static constexpr int GEMM_RN = 2; // subbot: 8+2+1 = 11/16
- #else
-     static constexpr int GEMM_RM = 2;
-     static constexpr int GEMM_RN = 2;
-diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
-index 3918a6f4..af199ae5 100644
---- a/ggml/src/ggml-cpu/vec.cpp
-+++ b/ggml/src/ggml-cpu/vec.cpp
-@@ -581,6 +581,14 @@ ggml_float ggml_vec_soft_max_f32(const int n, float * y, const float * x, float
-         vst1q_f32(y + i, val);
-         sum += (ggml_float)vaddvq_f32(val);
-     }
-+#elif defined(__wasm_simd128__) // subbot
-+    v128_t vsum = wasm_f32x4_const_splat(0);
-+    for (; i + 3 < n; i += 4) {
-+        const v128_t val = ggml_v_expf(wasm_f32x4_sub(wasm_v128_load(x + i), wasm_f32x4_splat(max)));
-+        wasm_v128_store(y + i, val);
-+        vsum = wasm_f32x4_add(vsum, val);
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index 7a73e138..769a1071 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -2249,9 +2249,14 @@ static void ggml_compute_forward_gelu_bf16(
+     ggml_compute_forward_unary_bf16_rows<ggml_vec_gelu_bf16>(params, dst);
+ }
+ 
++extern "C" bool subbot_gelu(const ggml_compute_params * params, ggml_tensor * dst); // subbot
++
+ static void ggml_compute_forward_gelu(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
++    if (subbot_gelu(params, dst)) { // subbot
++        return;
 +    }
-+    sum += (ggml_float)(wasm_f32x4_extract_lane(vsum, 0) + wasm_f32x4_extract_lane(vsum, 1) + wasm_f32x4_extract_lane(vsum, 2) + wasm_f32x4_extract_lane(vsum, 3));
- #elif defined(__riscv_v_intrinsic)
-     vfloat64m1_t vsum = __riscv_vfmv_v_f_f64m1(0, 1);
-     for (int avl; i < n; i += avl) {
-diff --git a/ggml/src/ggml-cpu/vec.h b/ggml/src/ggml-cpu/vec.h
-index 59fa88f2..4ec27ed0 100644
---- a/ggml/src/ggml-cpu/vec.h
-+++ b/ggml/src/ggml-cpu/vec.h
-@@ -997,10 +997,17 @@ inline static void ggml_vec_gelu_erf_bf16(const int n, ggml_bf16_t * y, const gg
+ 
+     const ggml_tensor * src0 = dst->src[0];
+ 
+@@ -5439,10 +5444,18 @@ static void ggml_compute_forward_get_rows_f32(
      }
  }
  
-+#if defined(__wasm_simd128__)
-+inline static int ggml_vec_gelu_wasm(const int n, float * y, const float * x); // subbot
-+#endif
- #ifdef GGML_GELU_FP16
- inline static void ggml_vec_gelu_f32(const int n, float * y, const float * x) {
-     uint16_t t;
--    for (int i = 0; i < n; ++i) {
-+    int i = 0;
-+#if defined(__wasm_simd128__)
-+    i = ggml_vec_gelu_wasm(n, y, x); // subbot
-+#endif
-+    for (; i < n; ++i) {
-         if (x[i] <= -10.0f) {
-             y[i] = 0.0f;
-         } else if (x[i] >= 10.0f) {
-@@ -1334,6 +1341,50 @@ inline static __m128 ggml_v_silu(__m128 x) {
-     return _mm_div_ps(x, one_plus_exp_neg_x);
- }
++// subbot: wasm/kernels.c
++extern "C" bool subbot_get_rows(const ggml_compute_params * params, ggml_tensor * dst);
++extern "C" bool subbot_attention(const ggml_compute_params * params, ggml_tensor * dst);
++
+ void ggml_compute_forward_get_rows(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
  
-+#elif defined(__wasm_simd128__) // subbot: the SSE2 routine above, for WASM
-+
-+inline static v128_t ggml_v_expf(v128_t x) {
-+    const v128_t r = wasm_f32x4_const_splat(0x1.8p23f);
-+    const v128_t z = wasm_f32x4_add(wasm_f32x4_mul(x, wasm_f32x4_const_splat(0x1.715476p+0f)), r);
-+    const v128_t n = wasm_f32x4_sub(z, r);
-+    const v128_t b = wasm_f32x4_sub(wasm_f32x4_sub(x, wasm_f32x4_mul(n, wasm_f32x4_const_splat(0x1.62e4p-1f))),
-+                                    wasm_f32x4_mul(n, wasm_f32x4_const_splat(0x1.7f7d1cp-20f)));
-+    const v128_t e = wasm_i32x4_shl(z, 23);
-+    const v128_t k = wasm_i32x4_add(e, wasm_i32x4_const_splat(0x3f800000));
-+    const v128_t c = wasm_f32x4_gt(wasm_f32x4_abs(n), wasm_f32x4_const_splat(126));
-+    const v128_t u = wasm_f32x4_mul(b, b);
-+    const v128_t j = wasm_f32x4_add(
-+        wasm_f32x4_mul(
-+            wasm_f32x4_add(
-+                wasm_f32x4_mul(wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_const_splat(0x1.0e4020p-7f), b), wasm_f32x4_const_splat(0x1.573e2ep-5f)), u),
-+                wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_const_splat(0x1.555e66p-3f), b), wasm_f32x4_const_splat(0x1.fffdb6p-2f))),
-+            u),
-+        wasm_f32x4_mul(wasm_f32x4_const_splat(0x1.ffffecp-1f), b));
-+    const v128_t near = wasm_f32x4_add(wasm_f32x4_mul(j, k), k);
-+    if (!wasm_v128_any_true(c)) {
-+        return near;
++    if (subbot_get_rows(params, dst)) { // subbot
++        return;
 +    }
-+    const v128_t g = wasm_v128_and(wasm_f32x4_le(n, wasm_f32x4_const_splat(0)), wasm_i32x4_const_splat((int) 0x82000000u));
-+    const v128_t s1 = wasm_i32x4_add(g, wasm_i32x4_const_splat(0x7f000000));
-+    const v128_t s2 = wasm_i32x4_sub(e, g);
-+    const v128_t d = wasm_f32x4_gt(wasm_f32x4_abs(n), wasm_f32x4_const_splat(192));
-+    return wasm_v128_bitselect(wasm_f32x4_mul(s1, s1),
-+                               wasm_v128_bitselect(wasm_f32x4_mul(wasm_f32x4_add(wasm_f32x4_mul(s2, j), s2), s1), near, c), d);
-+}
 +
-+// x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3))) / 2, and (1 + tanh(z)) / 2 = 1 / (1 + exp(-2z))
-+inline static int ggml_vec_gelu_wasm(const int n, float * y, const float * x) {
-+    const v128_t one = wasm_f32x4_const_splat(1.0f);
-+    int i = 0;
-+    for (; i + 3 < n; i += 4) {
-+        const v128_t v = wasm_v128_load(x + i);
-+        const v128_t z = wasm_f32x4_mul(v, wasm_f32x4_add(one, wasm_f32x4_mul(wasm_f32x4_const_splat(0.044715f), wasm_f32x4_mul(v, v))));
-+        const v128_t e = ggml_v_expf(wasm_f32x4_mul(z, wasm_f32x4_const_splat(-2.0f * 0.79788456080286535587989211986876f)));
-+        wasm_v128_store(y + i, wasm_f32x4_div(v, wasm_f32x4_add(one, e)));
-+    }
-+    return i;
-+}
-+
- #elif defined(__riscv_v_intrinsic)
+     const ggml_tensor * src0 = dst->src[0];
  
- // adapted from arm limited optimized routine
+     switch (src0->type) {
+@@ -9654,6 +9667,9 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+ void ggml_compute_forward_flash_attn_ext(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
++    if (subbot_attention(params, dst)) { // subbot
++        return;
++    }
+     switch (dst->op_params[3]) {
+         case GGML_PREC_DEFAULT:
+         case GGML_PREC_F32:
 diff --git a/src/whisper.cpp b/src/whisper.cpp
-index 6e0fbf4a..59f5b0bd 100644
+index 6e0fbf4a..eb956667 100644
 --- a/src/whisper.cpp
 +++ b/src/whisper.cpp
-@@ -514,6 +514,16 @@ static void whisper_batch_free(struct whisper_batch batch) {
+@@ -5,6 +5,7 @@
+ #include "ggml-cpp.h"
+ #include "ggml-alloc.h"
+ #include "ggml-backend.h"
++#include "ggml-cpu.h" // subbot
+ 
+ #ifdef WHISPER_USE_COREML
+ #include "coreml/whisper-encoder.h"
+@@ -38,6 +39,7 @@
+ #include <set>
+ #include <string>
+ #include <thread>
++#include <unordered_map>
+ #include <vector>
+ 
+ #ifdef _MSC_VER
+@@ -438,8 +440,9 @@ struct whisper_vocab {
+ 
+     int n_vocab = 51864;
+ 
+-    std::map<token, id> token_to_id;
+-    std::map<id, token> id_to_token;
++    std::unordered_map<token, id> token_to_id; // subbot: not a sorted one, nobody asks for the order
++    std::vector<token> id_to_token; // subbot: not a map
++    std::vector<id> no_speech; // subbot: what suppress_nst takes out
+ 
+     // reference: https://github.com/openai/whisper/blob/248b6cb124225dd263bb9bd32d060b6517e067f8/whisper/tokenizer.py#L334-L349
+     id token_eot        = 50256;
+@@ -514,6 +517,25 @@ static void whisper_batch_free(struct whisper_batch batch) {
      if (batch.logits)   free(batch.logits);
  }
  
++// subbot: wasm/kernels.c
++extern "C" void subbot_pack(ggml_tensor * t);
++extern "C" void subbot_words(const ggml_tensor * words, const int * gap);
++extern "C" void subbot_conv(ggml_tensor * dst, int ith, int nth, void * user);
++extern "C" int  subbot_top(const float * x, int n);
++extern "C" void subbot_logprobs(const float * x, int n, float * out);
++extern "C" void subbot_probs(const float * x, int n, float * out);
++extern "C" void subbot_keep_cross(ggml_tensor * k, ggml_tensor * v, int64_t layers, int64_t heads, int64_t state, int64_t m);
++
 +// subbot: only the last token of the batch is asked for its logits
 +static bool whisper_batch_wants_last(const whisper_batch & batch) {
 +    for (int i = 0; i + 1 < batch.n_tokens; ++i) {
@@ -151,7 +129,25 @@ index 6e0fbf4a..59f5b0bd 100644
  static void whisper_batch_prep_legacy(whisper_batch & batch, const whisper_token * tokens, int n_tokens, int n_past, int seq_id) {
      batch.n_tokens = n_tokens;
      for (int i = 0; i < n_tokens; ++i) {
-@@ -951,7 +961,7 @@ struct whisper_context {
+@@ -763,7 +785,8 @@ struct whisper_model {
+     std::vector<ggml_backend_buffer_t> buffers;
+ 
+     // tensors
+-    int n_loaded;
++    int n_loaded = 0;
++    int subbot_gap[2] = { 0, 0 }; // subbot: from which word to which the table has not come yet
+     std::map<std::string, struct ggml_tensor *> tensors;
+ };
+ 
+@@ -921,6 +944,7 @@ struct whisper_state {
+ 
+     whisper_token tid_last;
+ 
++    int subbot_heard = 0; // subbot: 1, the encoder's pass alone is wanted; 2, it is done for the next window
+     std::vector<float> energy; // PCM signal energy
+     float no_speech_prob = 0.0f;
+ 
+@@ -951,7 +975,7 @@ struct whisper_context {
      int64_t t_start_us = 0;
  
      ggml_type wtype = ggml_type::GGML_TYPE_F16; // weight type (FP32 / FP16 / QX)
@@ -160,7 +156,166 @@ index 6e0fbf4a..59f5b0bd 100644
  
      whisper_context_params params;
  
-@@ -2100,7 +2110,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+@@ -1494,6 +1518,29 @@ static ggml_backend_buffer_type_t select_weight_buft(const whisper_hparams & hpa
+ //
+ // see the convert-pt-to-ggml.py script for details
+ //
++static bool whisper_model_load_weights(struct whisper_model_loader * loader, whisper_context & wctx); // subbot
++
++// subbot: where the encoder is in its window, for a file that ends before that. These are sine
++// waves, and one step on turns each pair by the angle of its column.
++static void whisper_subbot_places(ggml_tensor * pe) {
++    const int64_t half = pe->ne[0]/2;
++    std::vector<double> s(half, 0), c(half, 1), ds(half), dc(half);
++    for (int64_t i = 0; i < half; i++) {
++        const double w = exp(-log(10000.0)/(half - 1)*i);
++        ds[i] = sin(w);
++        dc[i] = cos(w);
++    }
++    for (int64_t t = 0; t < pe->ne[1]; t++) {
++        float * row = (float *) ((char *) pe->data + t*pe->nb[1]);
++        for (int64_t i = 0; i < half; i++) {
++            row[i] = s[i];
++            row[half + i] = c[i];
++            const double next = s[i]*dc[i] + c[i]*ds[i];
++            c[i] = c[i]*dc[i] - s[i]*ds[i];
++            s[i] = next;
++        }
++    }
++}
+ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_context & wctx) {
+     WHISPER_LOG_INFO("%s: loading model\n", __func__);
+ 
+@@ -1628,7 +1675,7 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+             }
+ 
+             vocab.token_to_id[word] = i;
+-            vocab.id_to_token[i] = word;
++            vocab.id_to_token.push_back(word);
+ 
+             //printf("%s: vocab[%d] = '%s'\n", __func__, i, word.c_str());
+         }
+@@ -1685,7 +1732,7 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+                     word = "[_extra_token_" + std::to_string(i) + "]";
+                 }
+                 vocab.token_to_id[word] = i;
+-                vocab.id_to_token[i] = word;
++                vocab.id_to_token.push_back(word);
+             }
+         }
+ 
+@@ -1876,12 +1923,25 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+         }
+     }
+ 
++    wctx.t_load_us = ggml_time_us() - t_start_us;
++    // subbot: as many weights as the loader has. The rest may come later, by whisper_subbot_more
++    model.subbot_gap[1] = model.d_te->ne[1];
++    subbot_words(model.d_te, model.subbot_gap);
++    if (!whisper_model_load_weights(loader, wctx)) return false;
++    if (model.n_loaded == 1) {
++        whisper_subbot_places(model.e_pe);
++        model.n_loaded++;
++    }
++    return true;
++}
++
++static bool whisper_model_load_weights(struct whisper_model_loader * loader, whisper_context & wctx) {
++    auto & model = wctx.model;
++
+     // load weights
+     {
+         size_t total_size = 0;
+ 
+-        model.n_loaded = 0;
+-
+         std::vector<char> read_buf;
+ 
+         while (true) {
+@@ -1949,8 +2009,10 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+ 
+             if (ggml_backend_buffer_is_host(tensor->buffer)) {
+                 // for the CPU and Metal backend, we can read directly into the tensor
+-                loader->read(loader->context, tensor->data, ggml_nbytes(tensor));
++                if (loader->read(loader->context, tensor->data, ggml_nbytes(tensor)) < ggml_nbytes(tensor)) return false; // subbot
+                 BYTESWAP_TENSOR(tensor);
++                subbot_pack(tensor); // subbot
++                if (tensor == model.d_te) model.subbot_gap[1] = 0; // subbot
+             } else {
+                 // read into a temporary buffer first, then copy to device memory
+                 read_buf.resize(ggml_nbytes(tensor));
+@@ -1966,22 +2028,41 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+ 
+         WHISPER_LOG_INFO("%s: model size    = %7.2f MB\n", __func__, total_size/1e6);
+ 
+-        if (model.n_loaded == 0) {
+-            WHISPER_LOG_WARN("%s: WARN no tensors loaded from model file - assuming empty model for testing\n", __func__);
+-        } else if (model.n_loaded != (int) model.tensors.size()) {
+-            WHISPER_LOG_ERROR("%s: ERROR not all tensors loaded from model file - expected %zu, got %d\n", __func__, model.tensors.size(), model.n_loaded);
+-            return false;
+-        }
+-    }
++    } // subbot: whisper_subbot_whole says whether that is all of them
+ 
+     for (auto & buf : model.buffers) {
+         ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+     }
+ 
+-    wctx.t_load_us = ggml_time_us() - t_start_us;
++    return true;
++}
+ 
++// subbot: a model in parts, in any order after the first. whisper_init takes the file up to its
++// second tensor, the encoder's positions, which nobody has to bring; these take the others, as
++// they are in the file, and rows of the words' table, from either end of what is missing. A
++// window can be decoded with rows missing: those words are not written.
++bool whisper_subbot_more(struct whisper_context * ctx, struct whisper_model_loader * loader) {
++    return whisper_model_load_weights(loader, *ctx);
++}
++bool whisper_subbot_words(struct whisper_context * ctx, struct whisper_model_loader * loader, int first, int n) {
++    auto & model = ctx->model;
++    int * gap = model.subbot_gap;
++    ggml_tensor rows = *model.d_te;
++    const size_t size = n*rows.nb[1];
++    if (n <= 0 || first < gap[0] || first + n > gap[1] || (first > gap[0] && first + n < gap[1]) || first % 8 || (n % 8 && first + n < rows.ne[1])) return false;
++    rows.data = (char *) rows.data + first*rows.nb[1];
++    rows.ne[1] = n;
++    if (loader->read(loader->context, rows.data, size) < size) return false;
++    subbot_pack(&rows);
++    model.d_te->extra = rows.extra;
++    if (first == gap[0]) gap[0] += n;
++    else gap[1] = first;
++    if (gap[0] == gap[1]) model.n_loaded++;
+     return true;
+ }
++bool whisper_subbot_whole(struct whisper_context * ctx) {
++    return ctx->model.n_loaded == (int) ctx->model.tensors.size();
++}
+ 
+ static bool whisper_encode_external(const whisper_state & wstate) {
+     GGML_UNUSED(wstate);
+@@ -2049,17 +2130,10 @@ static struct ggml_cgraph * whisper_build_graph_conv(
+     struct ggml_tensor * cur = nullptr;
+ 
+     if (!whisper_encode_external(wstate)) {
+-        // convolution + gelu
++        // subbot: convolution + gelu, twice, turned the way the encoder reads it
+         {
+-            cur = ggml_conv_1d_ph(ctx0, model.e_conv_1_w, mel, 1, 1);
+-            cur = ggml_add(ctx0, cur, model.e_conv_1_b);
+-
+-            cur = ggml_gelu(ctx0, cur);
+-
+-            cur = ggml_conv_1d_ph(ctx0, model.e_conv_2_w, cur, 2, 1);
+-            cur = ggml_add(ctx0, cur, model.e_conv_2_b);
+-
+-            cur = ggml_gelu(ctx0, cur);
++            struct ggml_tensor * args[] = { mel, model.e_conv_1_w, model.e_conv_1_b, model.e_conv_2_w, model.e_conv_2_b };
++            cur = ggml_custom_4d(ctx0, GGML_TYPE_F32, n_state, n_ctx, 1, 1, args, 5, subbot_conv, 1, nullptr);
+         }
+ 
+         ggml_set_name(cur, "embd_conv");
+@@ -2100,7 +2174,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
  
      WHISPER_ASSERT(!!kv_pad.buffer);
  
@@ -169,7 +324,16 @@ index 6e0fbf4a..59f5b0bd 100644
  
      struct ggml_init_params params = {
          /*.mem_size   =*/ wstate.sched_encode.meta.size(),
-@@ -2329,7 +2339,7 @@ static struct ggml_cgraph * whisper_build_graph_cross(
+@@ -2134,7 +2208,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+     const size_t e_pe_offset = model.e_pe->ne[0]*ggml_element_size(model.e_pe)*n_ctx*iter;
+ 
+     struct ggml_tensor * e_pe = ggml_view_2d(ctx0, model.e_pe, model.e_pe->ne[0], n_ctx, e_pe_stride, e_pe_offset);
+-    cur = ggml_add(ctx0, e_pe, ggml_cont(ctx0, ggml_transpose(ctx0, cur)));
++    cur = ggml_add(ctx0, e_pe, cur); // subbot: turned already
+ 
+     // ===================================================================
+ 
+@@ -2329,7 +2403,7 @@ static struct ggml_cgraph * whisper_build_graph_cross(
  
      const int n_state_head = n_state/n_head;
  
@@ -178,7 +342,47 @@ index 6e0fbf4a..59f5b0bd 100644
  
      struct ggml_init_params params = {
          /*.mem_size   =*/ wstate.sched_cross.meta.size(),
-@@ -2547,7 +2557,7 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
+@@ -2413,9 +2487,11 @@ static bool whisper_encode_internal(
+     ggml_abort_callback   abort_callback,
+                    void * abort_callback_data) {
+     const int64_t t_start_us = ggml_time_us();
++    const int heard = wstate.subbot_heard; // subbot
++    wstate.subbot_heard = 0;
+ 
+     // conv
+-    {
++    if (heard != 2) {
+         auto & sched = wstate.sched_conv.sched;
+ 
+         ggml_cgraph * gf = whisper_build_graph_conv(wctx, wstate);
+@@ -2487,7 +2563,7 @@ static bool whisper_encode_internal(
+     }
+ 
+     // encoder
+-    if (!whisper_encode_external(wstate)) {
++    if (heard != 2 && !whisper_encode_external(wstate)) {
+         auto & sched = wstate.sched_encode.sched;
+ 
+         ggml_cgraph * gf = whisper_build_graph_encoder(wctx, wstate);
+@@ -2503,6 +2579,7 @@ static bool whisper_encode_internal(
+     }
+ 
+     // cross
++    if (heard == 1) return true; // subbot: the decoder has its part in what follows
+     if (!whisper_cross_external(wstate)) {
+         auto & sched = wstate.sched_cross.sched;
+ 
+@@ -2516,6 +2593,9 @@ static bool whisper_encode_internal(
+         if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
+             return false;
+         }
++
++        const auto & hp = wctx.model.hparams; // subbot
++        subbot_keep_cross(wstate.kv_cross.k, wstate.kv_cross.v, hp.n_text_layer, hp.n_text_head, hp.n_text_state, wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : hp.n_audio_ctx);
+     }
+ 
+     wstate.t_encode_us += ggml_time_us() - t_start_us;
+@@ -2547,7 +2627,7 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
      const int n_tokens    = batch.n_tokens;
      const int n_audio_ctx = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : hparams.n_audio_ctx;
  
@@ -187,7 +391,7 @@ index 6e0fbf4a..59f5b0bd 100644
  
      const int32_t n_kv    = worst_case ? n_ctx            : kv_self.n;
      const int32_t kv_head = worst_case ? n_ctx - n_tokens : kv_self.head;
-@@ -2884,6 +2894,9 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
+@@ -2884,6 +2964,9 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
      // comment this line to compute logits for all n_tokens
      // might be useful in the future
      //cur = ggml_view_2d(ctx0, cur, cur->ne[0], 1, cur->nb[1], (cur->ne[1] - 1)*cur->nb[1]);
@@ -197,16 +401,192 @@ index 6e0fbf4a..59f5b0bd 100644
  
      struct ggml_tensor * logits = ggml_mul_mat(ctx0, model.d_te, cur);
  
-@@ -3020,7 +3033,7 @@ static bool whisper_decode_internal(
+@@ -3020,7 +3103,8 @@ static bool whisper_decode_internal(
          if (batch.logits[i] == 0) {
              continue;
          }
 -        ggml_backend_tensor_get(logits, logits_out.data() + (n_vocab*i), sizeof(float)*(n_vocab*i), sizeof(float)*n_vocab);
 +        ggml_backend_tensor_get(logits, logits_out.data() + (n_vocab*i), sizeof(float)*(n_vocab*(logits->ne[1] == 1 ? 0 : i)), sizeof(float)*n_vocab); // subbot: one row when only the last was asked for
++        std::fill(logits_out.begin() + n_vocab*i + wctx.model.subbot_gap[0], logits_out.begin() + n_vocab*i + wctx.model.subbot_gap[1], -INFINITY); // subbot
      }
  
      if (batch.n_tokens > 1) {
-@@ -3568,7 +3581,7 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
+@@ -3101,15 +3185,17 @@ struct whisper_global_cache {
+ } global_cache;
+ }
+ 
++typedef float f4 __attribute__((vector_size(16))); // subbot: four frames at a time
++
+ // naive Discrete Fourier Transform
+ // input is real-valued
+-// output is complex-valued
+-static void dft(const float* in, int N, float* out) {
++// output is complex-valued, subbot: up to the middle, the rest mirrors it
++static void dft(const f4* in, int N, f4* out) {
+     const int sin_cos_step = SIN_COS_N_COUNT / N;
+ 
+-    for (int k = 0; k < N; k++) {
+-        float re = 0;
+-        float im = 0;
++    for (int k = 0; k <= N / 2; k++) {
++        f4 re = {};
++        f4 im = {};
+ 
+         for (int n = 0; n < N; n++) {
+             int idx = (k * n * sin_cos_step) % (SIN_COS_N_COUNT); // t = 2*M_PI*k*n/N
+@@ -3125,11 +3211,11 @@ static void dft(const float* in, int N, float* out) {
+ // Cooley-Tukey FFT
+ // poor man's implementation - use something better
+ // input is real-valued
+-// output is complex-valued
+-static void fft(float* in, int N, float* out) {
++// output is complex-valued, subbot: up to the middle, the rest mirrors it
++static void fft(f4* in, int N, f4* out) {
+     if (N == 1) {
+         out[0] = in[0];
+-        out[1] = 0;
++        out[1] = f4{};
+         return;
+     }
+ 
+@@ -3139,98 +3225,86 @@ static void fft(float* in, int N, float* out) {
+         return;
+     }
+ 
+-    float* even = in + N;
++    f4* even = in + N;
+     for (int i = 0; i < half_N; ++i) {
+         even[i]= in[2*i];
+     }
+-    float* even_fft = out + 2 * N;
++    f4* even_fft = out + 2 * N;
+     fft(even, half_N, even_fft);
+ 
+-    float* odd = even;
++    f4* odd = even;
+     for (int i = 0; i < half_N; ++i) {
+         odd[i] = in[2*i + 1];
+     }
+-    float* odd_fft = even_fft + N;
++    f4* odd_fft = even_fft + N;
+     fft(odd, half_N, odd_fft);
+ 
+     const int sin_cos_step = SIN_COS_N_COUNT / N;
+-    for (int k = 0; k < half_N; k++) {
++    for (int k = 0; k <= half_N / 2; k++) {
+         int idx = k * sin_cos_step; // t = 2*M_PI*k/N
+         float re = global_cache.cos_vals[idx]; // cos(t)
+         float im = -global_cache.sin_vals[idx]; // sin(t)
+ 
+-        float re_odd = odd_fft[2*k + 0];
+-        float im_odd = odd_fft[2*k + 1];
++        f4 re_odd = odd_fft[2*k + 0];
++        f4 im_odd = odd_fft[2*k + 1];
+ 
+         out[2*k + 0] = even_fft[2*k + 0] + re*re_odd - im*im_odd;
+         out[2*k + 1] = even_fft[2*k + 1] + re*im_odd + im*re_odd;
+ 
+-        out[2*(k + half_N) + 0] = even_fft[2*k + 0] - re*re_odd + im*im_odd;
+-        out[2*(k + half_N) + 1] = even_fft[2*k + 1] - re*im_odd - im*re_odd;
++        out[2*(half_N - k) + 0] = even_fft[2*k + 0] - re*re_odd + im*im_odd;
++        out[2*(half_N - k) + 1] = re*im_odd + im*re_odd - even_fft[2*k + 1];
+     }
+ }
+ 
++// subbot: four frames at a time, each filter over the few bins it has. One thread does
++// it all. `samples` ends in thirty seconds of zeros, which the last frames may run into.
+ static void log_mel_spectrogram_worker_thread(int ith, const float * hann, const std::vector<float> & samples,
+-                                              int n_samples, int frame_size, int frame_step, int n_threads,
++                                              int n_samples, int frame_size, int frame_step, int /*n_threads*/,
+                                               const whisper_filters & filters, whisper_mel & mel) {
+-    std::vector<float> fft_in(frame_size * 2, 0.0);
+-    std::vector<float> fft_out(frame_size * 2 * 2 * 2);
++    if (ith != 0) {
++        return;
++    }
+ 
+-    int n_fft = filters.n_fft;
+-    int i = ith;
++    const int n_fft = filters.n_fft;
++    std::vector<f4> fft_in(frame_size * 2);
++    std::vector<f4> fft_out(frame_size * 2 * 2 * 2);
++    std::vector<int> from(mel.n_mel, n_fft), to(mel.n_mel, 0);
+ 
+     // make sure n_fft == 1 + (WHISPER_N_FFT / 2), bin_0 to bin_nyquist
+     assert(n_fft == 1 + (frame_size / 2));
+ 
+-    // calculate FFT only when fft_in are not all zero
+-    for (; i < std::min(n_samples / frame_step + 1, mel.n_len); i += n_threads) {
+-        const int offset = i * frame_step;
+-
+-        // apply Hann window (~10% faster)
+-        for (int j = 0; j < std::min(frame_size, n_samples - offset); j++) {
+-            fft_in[j] = hann[j] * samples[offset + j];
++    for (int j = 0; j < mel.n_mel; j++) {
++        for (int k = 0; k < n_fft; k++) {
++            if (filters.data[j * n_fft + k] != 0.0f) {
++                from[j] = std::min(from[j], k);
++                to[j]   = k + 1;
++            }
+         }
++    }
++
++    std::fill(mel.data.begin(), mel.data.end(), -10.0f); // log10(1e-10), where there is no sound
++
++    for (int i = 0; i < std::min(n_samples / frame_step + 1, mel.n_len - 3); i += 4) {
++        const float * x = samples.data() + i * frame_step;
+ 
+-        // fill the rest with zeros
+-        if (n_samples - offset < frame_size) {
+-            std::fill(fft_in.begin() + (n_samples - offset), fft_in.end(), 0.0);
++        for (int j = 0; j < frame_size; j++) {
++            fft_in[j] = hann[j] * f4{x[j], x[j + frame_step], x[j + 2 * frame_step], x[j + 3 * frame_step]};
+         }
+ 
+-        // FFT
+         fft(fft_in.data(), frame_size, fft_out.data());
+ 
+-        // Calculate modulus^2 of complex numbers
+-        // Use pow(fft_out[2 * j + 0], 2) + pow(fft_out[2 * j + 1], 2) causes inference quality problem? Interesting.
+         for (int j = 0; j < n_fft; j++) {
+             fft_out[j] = (fft_out[2 * j + 0] * fft_out[2 * j + 0] + fft_out[2 * j + 1] * fft_out[2 * j + 1]);
+         }
+ 
+-        // mel spectrogram
+         for (int j = 0; j < mel.n_mel; j++) {
+-            double sum = 0.0;
+-            // unroll loop (suggested by GH user @lunixbochs)
+-            int k = 0;
+-            for (k = 0; k < n_fft - 3; k += 4) {
+-                sum +=
+-                        fft_out[k + 0] * filters.data[j * n_fft + k + 0] +
+-                        fft_out[k + 1] * filters.data[j * n_fft + k + 1] +
+-                        fft_out[k + 2] * filters.data[j * n_fft + k + 2] +
+-                        fft_out[k + 3] * filters.data[j * n_fft + k + 3];
+-            }
+-            // handle n_fft remainder
+-            for (; k < n_fft; k++) {
++            f4 sum = {};
++            for (int k = from[j]; k < to[j]; k++) {
+                 sum += fft_out[k] * filters.data[j * n_fft + k];
+             }
+-            sum = log10(std::max(sum, 1e-10));
+-            mel.data[j * mel.n_len + i] = sum;
+-        }
+-    }
+-
+-    // Otherwise fft_out are all zero
+-    double sum = log10(1e-10);
+-    for (; i < mel.n_len; i += n_threads) {
+-        for (int j = 0; j < mel.n_mel; j++) {
+-            mel.data[j * mel.n_len + i] = sum;
++            for (int l = 0; l < 4; l++) {
++                mel.data[j * mel.n_len + i + l] = log10f(std::max(sum[l], 1e-10f));
++            }
+         }
+     }
+ }
+@@ -3568,7 +3642,7 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
          WHISPER_LOG_INFO("%s: ANEForge encoder loaded\n", __func__);
      }
  
@@ -215,7 +595,7 @@ index 6e0fbf4a..59f5b0bd 100644
  
      state->batch = whisper_batch_init(ctx->model.hparams.n_text_ctx, WHISPER_MAX_DECODERS);
  
-@@ -3582,6 +3595,9 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
+@@ -3582,6 +3656,9 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
  
      state->decoders[0].rng = std::mt19937(0);
  
@@ -225,7 +605,142 @@ index 6e0fbf4a..59f5b0bd 100644
      // conv allocator
      {
          bool ok = whisper_sched_graph_init(state->sched_conv, state->backends,
-@@ -6995,6 +7011,8 @@ int whisper_full_with_state(
+@@ -6305,36 +6382,15 @@ static void whisper_compute_logprobs(
+                 const std::vector<float> & logits,
+                               const int    n_logits,
+                       std::vector<float> & logprobs) {
+-    const float logit_max = *std::max_element(logits.begin(), logits.end());
+-    float logsumexp = 0.0f;
+-    for (int i = 0; i < n_logits; ++i) {
+-        if (logits[i] > -INFINITY) {
+-            logsumexp += expf(logits[i] - logit_max);
+-        }
+-    }
+-    logsumexp = logf(logsumexp) + logit_max;
+-
+-    for (int i = 0; i < n_logits; ++i) {
+-        if (logits[i] > -INFINITY) {
+-            logprobs[i] = logits[i] - logsumexp;
+-        } else {
+-            logprobs[i] = -INFINITY;
+-        }
+-    }
++    subbot_logprobs(logits.data(), n_logits, logprobs.data()); // subbot
+ }
+ 
+ static void whisper_compute_probs(
+-    const std::vector<float> & logits,
++    const std::vector<float> & /*logits*/,
+                   const int    n_logits,
+     const std::vector<float> & logprobs,
+           std::vector<float> & probs)     {
+-    for (int i = 0; i < n_logits; ++i) {
+-        if (logits[i] == -INFINITY) {
+-            probs[i] = 0.0f;
+-        } else {
+-            probs[i] = expf(logprobs[i]);
+-        }
+-    }
++    subbot_probs(logprobs.data(), n_logits, probs.data()); // subbot
+ }
+ 
+ // process the logits for the selected decoder
+@@ -6347,7 +6403,7 @@ static void whisper_process_logits(
+               struct whisper_decoder & decoder,
+     const struct whisper_full_params   params,
+                                float   temperature) {
+-    const auto & vocab      = ctx.vocab;
++          auto & vocab      = ctx.vocab;
+     const auto & tokens_cur = decoder.sequence.tokens;
+ 
+     const bool is_initial = tokens_cur.size() == 0;
+@@ -6443,21 +6499,22 @@ static void whisper_process_logits(
+         // suppress non-speech tokens
+         // ref: https://github.com/openai/whisper/blob/7858aa9c08d98f75575035ecd6481f462d66ca27/whisper/tokenizer.py#L224-L253
+         if (params.suppress_nst) {
+-            for (const std::string & token : non_speech_tokens) {
+-                const std::string suppress_tokens[] = {token, " " + token};
+-                for (const std::string & suppress_token : suppress_tokens) {
+-                    if (vocab.token_to_id.find(suppress_token) != vocab.token_to_id.end()) {
+-                        logits[vocab.token_to_id.at(suppress_token)] = -INFINITY;
++            if (vocab.no_speech.empty()) { // subbot: looked up once
++                // allow hyphens "-" and single quotes "'" between words, but not at the beginning of a word
++                std::vector<std::string> all = {" -", " '"};
++                for (const std::string & token : non_speech_tokens) {
++                    all.push_back(token);
++                    all.push_back(" " + token);
++                }
++                for (const std::string & token : all) {
++                    const auto it = vocab.token_to_id.find(token);
++                    if (it != vocab.token_to_id.end()) {
++                        vocab.no_speech.push_back(it->second);
+                     }
+                 }
+             }
+-
+-            // allow hyphens "-" and single quotes "'" between words, but not at the beginning of a word
+-            if (vocab.token_to_id.find(" -") != vocab.token_to_id.end()) {
+-                logits[vocab.token_to_id.at(" -")] = -INFINITY;
+-            }
+-            if (vocab.token_to_id.find(" '") != vocab.token_to_id.end()) {
+-                logits[vocab.token_to_id.at(" '")] = -INFINITY;
++            for (const auto id : vocab.no_speech) {
++                logits[id] = -INFINITY;
+             }
+         }
+ 
+@@ -6524,7 +6581,7 @@ static void whisper_process_logits(
+                 }
+             }
+ 
+-            const float max_text_token_logprob = *std::max_element(logprobs.begin(), logprobs.begin() + vocab.token_beg);
++            const float max_text_token_logprob = logprobs[subbot_top(logprobs.data(), vocab.token_beg)]; // subbot
+ 
+             //WHISPER_LOG_INFO("timestamp_logprob=%f max_text_token_logprob=%f\n", timestamp_logprob, max_text_token_logprob);
+ 
+@@ -6667,13 +6724,9 @@ static whisper_token_data whisper_sample_token(
+     }
+ 
+     if (best) {
+-        for (int i = 0; i < n_logits; ++i) {
+-            if (result.p < probs[i]) {
+-                result.id   = i;
+-                result.p    = probs[i];
+-                result.plog = logprobs[i];
+-            }
+-        }
++        result.id   = subbot_top(probs.data(), n_logits); // subbot
++        result.p    = probs[result.id];
++        result.plog = logprobs[result.id];
+     } else {
+         std::discrete_distribution<> dist(probs.begin(), probs.end());
+ 
+@@ -6976,6 +7029,24 @@ static bool whisper_vad(
+     return true;
+ }
+ 
++// subbot: the spectrogram and the encoder's pass over a window, for whisper_full to go on from
++// with the same one. whisper_subbot_heard says whether the window that comes next is it.
++bool whisper_subbot_hear(struct whisper_context * ctx, const float * samples, int n_samples, int audio_ctx) {
++    auto & state = *ctx->state;
++    if (whisper_pcm_to_mel_with_state(ctx, &state, samples, n_samples, 1) != 0) return false;
++    state.exp_n_audio_ctx = audio_ctx;
++    state.subbot_heard = 1;
++    return whisper_encode_internal(*ctx, state, 0, 1, nullptr, nullptr);
++}
++void whisper_subbot_heard(struct whisper_context * ctx, bool yes) {
++    ctx->state->subbot_heard = yes ? 2 : 0;
++}
++
++// subbot: `stop` is asked after every step of a computation, and true ends it.
++void whisper_subbot_stops(struct whisper_context * ctx, bool (*stop)(void *)) {
++    for (ggml_backend_t backend : ctx->state->backends) ggml_backend_cpu_set_abort_callback(backend, stop, nullptr);
++}
++
+ int whisper_full_with_state(
+         struct whisper_context * ctx,
+           struct whisper_state * state,
+@@ -6995,6 +7066,8 @@ int whisper_full_with_state(
          }
      }
  
@@ -234,7 +749,7 @@ index 6e0fbf4a..59f5b0bd 100644
      // auto-detect language if not specified
      if (params.language == nullptr || strlen(params.language) == 0 || strcmp(params.language, "auto") == 0 || params.detect_language) {
          std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
-@@ -7012,6 +7030,7 @@ int whisper_full_with_state(
+@@ -7012,6 +7085,7 @@ int whisper_full_with_state(
              return -3;
          }
          state->lang_id = lang_id;
@@ -242,7 +757,7 @@ index 6e0fbf4a..59f5b0bd 100644
          params.language = whisper_lang_str(lang_id);
  
          WHISPER_LOG_INFO("%s: auto-detected language: %s (p = %f)\n", __func__, params.language, probs[whisper_lang_id(params.language)]);
-@@ -7218,7 +7237,7 @@ int whisper_full_with_state(
+@@ -7218,7 +7292,7 @@ int whisper_full_with_state(
          }
  
          // encode audio features starting at offset seek
@@ -251,7 +766,7 @@ index 6e0fbf4a..59f5b0bd 100644
              WHISPER_LOG_ERROR("%s: failed to encode\n", __func__);
              return -6;
          }
-@@ -7343,6 +7362,8 @@ int whisper_full_with_state(
+@@ -7343,6 +7417,8 @@ int whisper_full_with_state(
                  whisper_kv_cache_clear(state->kv_self);
  
                  whisper_batch_prep_legacy(state->batch, prompt.data(), prompt.size(), 0, 0);
@@ -260,7 +775,7 @@ index 6e0fbf4a..59f5b0bd 100644
  
                  if (!whisper_decode_internal(*ctx, *state, state->batch, params.n_threads, false, params.abort_callback, params.abort_callback_user_data)) {
                      WHISPER_LOG_ERROR("%s: failed to decode\n", __func__);
-@@ -7356,8 +7377,10 @@ int whisper_full_with_state(
+@@ -7356,8 +7432,10 @@ int whisper_full_with_state(
                      std::vector<float> logprobs(n_logits);
                      std::vector<float> probs(n_logits);
  
@@ -273,7 +788,7 @@ index 6e0fbf4a..59f5b0bd 100644
                      state->no_speech_prob = probs[whisper_token_nosp(ctx)];
                  }
  
-@@ -7874,7 +7897,7 @@ int whisper_full_with_state(
+@@ -7874,7 +7952,7 @@ int whisper_full_with_state(
                  }
  
                  if (!text.empty()) {
@@ -282,7 +797,28 @@ index 6e0fbf4a..59f5b0bd 100644
  
                      const auto tt0 = t0;
                      const auto tt1 = t1;
-@@ -8842,7 +8865,7 @@ static void whisper_exp_compute_token_level_timestamps(
+@@ -8762,14 +8840,13 @@ static std::vector<float> get_signal_energy(const float * signal, int n_samples,
+ 
+     std::vector<float> result(n_samples);
+ 
+-    for (int i = 0; i < n_samples; i++) {
+-        float sum = 0;
+-        for (int j = -hw; j <= hw; j++) {
+-            if (i + j >= 0 && i + j < n_samples) {
+-                sum += fabs(signal[i + j]);
+-            }
++    double sum = 0; // subbot: one sample in and one out, not all of them again
++    for (int i = -hw; i < n_samples; i++) {
++        sum += i + hw < n_samples ? fabs(signal[i + hw]) : 0;
++        if (i >= 0) {
++            result[i] = sum/(2*hw + 1);
+         }
+-        result[i] = sum/(2*hw + 1);
++        sum -= i >= hw ? fabs(signal[i - hw]) : 0;
+     }
+ 
+     return result;
+@@ -8842,7 +8919,7 @@ static void whisper_exp_compute_token_level_timestamps(
  
          const int64_t tt = t_beg + 2*(token.tid - whisper_token_beg(&ctx));
  

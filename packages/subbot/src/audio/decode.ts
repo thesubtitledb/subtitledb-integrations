@@ -142,6 +142,14 @@ export interface Pcm {
   pcm: Int16Array;
 }
 
+/**
+ * When the frames of a piece start, by the time the file gives them. That is often rounded to
+ * a millisecond: a piece that shares frames with the one before goes on by its clock.
+ */
+export type Clock = Map<number, number>;
+/** Seconds the two may differ by, or frames are missing in between. */
+const DRIFT = 0.003;
+
 /** Pieces put where their times say, with silence between them. */
 export function joined(all: Pcm[], from: number): Pcm {
   const parts = all.filter((p) => p.pcm.length);
@@ -184,9 +192,9 @@ export class PcmDecoder {
 
   /**
    * Decode a run of frames. Returns 16 kHz mono starting at the first frame's time.
-   * `from` trims the lead-in: samples before it are dropped.
+   * `from` trims the lead-in: samples before it are dropped. `clock` is read and set.
    */
-  async decode(chunks: EncodedChunk[], from: number): Promise<Pcm> {
+  async decode(chunks: EncodedChunk[], from: number, clock: Clock = new Map()): Promise<Pcm> {
     if (chunks.length === 0) return { t0: from, pcm: new Int16Array(0) };
     const dec = this.open();
     this.outputs = [];
@@ -223,9 +231,18 @@ export class PcmDecoder {
     }
     // Time the run by the first chunk, not the decoder's first output: some decoders
     // stamp outputs from zero whatever the input said.
-    const skip = Math.max(0, Math.round((from - first.ts) * rate));
-    const kept = all.subarray(Math.min(skip, all.length));
-    return { t0: Math.max(from, first.ts), pcm: toInt16(resample(kept, rate, RATE)) };
+    const known = clock.get(first.ts) ?? first.ts;
+    const start = Math.abs(known - first.ts) < DRIFT ? known : first.ts;
+    clock.clear();
+    if (outs.length === chunks.length) {
+      let at = 0;
+      for (const [i, c] of chunks.entries()) {
+        clock.set(c.ts, start + at / rate);
+        at += outs[i]?.mono.length ?? 0;
+      }
+    }
+    const skip = Math.max(0, Math.round((from - start) * rate));
+    return { t0: Math.max(from, start), pcm: toInt16(resample(all, rate, RATE, skip)) };
   }
 
   close(): void {

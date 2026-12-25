@@ -50,7 +50,7 @@ function messageOf(ev: unknown): string {
   return 'the worker failed';
 }
 
-/** Request/response by id over one worker, with a stream hook for segments. */
+/** Request/response by id over one worker. */
 class Client<Out, In extends { type: string; id?: number }> {
   private worker: WorkerLike;
   private nextId = 1;
@@ -60,7 +60,6 @@ class Client<Out, In extends { type: string; id?: number }> {
       resolve: (m: In) => void;
       reject: (e: Error) => void;
       done: (m: In) => boolean;
-      stream?: (m: In) => void;
     }
   >();
   private listeners = new Set<(m: In) => void>();
@@ -104,10 +103,9 @@ class Client<Out, In extends { type: string; id?: number }> {
       w.reject(new SubbotError(e.message, (e.code as SubbotError['code']) ?? 'worker_failed'));
       return;
     }
-    if (w.done(m)) {
-      this.waiting.delete(m.id);
-      w.resolve(m);
-    } else w.stream?.(m);
+    if (!w.done(m)) return;
+    this.waiting.delete(m.id);
+    w.resolve(m);
   }
 
   private fail(e: Error): void {
@@ -131,12 +129,7 @@ class Client<Out, In extends { type: string; id?: number }> {
     this.worker.postMessage(m, transfer);
   }
 
-  request<T extends In>(
-    make: (id: number) => Out,
-    done: (m: In) => m is T,
-    transfer: Transferable[] = [],
-    stream?: (m: In) => void,
-  ): Promise<T> {
+  request<T extends In>(make: (id: number) => Out, done: (m: In) => m is T): Promise<T> {
     if (this.dead) {
       return Promise.reject(
         new SubbotError('the worker is gone', this.terminated ? 'aborted' : 'worker_failed'),
@@ -144,8 +137,8 @@ class Client<Out, In extends { type: string; id?: number }> {
     }
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.waiting.set(id, { resolve: resolve as (m: In) => void, reject, done, stream });
-      this.worker.postMessage(make(id), transfer);
+      this.waiting.set(id, { resolve: resolve as (m: In) => void, reject, done });
+      this.worker.postMessage(make(id));
     });
   }
 
@@ -159,11 +152,10 @@ export interface AsrAssets {
   wasmUrl: string;
   /** Null for the voice detector alone: `ears` settles, `ready` never does. */
   modelUrl: string | null;
-  vadUrl: string | null;
   cacheName: string;
 }
 
-export type LoadProgress = (what: 'wasm' | 'model' | 'vad', loaded: number, total: number) => void;
+export type LoadProgress = (what: 'wasm' | 'model', loaded: number, total: number) => void;
 
 export interface Done {
   segments: Segment[];
@@ -171,6 +163,8 @@ export interface Done {
   ms: number;
   /** The model broke off, and its last whole line ends there. */
   cut?: number;
+  /** Written before all of the model's words were in. */
+  early?: boolean;
 }
 
 /**
@@ -184,6 +178,8 @@ export class AsrWorker {
   readonly ready: Promise<void>;
   /** It can tell where somebody speaks, well before the model is in. */
   readonly ears: Promise<void>;
+  /** It can write English, but for the rarer words. */
+  readonly early: Promise<void>;
   private rejectReady: ((e: Error) => void) | null = null;
   private loading: boolean;
   busy: { t0: number; t1: number; started: number } | null = null;
@@ -226,15 +222,20 @@ export class AsrWorker {
     // Observed through work(), not here: a worker stopped before it was ready must not
     // be an unhandled rejection.
     this.ready.catch(() => {});
-    const listening = new Promise<void>((resolve) => {
-      const off = this.client.on((m) => {
-        if (m.type !== 'listening') return;
-        off();
-        resolve();
+    const said = (type: FromAsr['type']): Promise<void> => {
+      const heard = new Promise<void>((resolve) => {
+        const off = this.client.on((m) => {
+          if (m.type !== type) return;
+          off();
+          resolve();
+        });
       });
-    });
-    this.ears = Promise.race([listening, this.ready]);
-    this.ears.catch(() => {});
+      const either = Promise.race([heard, this.ready]);
+      either.catch(() => {});
+      return either;
+    };
+    this.ears = said('listening');
+    this.early = said('early');
     this.client.post({ type: 'init', role: 'asr', ...assets, load });
   }
 
@@ -254,17 +255,16 @@ export class AsrWorker {
     t0: number,
     t1: number,
     opts: AsrOptions,
-    onSegment?: (s: Segment) => void,
+    signal?: AbortSignal,
   ): Promise<Done> {
     this.busy = { t0, t1, started: performance.now() };
     try {
       const m = await this.client.request(
-        (id) => ({ type: 'transcribe', id, pcm, t0, opts }),
-        (x): x is Extract<FromAsr, { type: 'done' }> => x.type === 'done',
-        [],
-        (x) => {
-          if (x.type === 'segment') onSegment?.(x.segment);
+        (id) => {
+          signal?.addEventListener('abort', () => this.client.post({ type: 'cancel', id }));
+          return { type: 'transcribe', id, pcm, t0, opts };
         },
+        (x): x is Extract<FromAsr, { type: 'done' }> => x.type === 'done',
       );
       return m;
     } finally {
@@ -272,22 +272,18 @@ export class AsrWorker {
     }
   }
 
-  /** Where somebody speaks in `pcm`, in file time. Null without a voice detector. */
-  async listen(pcm: Int16Array, t0: number): Promise<Array<[number, number]> | null> {
+  /** The window that comes next, for a worker whose model is on its way. */
+  hear(pcm: Int16Array, t0: number, audioCtx: number): void {
+    this.client.post({ type: 'hear', pcm, t0, audioCtx });
+  }
+
+  /** Where somebody speaks in `pcm`, in file time. */
+  async listen(pcm: Int16Array, t0: number): Promise<Array<[number, number]>> {
     const m = await this.client.request(
       (id) => ({ type: 'vad', id, pcm, t0 }),
       (x): x is Extract<FromAsr, { type: 'spans' }> => x.type === 'spans',
     );
     return m.spans;
-  }
-
-  async detect(pcm: Int16Array): Promise<{ lang: string; p: number }> {
-    const m = await this.client.request(
-      (id) => ({ type: 'detect', id, pcm }),
-      (x): x is Extract<FromAsr, { type: 'lang' }> => x.type === 'lang',
-      [pcm.buffer],
-    );
-    return { lang: m.lang, p: m.p };
   }
 
   terminate(): void {

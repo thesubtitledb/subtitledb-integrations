@@ -35,6 +35,14 @@ export class Intervals {
     this.spans = out;
   }
 
+  remove(a: number, b: number): void {
+    const left = this.spans.flatMap(([x, y]): Span[] => [
+      [x, Math.min(y, a)],
+      [Math.max(x, b), y],
+    ]);
+    this.spans = left.filter(([x, y]) => y > x);
+  }
+
   has(a: number, b: number): boolean {
     return this.spans.some(([x, y]) => x <= a + 1e-6 && y >= b - 1e-6);
   }

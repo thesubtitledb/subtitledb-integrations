@@ -29,7 +29,7 @@ const answer = (headers: Record<string, string>) => {
 };
 
 describe('fetchCached', () => {
-  it('hands the bytes over before they are stored, and says when they are', async () => {
+  it('hands the bytes over, stores them when told to, and says when that is done', async () => {
     const store = stubCaches();
     const asked = answer({ 'content-length': '5000' });
     const seen: Array<[number, number]> = [];
@@ -37,14 +37,14 @@ describe('fetchCached', () => {
     expect(got.bytes).toEqual(body);
     expect(seen.at(-1)).toEqual([5000, 5000]);
     let stored = false;
-    got.stored.then((kept) => {
+    const storing = got.store().then((kept) => {
       stored = kept;
     });
     await new Promise((r) => setTimeout(r, 5));
     expect(stored).toBe(false);
     expect(await isCached('https://m.test/a.bin', 'c')).toBe(false);
     store.finish();
-    await got.stored;
+    await storing;
     expect(await isCached('https://m.test/a.bin', 'c')).toBe(true);
     // The next one is from the store.
     const again = await fetchCached('https://m.test/a.bin', 'c');
@@ -59,7 +59,7 @@ describe('fetchCached', () => {
       answer(headers as Record<string, string>);
       const got = await fetchCached('https://m.test/a.bin', 'c');
       expect(got.bytes).toEqual(body);
-      expect(await got.stored).toBe(false);
+      expect(await got.store()).toBe(false);
     }
   });
 
@@ -68,12 +68,80 @@ describe('fetchCached', () => {
     vi.stubGlobal('setTimeout', (up: () => void) => queueMicrotask(up));
     answer({ 'content-length': '9000' });
     const short = await fetchCached('https://m.test/a.bin', 'c');
-    expect(await short.stored).toBe(false);
+    expect(await short.store()).toBe(false);
     answer({ 'content-length': '5000' });
     const page = await fetchCached('https://m.test/a.bin', 'c', undefined, (b) => b[0] === 0x6c);
-    expect(await page.stored).toBe(false);
+    expect(await page.store()).toBe(false);
     store.finish();
     expect(await isCached('https://m.test/a.bin', 'c')).toBe(false);
+  });
+
+  it('takes a file in the order it is wanted, and whole from a host that has no parts', async () => {
+    const store = stubCaches();
+    vi.stubGlobal('setTimeout', (up: () => void) => queueMicrotask(up));
+    const url = 'https://m.test/a.bin';
+    const parts: Array<[number, number]> = [
+      [0, 100],
+      [3000, 5000],
+      [100, 2000],
+      [2000, 3000],
+    ];
+    let asked: string[] = [];
+    let hosts: string[] = [];
+    let host = (from: number, to: number): Response => {
+      const res = new Response(body.slice(from, to), {
+        status: 206,
+        headers: { 'content-range': `bytes ${from}-${to - 1}/5000` },
+      });
+      // Sent on to where the file is.
+      return Object.defineProperties(res, {
+        redirected: { value: hosts.at(-1) === url },
+        url: { value: 'https://far.test/a' },
+      });
+    };
+    vi.stubGlobal('fetch', async (at: string, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get('range') ?? 'all';
+      asked.push(range);
+      hosts.push(at);
+      // Requests side by side wait for each other in the browser's own cache. One alone may use it.
+      expect(init?.cache).toBe(range === 'all' ? undefined : 'no-store');
+      const [from = 0, to = 4999] = range.match(/\d+/g)?.map(Number) ?? [];
+      // One of them has no luck at first.
+      if (from === 1600 && asked.filter((r) => r === range).length === 1)
+        throw new TypeError('offline');
+      return host(from, to + 1);
+    });
+    const get = () =>
+      fetchCached(url, 'c', undefined, undefined, { size: 5000, parts, first: 3, piece: 1500 });
+    const got = await get();
+    const came = await Promise.all(got.parts ?? []);
+    expect(came).toEqual(parts.map(([a, b]) => body.subarray(a, b)));
+    expect(got.bytes).toEqual(body);
+    // Four at a time, and then where the first ones were sent, but for what failed there. The
+    // last part once the first three are in.
+    const order = [0, 3000, 4500, 100, 1600, 1600, 2000];
+    expect(asked).toEqual(order.map((n) => expect.stringContaining(`=${n}-`)));
+    const far = 'https://far.test/a';
+    expect(hosts).toEqual([url, url, url, url, far, url, far]);
+
+    const whole = () => new Response(body, { headers: { 'content-length': '5000' } });
+    const other = () =>
+      new Response(body.slice(0, 100), {
+        status: 206,
+        headers: { 'content-range': 'bytes 0-99/7' },
+      });
+    for (const first of [whole, other]) {
+      asked = [];
+      hosts = [];
+      host = () => (asked.at(-1) === 'all' ? whole() : first());
+      const all = await get();
+      expect(all.parts).toBeUndefined();
+      expect(all.bytes).toEqual(body);
+      // No more than the first four are asked for in vain.
+      expect(asked.slice(0, 5).indexOf('all')).toBe(4);
+      expect(asked).toHaveLength(5);
+    }
+    store.finish();
   });
 
   it('goes on from where the connection dropped, and gives up in the end', async () => {

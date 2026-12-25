@@ -215,7 +215,7 @@ attach(video, {
 ```
 
 The engine is SubBot, whisper.cpp built to WebAssembly and run in workers. The first
-line is on screen within a second or two of the click with the models already cached:
+line is on screen about a second after the click with the models already cached:
 the phrase at the playhead goes through the small model first, then the engine works
 ahead of the viewer as fast as it can. Once it is half a minute ahead a second tier
 downloads a bigger model and re-does every window with it, nearest the playhead first
@@ -408,19 +408,19 @@ right when nine lines in ten are within half a second:
 
 | The file                         | Right before | Right after | Wrong, though it was sure |
 | -------------------------------- | ------------ | ----------- | ------------------------- |
-| as found                         | 93%          | 96%         | 0.5%                      |
-| seconds or minutes off           | 0%           | 97%         | 1%                        |
+| as found                         | 93%          | 96%         | 0%                        |
+| seconds or minutes off           | 0%           | 98%         | 1%                        |
 | at another speed                 | 0%           | 99%         | 0%                        |
-| with a scene cut or added        | 0%           | 86%         | 6%                        |
+| with a scene cut or added        | 0%           | 88%         | 7%                        |
 | any of these, with a `reference` | 40%          | 97%         | 1%                        |
 
-Of the 14 files with a cut that are not right, 8 were left as they came and 6 are right for a
-part of the film. In the other 85 the exact place of the cut stays open: of a thousand lines
+Of the 12 files with a cut that are not right, 5 were left as they came and 7 are right for a
+part of the film. In the other 87 the exact place of the cut stays open: of a thousand lines
 about 5 beside it are off, or taken out though somebody says them, and 20 in one file out of
-ten. Of 98 files of another film 4 were moved, and with a `reference` none.
+ten. Of 98 files of another film 3 were moved, and with a `reference` none.
 
-The first time costs 1.3 MB (the engine, and a voice detector of 0.9 MB from HuggingFace),
-which the browser keeps and which [transcription](#transcription) uses too. The sound is
+The first time costs 0.9 MB (the engine and its voice detector), which the browser keeps
+and which [transcription](#transcription) uses too. The sound is
 small where a stream has it apart from the picture, under 1 MB. In a plain file and in
 MPEG-TS the picture between comes along, so 50 s of sound cost 50 s of the film. The tab
 takes up to 250 MB more memory for the seconds it runs.

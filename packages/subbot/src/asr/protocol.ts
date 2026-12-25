@@ -28,32 +28,43 @@ export type ToAsr =
       wasmUrl: string;
       /** Null: only the voice detector is wanted. */
       modelUrl: string | null;
-      vadUrl: string | null;
       cacheName: string;
       /** Load the model now. Else the engine alone comes up, and `load` brings the model later. */
       load: boolean;
     }
   | { type: 'load' }
+  /** The window that `transcribe` is about to bring: listened to while the model comes in. */
+  | { type: 'hear'; pcm: Int16Array; t0: number; audioCtx: number }
   | { type: 'transcribe'; id: number; pcm: Int16Array; t0: number; opts: AsrOptions }
-  | { type: 'vad'; id: number; pcm: Int16Array; t0: number }
-  | { type: 'detect'; id: number; pcm: Int16Array };
+  /** Nobody waits for that one any more. It is answered by the error `aborted`, if in time. */
+  | { type: 'cancel'; id: number }
+  | { type: 'vad'; id: number; pcm: Int16Array; t0: number };
 
 export type FromAsr =
-  | { type: 'progress'; what: 'wasm' | 'model' | 'vad'; loaded: number; total: number }
+  | { type: 'progress'; what: 'wasm' | 'model'; loaded: number; total: number }
   /** `vad` is answered from here on, with the model still on its way. */
   | { type: 'listening' }
+  /** And `transcribe`, with the commonest words alone: enough for most of what English says. */
+  | { type: 'early' }
   | { type: 'ready' }
   /** Whether the models are in the cache too: a worker started after this one finds them there. */
   | { type: 'stored'; kept: boolean }
-  | { type: 'segment'; id: number; segment: Segment }
   /**
    * `cut`: the model went past `maxChars` or had no room for more, and its last whole line
-   * ends there. At the start of the window when there is none.
+   * ends there. At the start of the window when there is none. `early`: words were still to
+   * come, and one of those may have been said.
    */
-  | { type: 'done'; id: number; segments: Segment[]; lang: string; ms: number; cut?: number }
+  | {
+      type: 'done';
+      id: number;
+      segments: Segment[];
+      lang: string;
+      ms: number;
+      cut?: number;
+      early?: boolean;
+    }
   /** Where the voice detector heard speech, in file time. Null without one. */
-  | { type: 'spans'; id: number; spans: Array<[number, number]> | null }
-  | { type: 'lang'; id: number; lang: string; p: number }
+  | { type: 'spans'; id: number; spans: Array<[number, number]> }
   | { type: 'error'; id?: number; message: string; code?: string };
 
 /** How the audio worker is told where the bytes are. */

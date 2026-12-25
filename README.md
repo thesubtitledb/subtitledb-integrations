@@ -238,7 +238,7 @@ package adds its own settings menu and also exports `attachSubtitleDb(art, optio
 The engine behind `transcribe`: `runTranscription`, the contract core calls on a
 synthetic select, and the parts it is made of. `Subbot` runs one transcription: the
 audio worker reads the element's source or the player's manifest, the ASR workers run
-whisper.cpp, the scheduler (`nextLive`, `nextQuality`, `Intervals`) decides which
+whisper.cpp, the scheduler (`nextWindow`, `phrase`, `Intervals`) decides which
 window is next, `CueStore` and `segmentsToCues` turn segments into lines, and
 `TrackRenderer` draws them through the element's own text track. `planFor` works out
 where the bytes are for a given element and player. `MODELS`, `modelUrl` and

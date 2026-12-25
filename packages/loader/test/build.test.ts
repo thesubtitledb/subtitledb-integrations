@@ -138,6 +138,9 @@ describe('every chunk the loader can ask for exists', () => {
       expect(iife).toContain(file);
       expect(esm).toContain(file);
     }
+    // What the worker asks for by its place next to them.
+    const engines = ['subbot.wasm', 'subbot-bytes.wasm', 'subbot-relaxed.wasm', 'subbot-vad.bin'];
+    expect(files).toEqual(expect.arrayContaining(engines));
   });
 
   it('and the debugger chunk carries none of the others: a key costs its own bytes only', async () => {
