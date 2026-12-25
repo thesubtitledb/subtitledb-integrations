@@ -320,13 +320,13 @@ describe('the live tier', () => {
           truth: lines(150),
           duration: 150,
           listenMs: 5,
-          msPerSec: { 'tiny-q8_0': 1, 'base-q8_0': 40 },
+          msPerSec: { 'tiny-q8_0': 1, parakeet: 40 },
         },
         { quality: 'balanced' },
       );
       let most = 0;
       const tick = setInterval(() => {
-        const at = log.windows.filter((w) => w.model === 'base-q8_0' && !w.done);
+        const at = log.windows.filter((w) => w.model === 'parakeet' && !w.done);
         most = Math.max(most, at.length);
       }, 1);
       await settle(run);
@@ -337,7 +337,7 @@ describe('the live tier', () => {
 
   it('keeps to the playhead while the quality tier works on the same seconds', async () => {
     const { run, log } = start(
-      { truth: lines(60), duration: 60, msPerSec: { 'tiny-q8_0': 5, 'base-q8_0': 50 } },
+      { truth: lines(60), duration: 60, msPerSec: { 'tiny-q8_0': 5, parakeet: 50 } },
       { quality: 'balanced' },
     );
     await settle(run);
@@ -417,12 +417,12 @@ describe('the live tier', () => {
 
   it('leaves the network and the cores to the live tier until that has a lead', async () => {
     const { run, log } = start(
-      { truth: lines(100), duration: 100, suffix: { 'base-q8_0': ' better' } },
+      { truth: lines(100), duration: 100, suffix: { parakeet: ' better' } },
       { quality: 'balanced' },
       20,
     );
     await settle(run);
-    const first = log.windows.findIndex((w) => w.model === 'base-q8_0');
+    const first = log.windows.findIndex((w) => w.model === 'parakeet');
     const lead = Math.max(...log.windows.slice(0, first).map((w) => w.t1)) - 20;
     expect(lead).toBeGreaterThan(POOL_LEAD - 1);
     // And then starts with what the viewer sees next.
@@ -540,14 +540,14 @@ describe('the whole file', () => {
     const notice = vi.spyOn(TrackRenderer.prototype, 'status');
     const truth = lines(30);
     const { run, log, states } = start(
-      { truth, duration: 30, suffix: { 'tiny-q8_0': ' [live]', 'base-q8_0': ' [quality]' } },
+      { truth, duration: 30, suffix: { 'tiny-q8_0': ' [live]', parakeet: ' [quality]' } },
       { quality: 'balanced' },
     );
     const { text } = await settle(run);
     expect(text).toContain('[quality]');
     expect(text).not.toContain('[live]');
     const models = new Set(log.windows.map((w) => w.model));
-    expect(models).toEqual(new Set(['tiny-q8_0', 'base-q8_0']));
+    expect(models).toEqual(new Set(['tiny-q8_0', 'parakeet']));
     // Where each has been, for a page that shows it.
     const live = states.flatMap((s) => (s.state === 'live' ? [s] : []));
     const sum = (at: Array<[number, number]> = []) => at.reduce((n, [a, b]) => n + b - a, 0);
@@ -567,14 +567,28 @@ describe('the whole file', () => {
     expect(log.windows[0]?.model).toBe('tiny-q8_0');
   });
 
+  it.each([
+    ['en', 'parakeet'],
+    ['de', 'base-q8_0'],
+  ])('is re-done in the language it is in, %s, by %s and no other', async (lang, bigger) => {
+    // One line from the playhead on, which is not enough to know the language by.
+    const truth = lines(60).map((l) => ({ ...l, text: `${l.text}, twenty two` }));
+    const { run, log } = start({ truth, duration: 60, lang }, { quality: 'balanced' }, 55);
+    const { text } = await settle(run);
+    // Digits are written for English words alone.
+    expect(text).toContain(lang === 'en' ? 'line at 2.5, 22' : 'line at 2.5, twenty two');
+    expect(new Set(log.windows.map((w) => w.model))).toEqual(new Set(['tiny-q8_0', bigger]));
+    expect(log.spawned).toBe(4);
+  });
+
   it('keeps the live lines where the bigger model gets lost', async () => {
     const truth = lines(60);
     const { run } = start(
       {
         truth,
         duration: 60,
-        suffix: { 'base-q8_0': ' better' },
-        bad: (model, t0, t1) => model === 'base-q8_0' && t0 < 40 && t1 > 20 && 'lost',
+        suffix: { parakeet: ' better' },
+        bad: (model, t0, t1) => model === 'parakeet' && t0 < 40 && t1 > 20 && 'lost',
       },
       { quality: 'balanced' },
     );
@@ -586,11 +600,11 @@ describe('the whole file', () => {
 
   it('lets the audio worker drop what the last tier has done, and nothing sooner', async () => {
     const { run, log } = start(
-      { truth: lines(90), duration: 90, msPerSec: { 'tiny-q8_0': 1, 'base-q8_0': 3 } },
+      { truth: lines(90), duration: 90, msPerSec: { 'tiny-q8_0': 1, parakeet: 3 } },
       { quality: 'balanced' },
     );
     await settle(run);
-    const better = log.windows.filter((w) => w.model === 'base-q8_0');
+    const better = log.windows.filter((w) => w.model === 'parakeet');
     expect(log.keeps.length).toBeGreaterThanOrEqual(better.length);
     // After its first window the audio past that is still there for the rest of them.
     expect(log.keeps[0]?.at(-1)?.[1]).toBeGreaterThanOrEqual(90);
@@ -639,7 +653,7 @@ describe('trouble on the way', () => {
     const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const truth = lines(80);
     const { run, states, log } = start(
-      { truth, duration: 80, ...trouble },
+      { truth, duration: 80, lang: 'de', ...trouble },
       { quality: 'balanced' },
       30,
     );
@@ -652,22 +666,39 @@ describe('trouble on the way', () => {
     told.mockRestore();
   });
 
+  it.each<[string, Partial<FakeOptions>]>([
+    ['cannot be had', { noModel: 'parakeet' }],
+    ['fails on every window', { bad: (model) => model === 'parakeet' && 'fails' }],
+  ])('does English with the model for all languages when its own %s', async (_why, trouble) => {
+    const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { run, log } = start(
+      { truth: lines(80), duration: 80, suffix: { 'base-q8_0': ' better' }, ...trouble },
+      { quality: 'balanced' },
+    );
+    const { text } = await settle(run);
+    expect(text.match(/line at .* better\n/g)).toHaveLength(lines(80).length);
+    expect(told).toHaveBeenCalledOnce();
+    expect(log.terminated).toBe(log.spawned);
+    told.mockRestore();
+  });
+
   it('goes on without a bigger model that fails on every window', async () => {
     const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const truth = lines(80);
     const { run, states } = start(
-      { truth, duration: 80, bad: (model) => model === 'base-q8_0' && 'fails' },
+      { truth, duration: 80, bad: (model) => model !== 'tiny-q8_0' && 'fails' },
       { quality: 'balanced' },
     );
     const { text } = await settle(run);
     for (const l of truth) expect(text).toContain(l.text);
     expect(states.at(-1)?.state).toBe('complete');
-    expect(told).toHaveBeenCalledOnce();
+    // Of each of the two.
+    expect(told).toHaveBeenCalledTimes(2);
     told.mockRestore();
   });
 
   it('downloads the bigger model once, for as many workers as there are', async () => {
-    const fake = { truth: lines(60), duration: 60, msPerSec: { 'base-q8_0': 12 } };
+    const fake = { truth: lines(60), duration: 60, msPerSec: { parakeet: 12 } };
     const kept = start(fake, { quality: 'balanced' });
     const lost = start({ ...fake, noStore: true }, { quality: 'balanced' });
     await settle(Promise.all([kept.run, lost.run]));
@@ -729,7 +760,7 @@ describe('any film', () => {
         t = t1 + (rnd() < 0.3 ? 2 + 12 * rnd() : 0.1 + rnd());
       }
       const at = duration * rnd();
-      const msPerSec = { 'tiny-q8_0': 1 + 12 * rnd(), 'base-q8_0': 1 + 12 * rnd() };
+      const msPerSec = { 'tiny-q8_0': 1 + 12 * rnd(), parakeet: 1 + 12 * rnd() };
       const quality = i % 3 ? 'balanced' : 'fast';
       const { log, media, run } = start({ truth, duration, msPerSec }, { quality }, at);
       const moving =
@@ -742,7 +773,7 @@ describe('any film', () => {
       if (moving) clearInterval(moving);
       const heard = new Intervals(SEAM);
       for (const w of log.windows)
-        if (w.done && w.model === (i % 3 ? 'base-q8_0' : 'tiny-q8_0')) heard.add(w.t0, w.t1);
+        if (w.done && (i % 3 === 0 || w.model !== 'tiny-q8_0')) heard.add(w.t0, w.t1);
       for (const l of truth) {
         if (l.t1 - l.t0 > 2 * SEAM) expect(heard.has(l.t0 + SEAM, l.t1 - SEAM)).toBe(true);
         // The stand-in says a line only to who hears its start.
@@ -1058,6 +1089,19 @@ describe('failure', () => {
       // Nothing of what was heard of the first one, nor of what was on its way.
       expect(text).not.toContain('line');
       expect(again).not.toHaveBeenCalled();
+    });
+
+    it('has the bigger model for its language do it', async () => {
+      const { hls, log, run } = film(
+        { msPerSec: { parakeet: 100 }, suffix: { 'base-q8_0': ' better' } },
+        { config: config({ quality: 'balanced' }) },
+      );
+      await until(() => log.windows.some((w) => w.model === 'parakeet'));
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(text.match(/línea a .* better\n/g)).toHaveLength(lines(120).length);
+      expect(text).not.toContain('line');
+      expect(log.terminated).toBe(log.spawned);
     });
 
     it('does so too while a window of the old one is being read', async () => {

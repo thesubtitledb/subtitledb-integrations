@@ -238,13 +238,13 @@ package adds its own settings menu and also exports `attachSubtitleDb(art, optio
 The engine behind `transcribe`: `runTranscription`, the contract core calls on a
 synthetic select, and the parts it is made of. `Subbot` runs one transcription: the
 audio worker reads the element's source or the player's manifest, the ASR workers run
-whisper.cpp, the scheduler (`nextWindow`, `phrase`, `Intervals`) decides which
-window is next, `CueStore` and `segmentsToCues` turn segments into lines, and
-`TrackRenderer` draws them through the element's own text track. `planFor` works out
-where the bytes are for a given element and player. `MODELS`, `modelUrl` and
-`audioCtxFor` describe the models. The worker entry is `@subtitledb/subbot/worker`;
-the whisper.cpp build it instantiates is in `wasm/dist`, built by `wasm/build.sh`
-from a pinned whisper.cpp with Emscripten, and committed.
+whisper.cpp, or Parakeet for English, the scheduler (`nextWindow`, `phrase`,
+`Intervals`) decides which window is next, `CueStore` and `segmentsToCues` turn segments
+into lines, and `TrackRenderer` draws them through the element's own text track.
+`planFor` works out where the bytes are for a given element and player. `MODELS`,
+`modelUrl` and `audioCtxFor` describe the models. The worker entry is `@subtitledb/subbot/worker`;
+the engine it instantiates is in `wasm/dist`, built by `wasm/build.sh` with Emscripten
+from a pinned whisper.cpp and the C next to it, and committed.
 
 ### @subtitledb/autosync
 

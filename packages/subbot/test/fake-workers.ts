@@ -72,6 +72,7 @@ export interface FakeOptions {
   readMs?: (t0: number) => number;
   /** Milliseconds the voice detector takes for a window. */
   listenMs?: number;
+  /** English, and Spanish on the other soundtracks, when nothing is said here. */
   lang?: string;
   /** The language each window in turn comes back in; `lang` after the list. */
   langs?: string[];
@@ -141,7 +142,8 @@ class FakeWorker implements WorkerLike {
     if (m.type === 'init') {
       this.role = m.role;
       if (m.role === 'asr') {
-        this.model = /ggml-(.+)\.bin/.exec(m.modelUrl ?? '')?.[1] ?? m.modelUrl ?? '';
+        this.model =
+          /(?<=ggml-).+(?=\.bin)|parakeet/.exec(m.modelUrl ?? '')?.[0] ?? m.modelUrl ?? '';
         if (this.o.asrError) {
           this.reply({ type: 'progress', what: 'wasm', loaded: 0, total: 1 }, 1);
           this.reply({ type: 'error', message: this.o.asrError }, 2);
@@ -245,7 +247,8 @@ class FakeWorker implements WorkerLike {
           p: 0.9,
         }));
       const ms = len * (this.o.msPerSec?.[this.model] ?? 10);
-      const lang = this.o.langs?.[this.windows++] ?? this.o.lang ?? 'en';
+      const heard = m.pcm[0] === 1000 ? 'en' : 'es';
+      const lang = this.o.langs?.[this.windows++] ?? this.o.lang ?? heard;
       const more = { ...(cut ? { cut } : {}), ...(early ? { early } : {}) };
       const answer = setTimeout(() => {
         this.writing = null;

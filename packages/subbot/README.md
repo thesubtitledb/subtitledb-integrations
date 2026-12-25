@@ -87,10 +87,11 @@ The quality pool, up to three workers with the bigger model, re-does every windo
 fifteen second pieces, nearest the playhead first and then from the start of the
 file. Its cues replace the live ones. The pool, its download included, starts once the
 live tier is thirty seconds ahead, so it never competes with it for the network or the
-cores, and it is empty on a small machine. The first of its workers downloads the model
+cores, and once that has found out the language: English has a bigger model of its own.
+It is empty on a small machine. The first of its workers downloads the model
 and the others take it from the Cache API; where nothing can be kept there is only the
-first. When the bigger model cannot be had, or fails for good, the live tier does the
-whole file.
+first. When the English model cannot be had, or fails for good, the one for all languages
+takes over, and when that one fails the live tier does the whole file.
 
 The scheduler (`src/schedule.ts`) is a set of intervals per tier and two functions:
 `nextWindow` answers the next stretch to read, `phrase` where to cut it. The voice
@@ -121,6 +122,13 @@ time. One that runs out of room, as Whisper's 224 tokens are for fast talk in Be
 Burmese, says where, and the next window starts there. A window with speech in it and no
 line to show for it is heard again in two halves.
 
+The English model writes when each word begins and ends, and no lines: a new one starts
+after a pause of a second, and too long ones are cut as Whisper's are. It writes numbers in
+words, so an English line has those from eleven on put in digits, as subtitles do
+(`src/numbers.ts`). A window it is less than 70% sure of, taken over all its tokens, keeps
+the lines of the live tier. That is how it tells other languages: 70 of 72 windows of a
+German and a Spanish film are such, and 13 of 231 of seven English ones.
+
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and
 turns the native track off gets an overlay. When every second is covered the run
@@ -143,17 +151,27 @@ download of the film.
 
 ## Models
 
-q8_0 on purpose: on single-thread WebAssembly it is the fastest quantisation measured
-(a second of talk takes tiny 0.05 s and base 0.1 s on one core of a PC without AVX, and a
-quarter of that on a new one) and within a point of f16 on accuracy. By default the models
-come from the whisper.cpp mirror on HuggingFace and are kept in the Cache API; `models`
-points at a self-hosted copy.
+| quality    | live              | behind              | behind, for English |
+| ---------- | ----------------- | ------------------- | ------------------- |
+| `fast`     | tiny-q8_0 (43 MB) | none                | none                |
+| `balanced` | tiny-q8_0         | base-q8_0 (82 MB)   | Parakeet (90 MB)    |
+| `best`     | base-q8_0         | small-q8_0 (264 MB) | Parakeet            |
 
-| quality    | live              | behind              |
-| ---------- | ----------------- | ------------------- |
-| `fast`     | tiny-q8_0 (43 MB) | none                |
-| `balanced` | tiny-q8_0         | base-q8_0 (82 MB)   |
-| `best`     | base-q8_0         | small-q8_0 (264 MB) |
+Whisper's are q8_0 on purpose: on single-thread WebAssembly it is the fastest quantisation
+measured (a second of talk takes tiny 0.05 s and base 0.1 s on one core of a PC without
+AVX, and a quarter of that on a new one) and within a point of f16 on accuracy.
+
+Parakeet is [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by
+NVIDIA, in the [smaller file](https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf)
+that Handy Computer made of it. Both are licensed under
+[CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). It knows English alone. Seven
+films done whole in Chrome have 7.5% of their words wrong with it and 8.9% with base, in
+0.7 of the time, and the tab takes 720 MB at its peak and not 880. Lines begin as near to a
+person's with either, three in four within half a second. A second of talk takes it 0.6 of
+what it takes base, and a sixth of what it takes small, which is no better in English.
+
+By default the models come from HuggingFace and are kept in the Cache API. `models` points at
+a directory of your own with the same files in it; without Parakeet's there, base does English.
 
 ## The WebAssembly build
 
@@ -165,9 +183,8 @@ are three engines, which differ in how they multiply, and `src/asr/engine.ts` pi
 the binding: load a model, whole or in parts, load the voice detector, transcribe a float
 buffer with the options that matter here (trimmed encoder context, greedy, no fallbacks, a
 limit on what is written). The model is read straight off the JavaScript array, so a cached
-one is in memory in under a hundred milliseconds. An engine takes 170 MB with the small
-model in it and 290 MB with the base model. The built files are committed because CI has no
-Emscripten.
+one is in memory in a tenth of a second. The engine's memory is 133 MB with tiny or Parakeet
+in it and 235 MB with base. The built files are committed because CI has no Emscripten.
 
 A window rests every 10 ms where the browser has JavaScript Promise Integration (Chrome
 137, Firefox 153, Safari 27; `wasm/rest.js`). The worker sees to its messages then: a model
@@ -179,13 +196,15 @@ Most of it is work a short window does not need: thirty seconds encoded to detec
 language, the same window encoded twice, positions padded to the next 256, logits for
 tokens nobody samples.
 
-`wasm/kernels.c` holds the matrix products, the attention and the convolutions, which are
-nine tenths of a window, in whole numbers. ggml's WebAssembly code takes one row by one
-column at a time; here the weights are laid out once, as the model is read, for eight rows
-by four columns. `wasm/vad.c` is the voice detector, Silero's network (6.2, MIT) written out;
-`wasm/silero.mjs` makes its weights, `subbot-vad.bin`, from the file in whisper.cpp.
-`kernels.test.c` checks both against the same sums worked out one element at a time, and
-`build.sh` runs it with every build before it links.
+`wasm/multiply.h` holds the matrix products and the attention in whole numbers, and
+`wasm/kernels.c` what Whisper calls of them and its convolutions: nine tenths of a window.
+ggml's WebAssembly code takes one row by one column at a time; here the weights are laid out
+once, as the model is read, for eight rows by four columns. `wasm/parakeet.c` is Parakeet
+written out on the same products, with nothing else in between. `wasm/vad.c` is the voice
+detector, Silero's network (6.2, MIT) written out; `wasm/silero.mjs` makes its weights,
+`subbot-vad.bin`, from the file in whisper.cpp. `kernels.test.c` and `parakeet.test.c` check
+all of them against the same sums worked out one element at a time, and `build.sh` runs both
+with every build before it links.
 
 ## Tests
 

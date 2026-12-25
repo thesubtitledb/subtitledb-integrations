@@ -125,7 +125,7 @@ export interface TranscribeOptions {
    * audio and playback keeps its own URL. Defaults to the element's `currentSrc`.
    */
   source?: string;
-  /** Where the models are fetched from. Default: the whisper.cpp mirror on HuggingFace. */
+  /** Where the models are fetched from, a directory with their files. Default: HuggingFace. */
   models?: string;
   /**
    * The small pill on the video: what SubBot is doing, with a progress ring and the

@@ -80,25 +80,6 @@ bool subbot_vad_load(const uint8_t *file, size_t size) {
   return found == N_PARTS;
 }
 
-// The spectrum of `n` values, `step` apart in `x`, of four frames at a time: up to the
-// middle, the real and the imaginary part of each. What `out` has room for behind it is used.
-static void fft(const v128_t *x, int n, int step, v128_t *out) {
-  if (n == 1) {
-    out[0] = *x, out[1] = wasm_f32x4_const_splat(0);
-    return;
-  }
-  v128_t *a = out + n + 2, *b = a + n / 2 + 2;
-  fft(x, n / 2, 2 * step, a);
-  fft(x + step, n / 2, 2 * step, b);
-  for (int k = 0; k <= n / 4; k++) {
-    const v128_t c = wasm_f32x4_splat(g_cos[k * step]), s = wasm_f32x4_splat(g_sin[k * step]);
-    const v128_t re = wasm_f32x4_add(wasm_f32x4_mul(b[2 * k], c), wasm_f32x4_mul(b[2 * k + 1], s));
-    const v128_t im = wasm_f32x4_sub(wasm_f32x4_mul(b[2 * k + 1], c), wasm_f32x4_mul(b[2 * k], s));
-    out[n - 2 * k] = wasm_f32x4_sub(a[2 * k], re), out[n - 2 * k + 1] = wasm_f32x4_sub(im, a[2 * k + 1]);
-    out[2 * k] = wasm_f32x4_add(a[2 * k], re), out[2 * k + 1] = wasm_f32x4_add(a[2 * k + 1], im);
-  }
-}
-
 // All `out` sums over the inputs `from` to `to` of `in`, each started from its value in `b`.
 static __attribute__((noinline)) void sums(const float *w, const float *b, int in, int out, const float *x, int from, int to, float *y) {
   for (int r = 0; r < out; r += SIDE, w += in * SIDE) {
@@ -133,7 +114,7 @@ void subbot_vad(const float *pcm, int n, float *likely) {
     for (int i = 0; i < HOP / 2; i++) x[i] = x[HOP - i], x[HOP + PIECE - 1 - i] = x[PIECE - 1 + i];
     for (int i = 0; i < FRAME; i++)
       in[i] = wasm_f32x4_mul(wasm_f32x4_splat(g_window[i]), wasm_f32x4_make(x[i], x[i + HOP], x[i + 2 * HOP], x[i + 3 * HOP]));
-    fft(in, FRAME, 1, out);
+    fft(in, FRAME, 1, g_cos, g_sin, out);
     for (int k = 0; k < BINS; k++) {
       float f[4];
       wasm_v128_store(f, wasm_f32x4_sqrt(wasm_f32x4_add(wasm_f32x4_mul(out[2 * k], out[2 * k]), wasm_f32x4_mul(out[2 * k + 1], out[2 * k + 1]))));

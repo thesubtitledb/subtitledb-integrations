@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds packages/subbot/wasm/dist from whisper.cpp at a pinned commit: subbot.js, the three
 # engines it runs, subbot.wasm, subbot-bytes.wasm and subbot-relaxed.wasm, which differ in
-# how they multiply (kernels.c), and subbot-vad.bin, the voice detector's weights. engine.ts
+# how they multiply (multiply.h), and subbot-vad.bin, the voice detector's weights. engine.ts
 # picks the engine.
 #
 # Needs emsdk on PATH (emcc, em++, emcmake; the build in dist is from 7.0.5), cmake and
@@ -39,10 +39,12 @@ fi
 git -C "$src" checkout -q -f "$PIN"
 git -C "$src" apply "$here/whisper.patch"
 
+# ggml's errors name the file they are in: from its own folder on, not this machine's.
+files="-ffile-prefix-map=$src/="
 # ggml sets 74 MB aside in each of five schedulers for tensors copied between processors.
 # There is one processor. Its own way of laying weights out (REPACK) would undo ours.
-emcmake cmake -S "$src" -B "$bld" -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_CXX_FLAGS=-DGGML_SCHED_MAX_SPLIT_INPUTS=1 -DGGML_CPU_REPACK=OFF \
+emcmake cmake -S "$src" -B "$bld" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$files" \
+  -DCMAKE_CXX_FLAGS="$files -DGGML_SCHED_MAX_SPLIT_INPUTS=1" -DGGML_CPU_REPACK=OFF \
   -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_TESTS=OFF \
   -DWHISPER_BUILD_SERVER=OFF -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DWHISPER_WASM_SINGLE_FILE=OFF \
   -DGGML_WASM_SINGLE_FILE=OFF >/dev/null
@@ -51,11 +53,14 @@ libs=$(find "$bld" -name '*.a' | sort)
 
 # The tests run in node with every build, the relaxed one as ARM and as x86 multiply: what
 # this machine does is one of the two or neither.
-ours=(emcc -msimd128 -std=c17 -I"$src/ggml/include" -I"$src/ggml/src" -I"$src/ggml/src/ggml-cpu")
+ours=(emcc -msimd128 -std=c17 "$files" -I"$src/ggml/include" -I"$src/ggml/src" -I"$src/ggml/src/ggml-cpu")
 for how in "" -DBYTES "-mrelaxed-simd -DEMULATE=0" "-mrelaxed-simd -DEMULATE=0x80"; do
   # shellcheck disable=SC2086
   "${ours[@]}" -O2 $how "$here"/{kernels.c,vad.c,kernels.test.c} -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1 -o "$bld/kernels.test.js"
   node --no-liftoff "$bld/kernels.test.js"
+  # shellcheck disable=SC2086
+  "${ours[@]}" -O2 $how "$here"/{kernels.c,parakeet.test.c} -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB -o "$bld/parakeet.test.js"
+  node --no-liftoff "$bld/parakeet.test.js"
 done
 
 mkdir -p "$out"
@@ -65,10 +70,10 @@ mkdir -p "$out"
 build() { # <name of the engine> [flag]
   local to="$bld/$1"
   mkdir -p "$to"
-  for f in kernels vad; do "${ours[@]}" -O3 ${2:+"$2"} -c "$here/$f.c" -o "$to/$f.o"; done
+  for f in kernels parakeet vad; do "${ours[@]}" -O3 ${2:+"$2"} -c "$here/$f.c" -o "$to/$f.o"; done
   # shellcheck disable=SC2086
-  em++ -O3 -msimd128 -std=c++17 \
-    "$here/subbot.cpp" "$to/kernels.o" "$to/vad.o" \
+  em++ -O3 -msimd128 -std=c++17 "$files" \
+    "$here/subbot.cpp" "$to"/{kernels,parakeet,vad}.o \
     -I"$src/include" -I"$src/ggml/include" -I"$src/examples" $libs \
     --bind --js-library "$here/rest.js" \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createSubbot -sENVIRONMENT=worker \

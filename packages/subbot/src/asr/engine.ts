@@ -2,7 +2,7 @@
 const DOT = 'AGFzbQEAAAABBwFgAn9/AX8DAgEABwUBAWQAAAoWARQAIAD9DyAB/Q9BAP0R/ZMC/RsACw==';
 
 /**
- * Which build of the engine a browser gets; what is in each is in `wasm/kernels.c`. That
+ * Which build of the engine a browser gets; what is in each is in `wasm/multiply.h`. That
  * dot product is one instruction on newer processors, and a browser may read its second
  * factor as signed or as unsigned. The engine works with either, as long as no sum is cut
  * short, which is what older x86 processors do.

@@ -11,6 +11,7 @@
 #include <emscripten/val.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -38,7 +39,14 @@ extern "C" int subbot_rest(void);
 extern "C" bool subbot_vad_load(const uint8_t *file, size_t size);
 extern "C" void subbot_vad(const float *pcm, int n, float *likely);
 
+// parakeet.c
+extern "C" bool subbot_english_tensor(const char *name, int type, int64_t count, const void *data);
+extern "C" bool subbot_english_ready(void);
+extern "C" int subbot_english(const float *pcm, int n, bool (*stops)(void *));
+extern "C" const float *subbot_english_said(void);
+
 static whisper_context *g_ctx = nullptr;
+static std::vector<std::string> g_english; // the tokens of the model that knows English alone
 static bool g_vad = false; // it is loaded
 static bool g_verbose = false;
 
@@ -112,6 +120,59 @@ static bool stops(void *) {
   return stop;
 }
 
+// The English model's file: what is told of it, of which the tokens are wanted, then where
+// each tensor is, then those.
+static bool load_english(JsLoader &m) {
+  auto number = [&](size_t size) {
+    uint64_t v = 0;
+    js_read(&m, &v, size);
+    return v;
+  };
+  auto text = [&] {
+    std::string s(number(8), 0);
+    js_read(&m, s.data(), s.size());
+    return s;
+  };
+  static const int sizes[] = {1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8};
+  struct Tensor {
+    std::string name;
+    ggml_type type;
+    int64_t count;
+    size_t at;
+  };
+  m.pos = 8;
+  std::vector<Tensor> tensors(number(8));
+  std::vector<std::string> tokens;
+  for (uint64_t left = number(8); left; left--) {
+    const bool wanted = text() == "tokenizer.ggml.tokens";
+    uint64_t type = number(4), n = 1;
+    if (type == 9) type = number(4), n = number(8);
+    for (; n; n--) {
+      if (type != 8) number(sizes[type]);
+      else if (std::string s = text(); wanted) tokens.push_back(s);
+    }
+  }
+  for (Tensor &t : tensors) {
+    t.name = text(), t.count = 1;
+    for (uint64_t n = number(4); n; n--) t.count *= number(8);
+    t.type = ggml_type(number(4)), t.at = number(8);
+  }
+  const size_t start = (m.pos + 31) & ~size_t(31);
+  std::vector<uint8_t> data;
+  for (const Tensor &t : tensors) {
+    data.resize(ggml_row_size(t.type, t.count));
+    m.pos = start + t.at;
+    js_read(&m, data.data(), data.size());
+    if (!subbot_english_tensor(t.name.c_str(), t.type, t.count, data.data())) return false;
+  }
+  if (!subbot_english_ready() || tokens.empty()) return false;
+  tokens[0].clear(); // stands for what it has no letters for
+  for (std::string &t : tokens)
+    if (t.rfind("\u2581", 0) == 0) t.replace(0, 3, " ");
+  g_english = tokens;
+  return true;
+}
+
 static bool load_model(const emscripten::val &bytes, bool flash_attn) {
   quiet_once();
   if (g_ctx) {
@@ -119,6 +180,10 @@ static bool load_model(const emscripten::val &bytes, bool flash_attn) {
     g_ctx = nullptr;
   }
   JsLoader m = js_loader(bytes);
+  char kind[4] = {};
+  js_read(&m, kind, 4);
+  if (!std::memcmp(kind, "GGUF", 4)) return load_english(m);
+  m.pos = 0;
   whisper_model_loader loader{&m, js_read, js_eof, js_close};
   whisper_context_params cp = whisper_context_default_params();
   cp.use_gpu = false;
@@ -140,7 +205,7 @@ static bool load_words(int first, int n, const emscripten::val &bytes) {
   whisper_model_loader loader{&m, js_read, js_eof, js_close};
   return g_ctx && whisper_subbot_words(g_ctx, &loader, first, n);
 }
-static bool whole() { return g_ctx && whisper_subbot_whole(g_ctx); }
+static bool whole() { return !g_english.empty() || (g_ctx && whisper_subbot_whole(g_ctx)); }
 
 static bool load_vad(const emscripten::val &bytes) {
   const std::vector<uint8_t> file = emscripten::convertJSArrayToNumberVector<uint8_t>(bytes);
@@ -208,6 +273,37 @@ static void stop_at(whisper_context *ctx, whisper_state *, const whisper_token_d
   logits[eot] = 0;
 }
 
+// What the English model says of a window. A new line starts after a pause of a second; at the
+// end of a sentence the page cuts for itself. One it is not sure of comes back `cut` at its
+// start, as nothing: 70 of 72 windows in another language are, and 13 of 231 in English films.
+static std::string write_english(const std::vector<float> &pcm, double off) {
+  const double sure = 0.7, pause = 1;
+  const int n = subbot_english(pcm.data(), pcm.size(), stops);
+  if (n < 0) return "{\"error\":\"the window is too long, or was given up\"}";
+  const auto *said = reinterpret_cast<const float(*)[4]>(subbot_english_said());
+  json lines = json::array();
+  double all = 0, line = 0, end = 0;
+  for (int i = 0; i < n; i++) {
+    const std::string &word = g_english[size_t(said[i][0])];
+    double t0 = said[i][1] + off, t1 = said[i][2] + off;
+    // A full stop comes when the next sentence does.
+    if (i && std::ispunct(static_cast<unsigned char>(word[0]))) t0 = t1 = end;
+    if (!i || (word[0] == ' ' && t0 - end > pause)) {
+      lines.push_back({{"t0", t0}, {"text", ""}, {"nsp", 0}, {"tokens", json::array()}});
+      line = 0;
+    }
+    json &s = lines.back();
+    s["tokens"].push_back({{"text", word}, {"t0", t0}, {"t1", t1}, {"p", said[i][3]}});
+    s["text"] = s["text"].get<std::string>() + word;
+    all += std::log(said[i][3]), line += std::log(said[i][3]);
+    s["t1"] = t1, s["p"] = std::exp(line / s["tokens"].size());
+    end = t1;
+  }
+  json out = {{"lang", "en"}, {"segments", lines}};
+  if (n && std::exp(all / n) < sure) out = {{"lang", ""}, {"segments", json::array()}, {"cut", off}};
+  return out.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
 // Transcribe one stretch of 16 kHz mono PCM. Options, all optional:
 //   heard           bool, subbot_hear was given this window last, or it came back with `wait`
 //   language        "en", "auto" (default auto on a multilingual model, and for a language
@@ -233,10 +329,11 @@ static void stop_at(whisper_context *ctx, whisper_state *, const whisper_token_d
 // second its last whole line ends at, or it starts at when there is none. What came after
 // that is left out.
 static std::string write(const std::vector<float> &pcm, json o) {
+  if (o.is_discarded()) o = json::object();
+  if (!g_english.empty()) return write_english(pcm, o.value("time_offset", 0.0));
   if (!g_ctx) return "{\"error\":\"no model\"}";
   // whisper.cpp would answer with the window before.
   if (pcm.empty()) return "{\"lang\":\"\",\"segments\":[]}";
-  if (o.is_discarded()) o = json::object();
 
   int beam = o.value("beam", 0);
   whisper_full_params p = whisper_full_default_params(

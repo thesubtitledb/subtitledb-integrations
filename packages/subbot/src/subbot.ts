@@ -48,6 +48,7 @@ import { quietestAt } from './audio/pcm.js';
 import { RATE } from './audio/resample.js';
 import { CueStore, held, segmentsToCues, type Tier, trimToSpeech } from './cues.js';
 import { SubbotError, UNPLAYABLE } from './errors.js';
+import { digits } from './numbers.js';
 import { type Plan, planFor, sourceOf } from './players.js';
 import { TrackRenderer } from './render.js';
 import {
@@ -108,7 +109,7 @@ interface Config {
 
 /** The models of each tier for a config: an explicit model is one tier, else what `quality` names. */
 export function tiersFor(cfg: Pick<Config, 'model' | 'quality'>): TierModels {
-  if (cfg.model && cfg.model !== 'auto') return { live: cfg.model, quality: null };
+  if (cfg.model && cfg.model !== 'auto') return { live: cfg.model, quality: null, english: null };
   return MODELS[cfg.quality ?? 'balanced'];
 }
 
@@ -261,9 +262,8 @@ export class Subbot {
   private switching: Promise<void> | null = null;
   private live: AsrWorker | null = null;
   private pool: AsrWorker[] = [];
-  private readonly liveModel: string;
-  /** Null without a quality tier, or once it is lost. */
-  private qualityModel: string | null;
+  /** What is lost on the way is null from there on. */
+  private readonly models: TierModels;
   private readonly poolSize: number;
   private language: string | null = null;
   /** The language the last window with speech was heard in, before two agree. */
@@ -302,17 +302,16 @@ export class Subbot {
     this.cfg = req.config as unknown as Config;
     this.signal = req.signal;
     this.spawn = deps.spawn ?? spawnFrom(deps.workerUrl);
-    const tiers = tiersFor(this.cfg);
-    this.liveModel = tiers.live;
+    this.models = { ...tiersFor(this.cfg) };
     // Known before it begins to come in, or the share told would fall back when it does.
-    this.loaded.model = [0, MODEL_BYTES[tiers.live] ?? 0];
+    this.loaded.model = [0, MODEL_BYTES[this.models.live] ?? 0];
     // A machine too small for a pool gets the live tier alone, which then covers the file
     // itself and is what completion waits for.
     const { hardwareConcurrency, deviceMemory } = navigator as {
       deviceMemory?: number;
     } & Navigator;
     this.poolSize = qualityWorkers(hardwareConcurrency || 2, deviceMemory);
-    this.qualityModel = this.poolSize ? tiers.quality : null;
+    if (!this.poolSize) this.models.quality = null;
     const lang = this.cfg.language === 'auto' ? 'und' : this.cfg.language;
     this.renderer = new TrackRenderer(
       this.media,
@@ -473,7 +472,7 @@ export class Subbot {
 
   /** The worker warmed ahead of the click, if it is for this run's live model. */
   private adoptWarm(): AsrWorker | null {
-    const w = takeWarm(this.assets(this.liveModel));
+    const w = takeWarm(this.assets(this.models.live));
     if (!w) return null;
     w.onProgress = (what, l, t) => this.progress(what, l, t);
     w.onFail = (e) => this.fail(e);
@@ -540,7 +539,7 @@ export class Subbot {
       // but done. Terminating is the only way to stop a decode here.
       if (far && live.stored && remaining > RESTART_MS) {
         live.terminate();
-        this.live = this.spawnAsr(this.liveModel, false);
+        this.live = this.spawnAsr(this.models.live, false);
       }
     }
     this.wake();
@@ -636,6 +635,7 @@ export class Subbot {
       this.ahead[tier]?.stop.abort();
       delete this.ahead[tier];
     }
+    for (const w of this.pool.splice(0)) w.terminate();
     for (const list of [this.covered.spans, this.qualityCovered.spans, this.rough]) list.length = 0;
     this.duration = 0;
     this.language = null;
@@ -691,7 +691,7 @@ export class Subbot {
 
   private complete(): boolean {
     if (!this.duration || this.rough.length) return false;
-    const done = this.qualityModel ? this.qualityCovered : this.covered;
+    const done = this.models.quality ? this.qualityCovered : this.covered;
     return finished(done, this.duration);
   }
 
@@ -744,8 +744,9 @@ export class Subbot {
       this.taken(tier, but),
       this.duration,
       { ...plan, size: Math.min(plan.size, 2 * afford + 2) },
-      // With no quality tier the live worker fills the rest of the file itself.
-      tier === 'quality' || !this.qualityModel,
+      // With no quality tier the live worker fills the rest of the file itself. That one waits
+      // for the language, which may take more than there is from the playhead on.
+      tier === 'quality' || !this.models.quality || this.spoken() === 'auto',
     );
     return w && { ...w, afford };
   }
@@ -917,6 +918,7 @@ export class Subbot {
       const lost = r.cut !== undefined && r.cut - at < SEAM;
       const end = r.cut === undefined || lost ? t1 : Math.min(r.cut, t1);
       const cues = trimToSpeech(segmentsToCues(r.segments, tier, at, end, spans), spans);
+      if (r.lang === 'en') for (const c of cues) c.text = digits(c.text);
       if ((lost || !cues.length) && len >= HALVE.size && speech >= HALVE.speech) {
         for (const half of halves(job)) await this.work(worker, half);
         return;
@@ -971,7 +973,7 @@ export class Subbot {
           e = still;
         }
         if (++failed > (this.covered.spans.length ? TRIES : FIRST_TRIES)) {
-          if (tier === 'quality') return this.poolLost(worker, e);
+          if (tier === 'quality') return worker.onFail(e);
           return this.fail(e);
         }
         const wait = Math.min(30_000, 500 * 2 ** failed);
@@ -988,13 +990,13 @@ export class Subbot {
     if (tier === 'quality') this.qualityCovered.add(t0, t1);
     // The audio worker keeps what it read of a stream. What the last tier has done is not
     // read again, but for the edge of the window next to it.
-    const last = this.qualityModel ? this.qualityCovered : this.covered;
-    if (this.duration && (tier === 'quality' || !this.qualityModel))
+    const last = this.models.quality ? this.qualityCovered : this.covered;
+    if (this.duration && (tier === 'quality' || !this.models.quality))
       this.audio?.trim(last.gaps(0, this.duration).map(([a, b]) => [a - 1, b + 1]));
     // A window that was in flight when captions went off is kept, but not reported. Nor is
     // the silence found while the model comes in: what is shown then is the download.
     if (this.paused || !this.live?.up) return;
-    const by = this.qualityModel ? [this.covered, this.qualityCovered] : [this.covered];
+    const by = this.models.quality ? [this.covered, this.qualityCovered] : [this.covered];
     // How far to the complete file: over it once, and again with the larger model.
     if (this.duration) {
       const done = by.reduce((n, one) => n + one.total(), 0) / by.length;
@@ -1009,35 +1011,49 @@ export class Subbot {
     });
   }
 
-  /** The quality tier, once the live one has a lead: it shares the network and the cores. */
+  /**
+   * The quality tier, once the live one has a lead, for it shares the network and the cores,
+   * and has found out the language, which the model depends on. Another soundtrack stops the
+   * workers, and may need another model.
+   */
   private async poolLoop(): Promise<void> {
-    const model = this.qualityModel;
-    if (!model) return;
     const ahead = () => {
       const t = this.media.currentTime;
       // A silent opening is covered before the small model is in, which goes first.
-      return this.live?.up && this.covered.until(t) >= Math.min(t + POOL_LEAD, this.end - 0.5);
+      if (!this.live?.up || this.covered.until(t) < Math.min(t + POOL_LEAD, this.end - 0.5))
+        return false;
+      return this.spoken() !== 'auto' || !(this.inflight.length || this.pick('live'));
     };
-    while (!this.stopped && !ahead()) await this.sleep(250);
-    const loops: Array<Promise<void>> = [];
-    while (!this.stopped && !this.complete() && this.pool.length < this.poolSize) {
-      const w: AsrWorker = this.spawnAsr(model, false, (e) => this.poolLost(w, e));
-      this.pool.push(w);
-      loops.push(this.loop('quality', () => w));
-      // The next one finds the model on this device, once this one has put it there.
-      while (!this.stopped && !w.stored && !w.dead && !this.complete()) await this.sleep(500);
-      if (!w.stored) break;
+    while (this.models.quality && !this.stopped && !this.complete()) {
+      if (!ahead()) {
+        await this.sleep(250);
+        continue;
+      }
+      const model = (this.spoken() === 'en' && this.models.english) || this.models.quality;
+      const loops: Array<Promise<void>> = [];
+      while (!this.stopped && !this.complete() && loops.length < this.poolSize) {
+        const w: AsrWorker = this.spawnAsr(model, false, (e) => this.poolLost(w, e, model));
+        this.pool.push(w);
+        loops.push(this.loop('quality', () => w));
+        // The next one finds the model on this device, once this one has put it there.
+        while (!this.stopped && !w.stored && !w.dead && !this.complete()) await this.sleep(500);
+        if (!w.stored || w.dead) break;
+      }
+      await Promise.all(loops);
     }
-    await Promise.all(loops);
   }
 
-  /** A worker with the bigger model is gone. With the last of them the live tier does the rest. */
-  private poolLost(w: AsrWorker, e: Error): void {
+  /**
+   * A worker with a bigger model is gone. After the last of them that for all languages takes
+   * over from the English one, and after that the live tier does the rest.
+   */
+  private poolLost(w: AsrWorker, e: Error, model: string): void {
     w.terminate();
     this.pool = this.pool.filter((x) => x !== w);
     if (this.stopped || this.pool.length) return;
-    this.qualityModel = null;
-    console.warn('SubBot goes on without the bigger model:', e.message);
+    if (model === this.models.english) this.models.english = null;
+    else this.models.quality = null;
+    console.warn(`SubBot goes on without ${model}:`, e.message);
     this.wake();
   }
 
@@ -1056,7 +1072,7 @@ export class Subbot {
       this.renderer.status('Starting');
       // The model download and the audio open overlap; whichever is slower sets the
       // first cue.
-      const live = this.adoptWarm() ?? this.spawnAsr(this.liveModel, true);
+      const live = this.adoptWarm() ?? this.spawnAsr(this.models.live, true);
       this.live = live;
       this.media.addEventListener('seeking', this.onSeek);
       await this.openAudio();

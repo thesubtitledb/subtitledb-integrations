@@ -5,11 +5,11 @@ import { type BrowserContext, chromium, expect, test } from '@playwright/test';
 
 /**
  * Drives examples/subbot.html: the transcription row selected on a real element in a
- * real browser, with the real worker, the real whisper.cpp build and a real model.
+ * real browser, with the real worker, the real engine and the real models.
  *
- * Serial on one page on purpose. The model is 43 MB from HuggingFace and the Cache
- * API that keeps it is per context, so one context carries it across the four
- * players rather than fetching it four times.
+ * Serial on one page on purpose. The models are 43 and 90 MB from HuggingFace, and 82 for
+ * the one in Spanish. The Cache API that keeps them is per context, so one context carries
+ * them across the players rather than fetching them for each.
  *
  * Two things are proved per player: a cue is on the element's own track within the
  * budget, and the run ends with a complete WebVTT handed to the adapter. The budget
@@ -50,7 +50,7 @@ const CORS = { 'access-control-allow-origin': '*' };
 test.describe.configure({ mode: 'serial', timeout: 300_000 });
 
 let context: BrowserContext;
-/** The Chrome profile: ~400 MB once the models are cached in it, removed after. */
+/** The Chrome profile: ~500 MB once the models are cached in it, removed after. */
 let profile = '';
 let page: import('@playwright/test').Page;
 
@@ -61,6 +61,11 @@ test.beforeAll(async () => {
   profile = await mkdtemp(join(tmpdir(), 'subbot-'));
   context = await chromium.launchPersistentContext(profile, {
     headless: true,
+  });
+  // A GitHub runner has four cores. From five on the bigger model takes part.
+  await context.addInitScript(() => {
+    const cores = Math.max(5, navigator.hardwareConcurrency);
+    Object.defineProperty(navigator, 'hardwareConcurrency', { value: cores });
   });
   // The corpus lookup answers no match unless a test says otherwise, so the runs
   // below transcribe the whole minute whatever the live index holds.
@@ -151,8 +156,13 @@ async function run(player: string, warm: boolean, at?: number, key?: string) {
 }
 
 test('plain video: the first cue within budget, then the whole file', async () => {
-  // Cold: the model is downloaded on this run and cached for the ones after.
+  // Cold: the models are downloaded on this run and cached for the ones after.
   await run('native', false);
+  // The small one, and of the bigger ones that for English alone.
+  const kept = await page.evaluate(async () =>
+    (await (await caches.open('subtitledb-subbot')).keys()).map((r) => r.url.split('/').pop()),
+  );
+  expect(kept).toEqual(['ggml-tiny-q8_0.bin', expect.stringMatching(/^parakeet.*\.gguf$/)]);
 });
 
 test('plain video again, model cached: the budget holds', async () => {

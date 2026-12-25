@@ -214,9 +214,9 @@ attach(video, {
 });
 ```
 
-The engine is SubBot, whisper.cpp built to WebAssembly and run in workers. The first
-line is on screen about a second after the click with the models already cached:
-the phrase at the playhead goes through the small model first, then the engine works
+The engine is SubBot, WebAssembly run in workers: whisper.cpp, and a second one for
+English. The first line is on screen about a second after the click with the models already
+cached: the phrase at the playhead goes through the small model first, then the engine works
 ahead of the viewer as fast as it can. Once it is half a minute ahead a second tier
 downloads a bigger model and re-does every window with it, nearest the playhead first
 and then from the start of the file, and its lines replace the first ones as they land.
@@ -246,13 +246,21 @@ if the corpus has none, the spoken-language file is shown. The pill ends on `Mat
 the handed-over file is that file, and `onState` reports `identified`. Nothing is
 looked up while translating. A lookup spends up to five requests of `maxRequests`.
 
-`quality` picks the models. `fast` is the small model alone: fewest bytes (43 MB) and
-cores. `balanced` adds the base model (82 MB) behind it, on machines with the cores
-and memory for it. `best` runs the base model live and the small model (264 MB)
-behind. `model` names one whisper.cpp model to run alone instead, `tiny.en-q8_0` or
-`base-q8_0` say, or a URL to a ggml file. `models` is the directory they come from;
-the default is the whisper.cpp mirror on HuggingFace, which needs a [wider
-CSP](cdn.md#on-device-transcription-and-auto-sync).
+`quality` picks the models. `fast` is Whisper's tiny model alone: fewest bytes (43 MB) and
+cores. `balanced` adds a bigger one behind it, on machines with the cores and memory for
+it: Parakeet (90 MB) when English is spoken, and else Whisper's base model (82 MB). `best`
+runs the base model live, with Parakeet or else Whisper's small model (264 MB) behind.
+`model` names one whisper.cpp model to run alone instead, `tiny.en-q8_0` or `base-q8_0`
+say, or a URL to a ggml file. `models` is the directory they come from; the default is HuggingFace, which needs
+a [wider CSP](cdn.md#on-device-transcription-and-auto-sync). A directory of your own holds
+`ggml-tiny-q8_0.bin`, `ggml-base-q8_0.bin` and `parakeet-tdt_ctc-110m-Q4_K_M.gguf`; without
+the last one the base model does English too.
+
+Parakeet is NVIDIA's [Parakeet TDT-CTC
+110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), in the [smaller
+file](https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf) that Handy Computer
+made of it, both under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). A page that
+names what it is built with should name it too.
 
 `language` is detected by default, and fixed for the rest of the run once two windows
 that gave lines agree on it. Set it when you know it; `pt-BR` is heard as `pt`, and a

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AsrRole } from '../src/asr/asr-role.js';
-import { layoutOf } from '../src/asr/models.js';
+import { layoutOf, MODELS, modelUrl } from '../src/asr/models.js';
 import type { FromAsr, ToAsr } from '../src/asr/protocol.js';
 
 /** An engine that keeps what it was told, and writes what it is told to. */
@@ -200,6 +200,26 @@ it('sees to its messages in the middle of a window, and gives up one nobody wait
   await send({ type: 'transcribe', id: 2, pcm, t0: 9, opts });
   expect(posted.at(-1)).toMatchObject({ type: 'done', id: 2 });
   expect(engine.told).toEqual([0, 0, 0]);
+});
+
+it('takes the English model in one, from the page or its makers, and keeps it', async () => {
+  const name = MODELS.balanced.english as string;
+  expect(modelUrl(name)).toMatch(/^https:\/\/huggingface\.co\/.+\/resolve\/\w{40}\/[^/]+\.gguf$/);
+  const own = modelUrl(name, 'https://m.test/models');
+  expect(own).toBe(`https://m.test/models/${name}`);
+  const kept: string[] = [];
+  const cache = { match: async () => undefined, put: async (at: string) => kept.push(at) };
+  vi.stubGlobal('caches', { open: async () => cache });
+  vi.stubGlobal('fetch', async (at: string) =>
+    at === own ? new Response('GGUF, and more') : new Response(new Uint8Array(9)),
+  );
+  const wasmUrl = 'https://m.test/subbot.wasm';
+  const said: FromAsr[] = [];
+  role = new AsrRole((m) => said.push(m));
+  send({ type: 'init', modelUrl: own, wasmUrl, cacheName: 'c', load: true });
+  await vi.waitFor(() => expect(said.at(-1)).toEqual({ type: 'stored', kept: true }));
+  expect(engine.calls).toEqual(['model 14']);
+  expect(kept).toEqual([own]);
 });
 
 it('loads a file whose parts are not what they should be like any other', async () => {

@@ -388,7 +388,7 @@ permissive CORS fails by rendering nothing at all rather than by reporting an er
 ### On-device transcription and auto sync
 
 If you turn on `transcribe`, offering the transcription row loads the engine chunk and
-its worker from this CDN, and the whisper.cpp build and the voice detector next to them.
+its worker from this CDN, and the WebAssembly engine and the voice detector next to them.
 Selecting it loads the models from HuggingFace. The workers are created from a blob. That
 needs four more directives, and none of them apply before the row is offered:
 
@@ -400,8 +400,8 @@ connect-src https://cdn.thesubtitledb.org https://huggingface.co https://*.hf.co
 
 `worker-src blob:` lets the engine run off the main thread; the blob imports the
 worker chunk from this CDN, which `script-src` already allows for the loader.
-`'wasm-unsafe-eval'` lets the worker instantiate the whisper.cpp build. `connect-src`
-covers the build (fetched from here) and the models (the HuggingFace hub, which
+`'wasm-unsafe-eval'` lets the worker instantiate the engine. `connect-src`
+covers the engine (fetched from here) and the models (the HuggingFace hub, which
 redirects downloads to `*.hf.co`). This is a deliberate third-party exposure: a visitor
 who runs transcription fetches the model bytes from HuggingFace. Nothing loads from it
 unless transcription is both enabled and selected, and `models` in the `transcribe`

@@ -1,5 +1,5 @@
 /**
- * The ASR role of the worker: one whisper.cpp instance, fed windows, answering
+ * The ASR role of the worker: one engine with one model, fed windows, answering
  * segments.
  *
  * Single-threaded by construction (no SharedArrayBuffer on a page we do not
@@ -19,9 +19,9 @@ import type { AsrOptions, FromAsr, ToAsr } from './protocol.js';
 
 type Post = (m: FromAsr, transfer?: Transferable[]) => void;
 
-/** "lmgg", as every ggml file starts. */
+/** As Whisper's files start, and the English model's. */
 const isModel = (b: Uint8Array): boolean =>
-  b[0] === 0x6c && b[1] === 0x6d && b[2] === 0x67 && b[3] === 0x67;
+  /^(lmgg|GGUF)$/.test(String.fromCharCode(...b.subarray(0, 4)));
 
 /**
  * The table of words goes from the commonest to the rarest, and ends with what is not one:
@@ -221,7 +221,7 @@ export class AsrRole {
       // A file that is not what its size said goes in as any other.
       await Promise.all(model.parts ?? []);
       const load = () => mod.load_model(model.bytes, true) && mod.whole();
-      if (!(await this.after(load))) throw new Error('whisper could not load the model');
+      if (!(await this.after(load))) throw new Error('the engine could not load the model');
     }
     this.has = 'all';
     this.whole();
