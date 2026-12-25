@@ -127,9 +127,10 @@ export function nextWindow(
   behind = false,
 ): Window | null {
   const end = duration || Number.POSITIVE_INFINITY;
+  const until = Math.min(end, playhead + plan.lead);
+  // The second time with the playhead's own: it may cut that into two that are no work.
   const gap =
-    done.gaps(playhead, Math.min(end, playhead + plan.lead)).find(work) ??
-    (behind ? done.gaps(0, playhead).find(work) : undefined);
+    done.gaps(playhead, until).find(work) ?? (behind ? done.gaps(0, until).find(work) : undefined);
   if (!gap) return null;
   const t0 = gap[0] === playhead ? Math.max(done.since(playhead), playhead - BACK) : gap[0];
   const full = gap[0] + plan.size;

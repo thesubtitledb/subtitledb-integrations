@@ -163,11 +163,16 @@ const HALVE = { size: 4, speech: 2 };
 const DOUBT = 45;
 /**
  * Windows in a row are written again in another language when all in all that is so many times
- * likelier than the one they were written in. Those with less speech than this do not count.
+ * likelier than the one they were written in. One with less speech than this counts for less.
  */
 const OTHER = { speech: 3, odds: 500 };
 /** Seconds in English over those in another language before its own model is fetched after all. */
 const GOES_ON = 120;
+/**
+ * Seconds that have to be left for a model to be fetched, or half of a short film. A song under
+ * the credits is not worth that.
+ */
+const WORTH = 300;
 /** Words heard before each corpus lookup; after the last miss the transcription stays. */
 export const IDENTIFY_WORDS = [30, 60, 120];
 /** Lines sent per lookup, the route's cap. */
@@ -295,7 +300,7 @@ export class Subbot {
   /** The middle of each window that gave lines, and the language it was heard in. */
   private tongues: Array<[number, string]> = [];
   /** What the windows of a tier sound like, and how many times more than what they are in. */
-  private sounds: Record<Tier, Array<{ span: Span; lang: string; odds: number }>> = {
+  private sounds: Record<Tier, Array<{ span: Span; lang: string; odds: number; few: boolean }>> = {
     live: [],
     quality: [],
   };
@@ -310,8 +315,10 @@ export class Subbot {
   private readonly sleepers = new Set<() => void>();
   /** Windows written with the commonest words alone: once more when the others are in. */
   private readonly rough: Span[] = [];
-  /** What the English model has done since it was first in doubt. */
+  /** What the English model has done since it was first in doubt, and the window before. */
   private readonly doubted: Span[] = [];
+  /** How often one bigger model has made way for the other. */
+  private swaps = 0;
   /** How far what is not for the model they have outweighs what is, in seconds. */
   private doubt = 0;
   /** Milliseconds the front tier takes per second of audio. 0 until its first window is done. */
@@ -679,6 +686,7 @@ export class Subbot {
     const { covered, qualityCovered, rough, doubted } = this;
     for (const list of [covered.spans, qualityCovered.spans, rough, doubted]) list.length = 0;
     this.doubt = 0;
+    this.swaps = 0;
     this.duration = 0;
     this.language = null;
     this.tongues = [];
@@ -713,12 +721,27 @@ export class Subbot {
     this.rate *= this.times;
   }
 
-  /** The small model again, where the bigger one had taken its place. */
+  /**
+   * The small model again, where the bigger one had taken its place. If it cannot be had the
+   * bigger one goes on alone, and what that gets lost in is left out.
+   */
   private takeBack(): void {
+    const { live } = this;
     if (this.front === 'live') return;
     this.rate /= this.times;
-    this.live = this.spawnAsr(this.models.live, false);
-    this.whenUp(this.live);
+    const again = this.spawnAsr(this.models.live, false, (e) => {
+      if (!this.models.quality) return this.fail(e);
+      console.warn('SubBot goes on without the small model:', e.message);
+      again.terminate();
+      this.live = live;
+      if (this.duration && finished(this.qualityCovered, this.duration)) {
+        this.rough.length = 0;
+        this.covered.add(0, this.duration);
+      }
+      this.wake();
+    });
+    this.live = again;
+    this.whenUp(again);
   }
 
   /** What there is to do once the small model is in. */
@@ -821,8 +844,10 @@ export class Subbot {
   private afford(): number {
     if (!this.rate) return LEAST;
     const t = this.media.currentTime;
-    const lead = 1000 * (Math.max(...this.done.map((tier) => tier.until(t))) - t);
-    return Math.max(LEAST, lead / 2 / this.rate);
+    const until = Math.max(...this.done.map((tier) => tier.until(t)));
+    // With all of it done to the end nobody waits.
+    if (until > this.end - SEAM) return LIVE.size;
+    return Math.max(LEAST, (1000 * (until - t)) / 2 / this.rate);
   }
 
   /** What a tier does next, for where the viewer is. `but`: were that window not in flight. */
@@ -976,16 +1001,18 @@ export class Subbot {
    * when it is to be written again in that language: it and those next to it that sound like
    * it are sure enough together, or what is around it is in it by now. So are they then.
    */
-  private other(tier: Tier, span: Span, lang: string, odds: number): boolean {
-    const it = { span, lang, odds };
+  private other(tier: Tier, span: Span, lang: string, odds: number, speech: number): boolean {
+    const few = speech < OTHER.speech;
+    const it = { span, lang, few, odds: few ? odds ** (speech / OTHER.speech) : odds };
     const before = this.sounds[tier].filter((w) => w.span[1] <= span[0]);
     const after = this.sounds[tier].filter((w) => w.span[0] >= span[1]);
     this.sounds[tier] = [...before, it, ...after];
     const run = [it];
     for (const side of [before.reverse(), after])
       for (const w of side) {
-        if (w.lang !== lang) break;
-        run.push(w);
+        if (w.lang === lang) run.push(w);
+        // A third language heard in a few words is nothing to go by.
+        else if (!w.few || w.odds === 1) break;
       }
     if (run.reduce((n, w) => n * w.odds, 1) < OTHER.odds && this.around(span) !== lang)
       return false;
@@ -1062,8 +1089,8 @@ export class Subbot {
       const end = r.cut === undefined || lost ? t1 : Math.min(r.cut, t1);
       const [lang, odds] = r.likely ?? [r.lang, 1];
       const auto = this.cfg.language === 'auto';
-      const free = auto && !job.lang && !r.early && speech >= OTHER.speech;
-      if (free && this.other(tier, [t0, end], lang, odds))
+      const free = auto && !job.lang && !r.early;
+      if (free && this.other(tier, [t0, end], lang, odds, speech))
         return await this.work(worker, { ...job, lang });
       const cues = trimToSpeech(segmentsToCues(r.segments, tier, at, end, spans), spans);
       if (r.lang === 'en') for (const c of cues) c.text = digits(c.text);
@@ -1102,19 +1129,24 @@ export class Subbot {
    * Whether the bigger model is still the right one. The English one is not sure of what is
    * said in another language, or sung. Where that outweighs the rest the one for all languages
    * takes over, and hears again all from there on: the other is sure of some of it, and wrong.
-   * That one makes way in turn where the film goes on in English, unless the other would have
-   * to be downloaded once more.
+   * That one makes way in turn where the film goes on in English. Not a second time, as the
+   * other may get lost again, and not where that would have to be downloaded once more.
    */
   private weigh([t0, t1]: Span, lost: boolean, lang: string): void {
     const { english, quality } = this.models;
     if (!english || !quality) return;
     const itself = this.bigger === english;
     this.doubt = Math.max(0, this.doubt + ((itself ? lost : lang === 'en') ? t1 - t0 : t0 - t1));
-    if (!this.doubt) this.doubted.length = 0;
-    else if (itself) this.doubted.push([t0, t1]);
+    if (itself) this.doubted.push([t0, t1]);
+    if (!this.doubt) this.doubted.splice(0, this.doubted.length - 1);
     if (this.doubt < (itself ? DOUBT : GOES_ON)) return;
+    if (!itself && (this.swaps > 1 || !this.pool.some((w) => w.stored))) return;
+    const again = this.doubted.reduce((n, [a, b]) => n + b - a, 0);
+    const left = this.end - this.qualityCovered.total() + again;
+    // The other one has not been here before.
+    if (!this.swaps && left < Math.min(WORTH, this.end / 2)) return;
+    this.swaps++;
     this.doubt = 0;
-    if (itself && !this.pool.some((w) => w.stored)) this.models.english = null;
     for (const [a, b] of this.doubted.splice(0)) this.qualityCovered.remove(a, b);
     for (const w of this.pool.splice(0)) w.terminate();
     this.takeBack();
@@ -1141,7 +1173,7 @@ export class Subbot {
         if (job) await this.work(worker, job);
         else {
           // What the bigger model got lost in is left.
-          if (tier === 'quality' && !this.paused) this.takeBack();
+          if (tier === 'quality' && !this.paused && !this.complete()) this.takeBack();
           await this.sleep(400);
         }
         failed = 0;
@@ -1158,8 +1190,9 @@ export class Subbot {
         const soon =
           tier === 'quality' ? e.code !== 'audio_unreadable' : !this.covered.spans.length;
         if (++failed > (soon ? FIRST_TRIES : TRIES)) {
-          if (tier === 'quality') return worker.onFail(e);
-          return this.fail(e);
+          worker.onFail(e);
+          failed = 0;
+          continue;
         }
         const wait = Math.min(30_000, 500 * 2 ** failed);
         const from = performance.now();
@@ -1205,6 +1238,7 @@ export class Subbot {
    */
   private async poolLoop(): Promise<void> {
     const ahead = () => {
+      if (this.front === 'quality') return true;
       const t = this.media.currentTime;
       // A silent opening is covered before the small model is in, which goes first.
       if (!this.live?.up || this.covered.until(t) < Math.min(t + POOL_LEAD, this.end - 0.5))
@@ -1219,7 +1253,8 @@ export class Subbot {
       }
       this.bigger ||= (this.spoken() === 'en' && this.models.english) || this.models.quality;
       // Not worth its download: too slow to do it alone, or there is nothing to hear.
-      if (this.turns && !(this.rate && this.rate * this.times < ALONE_MS)) {
+      const fast = this.rate && this.rate * this.times < ALONE_MS;
+      if (this.turns && this.front === 'live' && !fast) {
         this.models.quality = null;
         return this.wake();
       }

@@ -230,6 +230,20 @@ describe('CueStore', () => {
     ]);
   });
 
+  it('keeps what sticks out of a live line that a quality window cuts in two', () => {
+    const s = new CueStore();
+    s.replace(0, 30, [cue(2, 9, 'live', 'a'), cue(19.8, 24, 'live', 'b')], 'live');
+    s.replace(4, 20, [cue(4, 6, 'quality', 'c')], 'quality');
+    expect(s.cues.map((c) => [c.start, c.end, c.text])).toEqual([
+      [2, 4, 'a'],
+      [4, 6, 'c'],
+      [20, 24, 'b'],
+    ]);
+    // Until that tier comes to it. A moment is nothing to keep.
+    s.replace(20, 23.7, [], 'quality');
+    expect(s.cues.map((c) => c.text)).toEqual(['a', 'c']);
+  });
+
   it('a later live window replaces an earlier live one', () => {
     const s = new CueStore();
     s.replace(0, 6, [cue(1, 2, 'live', 'a')], 'live');

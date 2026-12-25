@@ -50,8 +50,9 @@ export interface FakeOptions {
   /** Milliseconds until the model is in, by model name, and until its commonest words are. */
   loadMs?: Record<string, number>;
   earlyMs?: number;
-  /** A model that cannot be downloaded. */
+  /** A model that cannot be downloaded, and one that cannot be had a second time. */
   noModel?: string;
+  noMore?: string;
   /** A model whose worker is killed while it loads it, as when memory runs out. */
   killed?: string;
   /**
@@ -86,6 +87,8 @@ export interface FakeLog {
   terminated: number;
   /** `load` messages: models asked for after the engine, by a worker taken over warm. */
   loads: number;
+  /** The models that were loaded, in turn. */
+  models: string[];
   /** What the models were given. `done`: and answered, not stopped on the way by a seek. */
   windows: Array<{ model: string; t0: number; t1: number; opts: AsrOptions; done: boolean }>;
   /** What a model on its way was given to listen to: where each window starts. */
@@ -231,8 +234,9 @@ class FakeWorker implements WorkerLike {
         this.reply({ type: 'error', id: m.id, message: 'memory access out of bounds' }, 1);
         return;
       }
+      const ms = len * (this.o.msPerSec?.[this.model] ?? 10);
       if (bad === 'lost') {
-        this.reply({ type: 'done', id: m.id, segments: [], lang: 'en', ms: 1, cut: m.t0 }, 1);
+        this.reply({ type: 'done', id: m.id, segments: [], lang: 'en', ms, cut: m.t0 }, ms);
         return;
       }
       const { language } = m.opts;
@@ -255,7 +259,6 @@ class FakeWorker implements WorkerLike {
           nsp: 0.1,
           p: 0.9,
         }));
-      const ms = len * (this.o.msPerSec?.[this.model] ?? 10);
       const likely: [string, number] = [own, 30];
       const more = {
         ...(cut ? { cut } : {}),
@@ -301,7 +304,9 @@ class FakeWorker implements WorkerLike {
       this.timers.add(t);
       return;
     }
-    if (this.model === this.o.noModel) {
+    const again = this.log.models.includes(this.model);
+    if (this.model) this.log.models.push(this.model);
+    if (this.model === this.o.noModel || (again && this.model === this.o.noMore)) {
       this.reply({ type: 'error', message: 'the model answered 503' }, 1);
       return;
     }
@@ -332,6 +337,7 @@ export function fakeSpawn(o: FakeOptions): { spawn: Spawn; log: FakeLog } {
     spawned: 0,
     terminated: 0,
     loads: 0,
+    models: [],
     windows: [],
     opens: [],
     reads: [],

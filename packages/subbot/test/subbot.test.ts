@@ -21,6 +21,11 @@ function lines(duration: number): Truth[] {
   return out;
 }
 
+/** A line every so many seconds. */
+function sparse(from: number, to: number, every: number): Truth[] {
+  return lines(to).filter(({ t0 }) => t0 > from && t0 % every === 0.5);
+}
+
 /** Lines and pauses of all lengths, as people talk. */
 function talk(duration: number): Truth[] {
   const out: Truth[] = [];
@@ -615,7 +620,8 @@ describe('the whole file', () => {
           duration: 400,
           lang: (t0) => (t0 < 40 ? 'en' : 'es'),
           suffix: { 'base-q8_0': ' better' },
-          bad: (_model, t0) => t0 > 65 && t0 < 79 && 'sure',
+          // Of the first of it, too.
+          bad: (_model, t0) => ((t0 > 38 && t0 < 50) || (t0 > 78 && t0 < 92)) && 'sure',
         },
         { quality: 'balanced' },
       );
@@ -643,6 +649,7 @@ describe('the whole file', () => {
   });
 
   describe('on a machine too small for a pool', () => {
+    const [tiny, base, parakeet] = ['tiny-q8_0', 'base-q8_0', 'parakeet'];
     const film: FakeOptions = {
       truth: lines(400),
       duration: 400,
@@ -688,6 +695,89 @@ describe('the whole file', () => {
       expect(told).toHaveBeenCalledTimes(2);
       expect(log.terminated).toBe(log.spawned);
       told.mockRestore();
+    });
+
+    const lost = (model: string, t0: number, t1: number) => t0 < 205 && t1 > 200 && model;
+    it.each<[string, Partial<FakeOptions>, number]>([
+      [
+        'cannot be had for the rest',
+        { noMore: tiny, bad: (...w) => lost(...w) === parakeet && 'lost' },
+        190,
+      ],
+      [
+        'fails on the rest',
+        { bad: (...w) => lost(...w) && (w[0] === tiny ? 'fails' : 'lost') },
+        190,
+      ],
+      [
+        // The other bigger one would be too slow for this device, were there a choice.
+        'cannot be had when the language changes',
+        {
+          noMore: tiny,
+          lang: (t) => (t < 100 ? 'en' : 'es'),
+          msPerSec: { [tiny]: 150, parakeet: 200, [base]: 320 },
+        },
+        film.truth.length,
+      ],
+    ])('goes on without the small one when that %s', async (_why, trouble, least) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { run, log, states } = start({ ...film, ...trouble }, { quality: 'balanced' });
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)?.length).toBeGreaterThanOrEqual(least);
+      expect(text).not.toContain(' in ');
+      expect(states.at(-1)?.state).toBe('complete');
+      // Nothing is said to be done before it is: that grows by a window at a time.
+      const done = states.flatMap((s) => (s.state === 'live' ? [s.covered] : []));
+      expect(Math.max(...done.map((s, i) => s - (done[i - 1] ?? 0)))).toBeLessThan(20);
+      expect(told).toHaveBeenCalledOnce();
+      expect(log.terminated).toBe(log.spawned);
+      told.mockRestore();
+    });
+
+    it('ends with the reason when none can be had any more', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const lang = (t: number) => (t < 100 ? 'en' : 'es');
+      const { run, log } = start(
+        { ...film, lang, noMore: tiny, noModel: base },
+        { quality: 'balanced' },
+      );
+      await expect(settle(run)).rejects.toThrow('answered 503');
+      expect(log.terminated).toBe(log.spawned);
+      told.mockRestore();
+    });
+
+    it.each<[string, Partial<FakeOptions>, string[]]>([
+      [
+        'the English one gets lost again when it has come back',
+        { bad: (model) => model === 'parakeet' && 'lost' },
+        [tiny, parakeet, tiny, base, tiny, parakeet, tiny, base],
+      ],
+      [
+        'none is kept and there is a scene in Spanish',
+        { noStore: true, lang: (t) => (t > 100 && t < 300 ? 'es' : 'en') },
+        [tiny, parakeet, tiny, base],
+      ],
+      [
+        'none is kept and there is a scene in English',
+        { noStore: true, lang: (t) => (t > 100 && t < 300 ? 'en' : 'es') },
+        [tiny, base],
+      ],
+      ['only the end is in English', { lang: (t) => (t > 730 ? 'en' : 'es') }, [tiny, base]],
+      [
+        'there is a song under the credits',
+        { bad: (model, t0) => model === 'parakeet' && t0 > 780 && 'lost' },
+        [tiny, parakeet, tiny],
+      ],
+      ['nobody says how long it is', { untold: true }, [tiny, parakeet]],
+    ])('loads no model in vain where %s', async (_where, fake, models) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const truth = lines(900);
+      const { run, log } = start({ truth, duration: 900, ...fake }, { quality: 'balanced' });
+      const { text } = await settle(run);
+      expect(log.models).toEqual(models);
+      expect(text.match(/line at/g)).toHaveLength(truth.length);
     });
 
     it.each<[string, object, Partial<FakeOptions>?, Partial<ResolvedTranscribe>?]>([
@@ -737,11 +827,28 @@ describe('the whole file', () => {
     expect(log.windows.findLast((w) => w.model !== 'tiny-q8_0')?.model).toBe(last);
   });
 
+  it.each<[string, Truth[], number, string]>([
+    ['little is said after it', [...lines(100), ...sparse(100, 400, 8)], 0, 'en'],
+    ['some of that is like a third', [...lines(100), ...sparse(100, 400, 8)], 0, 'ja'],
+    ['the viewer is at the very end', lines(400), 400, 'en'],
+  ])('hears that a film has changed its language where %s', async (...args) => {
+    const [, truth, at, every2nd] = args;
+    const later = (t: number) => (Math.floor(t / 16) % 2 ? every2nd : 'en');
+    const lang = (t: number) => (t < 100 ? 'es' : later(t));
+    const { run, log } = start({ truth, duration: 400, lang }, {}, at);
+    const { text } = await settle(run);
+    expect((text.match(/ in es/g) ?? []).length).toBeLessThan(5);
+    // Whole windows, though the viewer has nothing ahead.
+    expect(log.windows.length).toBeLessThan(70);
+  });
+
   it('goes on in the language of a film that has a few words in another one', async () => {
-    const lang = (t: number) => (t > 200 && t < 214 ? 'ja' : 'de');
-    const { run, log } = start({ truth: lines(300), duration: 300, lang });
+    // One window of talk, and later on three with a short line in each.
+    const lang = (t: number) => ((t > 200 && t < 214) || t > 300 ? 'ja' : 'de');
+    const truth = [...lines(300), ...sparse(300, 370, 24)];
+    const { run, log } = start({ truth, duration: 370, lang });
     await settle(run);
-    expect(log.windows.some((w) => lang(w.t0) === 'ja')).toBe(true);
+    expect(log.windows.filter((w) => lang(w.t0) === 'ja').length).toBeGreaterThan(3);
     expect(log.windows.some((w) => w.opts.language === 'ja')).toBe(false);
   });
 
@@ -755,22 +862,6 @@ describe('the whole file', () => {
     const { text } = await settle(run);
     expect(text).not.toContain(' in ');
     expect(log.windows.some((w) => w.model === 'base-q8_0')).toBe(false);
-  });
-
-  it('does not fetch the English model again for the end of a film where none are kept', async () => {
-    const { run, log } = start(
-      {
-        truth: lines(450),
-        duration: 450,
-        lang: (t) => (t > 95 && t < 195 ? 'es' : 'en'),
-        noStore: true,
-      },
-      { quality: 'balanced' },
-    );
-    await settle(run);
-    const bigger = log.windows.filter((w) => w.model !== 'tiny-q8_0');
-    expect(new Set(bigger.map((w) => w.model))).toEqual(new Set(['parakeet', 'base-q8_0']));
-    expect(bigger.at(-1)?.model).toBe('base-q8_0');
   });
 
   it('does not take a language from windows that gave no lines', async () => {
@@ -1261,6 +1352,29 @@ describe('failure', () => {
       expect(text.match(/línea a .* better\n/g)).toHaveLength(lines(120).length);
       expect(text).not.toContain('line');
       expect(log.terminated).toBe(log.spawned);
+    });
+
+    it('does so too when the small model fails that came back for the old one', async () => {
+      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const loads = () => log.models.filter((m) => m === 'tiny-q8_0').length;
+      const { hls, log, run } = film(
+        {
+          // It comes back once more for what the other bigger one gets lost in.
+          bad: (model, t0) => {
+            if (model !== 'tiny-q8_0') return t0 > 60 && t0 < 75 && 'lost';
+            return loads() === 2 && 'fails';
+          },
+        },
+        { config: config({ quality: 'balanced' }) },
+      );
+      await until(() => loads() === 2);
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(text.match(/línea/g)).toHaveLength(lines(120).length);
+      expect(told).toHaveBeenCalled();
+      expect(log.terminated).toBe(log.spawned);
+      told.mockRestore();
     });
 
     it('does so too while a window of the old one is being read', async () => {

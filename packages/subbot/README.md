@@ -85,7 +85,8 @@ address, as HuggingFace does, the later ones go there straight away.
 
 The quality pool, up to three workers with the bigger model, re-does every window in
 fifteen second pieces, nearest the playhead first and then from the start of the
-file. Its cues replace the live ones. The pool, its download included, starts once the
+file. Its cues replace the live ones; of a line that one of its windows cuts in two the rest
+stays, for the next window may be left out. The pool, its download included, starts once the
 live tier is thirty seconds ahead, so it never competes with it for the network or the
 cores, and once that has found out the language: English has a bigger model of its own.
 The first of its workers downloads the model and the others take it from the Cache API;
@@ -97,11 +98,12 @@ in is left to the live tier.
 With under five cores there is no pool, and the bigger model takes the small one's place. One
 worker with it starts when a pool would, and the live one is stopped once it is ready. From
 then on it does what the viewer waits for too, the phrase at the playhead first after a seek.
-The small model comes back for another soundtrack, when the bigger one fails, and at the end
-for what that one got lost in. It does the whole file alone with under 4 GB of memory, on a
-touch screen that does not say how much there is (Safari gives every iPhone four cores), where a
-window cannot be interrupted, and where the bigger one would take over 0.3 s for a second of
-sound, going by what the small one took
+The small model comes back for another soundtrack, when the bigger one fails or makes way for
+another, and at the end for what that one got lost in. If it cannot be had any more the bigger
+one goes on alone, and what that gets lost in is left out. The small one does the whole file
+alone with under 4 GB of memory, on a touch screen that does not say how much there is (Safari
+gives every iPhone four cores), where a window cannot be interrupted, and where the bigger one
+would take over 0.3 s for a second of sound, going by what the small one took
 (`takesTurns` and `ALONE_MS` in `src/schedule.ts`, `MODEL_MS` in `src/asr/models.ts`).
 
 The scheduler (`src/schedule.ts`) is a set of intervals per tier and two functions:
@@ -142,9 +144,12 @@ to the live tier, and so is one where that has heard another language. That is h
 other languages: 70 of 72 windows of a German and a Spanish film are such, and 13 of 231 of
 seven English ones. When they outweigh the others by 45 seconds (`DOUBT` in `src/subbot.ts`)
 the film goes on in another language, or is sung. The model for all languages takes over then.
-It does all of that stretch again, as the English one is sure of a part of it, and wrong. The
-English model comes back where two minutes more are in English than in other languages
-(`GOES_ON`), as after a long scene. Not where nothing can be kept: it would be downloaded again.
+It does all of that stretch again, and the window before, as the English one is sure of a part of
+it, and wrong. The English model comes back where two minutes more are in English than in other
+languages (`GOES_ON`), as after a long scene, but once: a film it gets lost in again stays with
+the other. Not where nothing can be kept, either, as it would be downloaded again. No other model
+is fetched with less than five minutes to go, or less than half of a short film (`WORTH`): a song
+under the credits is left to the live tier.
 
 A film may change its language. The first step of Whisper's decoder has the odds of every
 language in it, so each window comes back with the one it sounds like most, and how many times
@@ -155,9 +160,9 @@ again in it when together that is 500 times likelier (`OTHER` in `src/subbot.ts`
 a language in music too, but is not that sure of it: in 18 films in one language this happens
 once in 2669 windows. One window of clear English is enough, and Spanish takes two or three, as
 Whisper takes it to be only 30 to 50 times likelier than English. A window with less than three
-seconds of speech does not count and is written in the language around it, and one with two
-languages in it is written in one of them. Languages that Whisper mixes up stay mixed up: a film
-in Urdu may be partly in Hindi.
+seconds of speech counts for less, by how much is said in it, and one with two languages in it is
+written in one of them. Languages that Whisper mixes up stay mixed up: a film in Urdu may be
+partly in Hindi.
 
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and
