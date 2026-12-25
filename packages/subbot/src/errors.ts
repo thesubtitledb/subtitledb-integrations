@@ -10,6 +10,9 @@ export type SubbotErrorCode =
   | 'worker_failed'
   | 'aborted';
 
+/** What is wrong with the sound itself. Another way to ask for it brings the same. */
+export const UNPLAYABLE = ['unsupported_codec', 'no_webcodecs'];
+
 /** Every failure this package raises, with a code a page can switch on. */
 export class SubbotError extends Error {
   readonly code: SubbotErrorCode;

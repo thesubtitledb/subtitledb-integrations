@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { fromUrl, READS, readAll } from '../src/audio/bytes.js';
+import { describe, expect, it, vi } from 'vitest';
+import { fromBytes, fromUrl, partOnly, READS, Reader, readAll } from '../src/audio/bytes.js';
 
 describe('readAll', () => {
   it('reads a few at a time and answers in order', async () => {
@@ -16,6 +16,47 @@ describe('readAll', () => {
     expect(most).toBe(READS);
     expect(got).toEqual(items.map((i) => i * 2));
     expect(await readAll([], async () => 1)).toEqual([]);
+  });
+});
+
+describe('Reader', () => {
+  it('asks only for what it has not read yet', async () => {
+    const file = Uint8Array.from({ length: 100 }, (_, i) => i);
+    const asked: Array<[number, number]> = [];
+    const r = new Reader(
+      {
+        size: 100,
+        read: (a, b) => {
+          asked.push([a, b]);
+          return fromBytes(file).read(a, b);
+        },
+      },
+      20,
+    );
+    expect(await r.read(0, 8)).toEqual(file.subarray(0, 8));
+    expect(await r.read(8, 60)).toEqual(file.subarray(8, 60));
+    expect(await r.read(50, 60)).toEqual(file.subarray(50, 60));
+    expect(await r.read(55, 65)).toEqual(file.subarray(55, 65));
+    expect(await r.read(90, 120)).toEqual(file.subarray(90));
+    expect(asked).toEqual([
+      [0, 20],
+      [20, 60],
+      [60, 80],
+      [90, 120],
+    ]);
+  });
+});
+
+describe('partOnly', () => {
+  it('refuses a film that is sent whole, and does not load it', async () => {
+    const sent = (status: number, size: string) =>
+      new Response(new ReadableStream(), { status, headers: { 'content-length': size } });
+    await partOnly(sent(206, '2000000000'));
+    await partOnly(sent(200, '1000000'));
+    const film = sent(200, '2000000000');
+    const cancel = vi.spyOn(film.body as ReadableStream, 'cancel');
+    await expect(partOnly(film)).rejects.toThrow('answers no byte ranges');
+    expect(cancel).toHaveBeenCalled();
   });
 });
 

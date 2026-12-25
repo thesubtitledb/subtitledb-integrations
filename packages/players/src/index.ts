@@ -1,6 +1,7 @@
 export {
   attachedTo,
   attachSubtitleDb,
+  mediaOf,
   PlayerNotReachableError,
   UnknownPlayerError,
 } from './attach.js';

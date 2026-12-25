@@ -25,6 +25,7 @@ import type {
   PlayerInfo,
   ResolveResult,
   SubtitleSession,
+  SyncResult,
 } from '@subtitledb/core';
 import type { AttachHandle } from '@subtitledb/players';
 
@@ -40,6 +41,7 @@ export interface DeferredHandle {
   media(): HTMLVideoElement | null;
   refresh(): Promise<ResolveResult>;
   select(candidate: Candidate): Promise<void>;
+  sync(): Promise<SyncResult>;
   /** Empty until the first resolve completes, exactly as a live handle is. */
   tracks(): Candidate[];
   /** Null until the first resolve completes, exactly as a live handle is. */
@@ -85,6 +87,7 @@ export function deferHandle(load: () => Promise<() => AttachHandle>): DeferredHa
     media: () => real?.media() ?? null,
     refresh: () => (real ? real.refresh() : ready.then((h) => h.refresh())),
     select: (candidate) => (real ? real.select(candidate) : ready.then((h) => h.select(candidate))),
+    sync: () => (real ? real.sync() : ready.then((h) => h.sync())),
     tracks: () => real?.tracks() ?? [],
     current: () => real?.current() ?? null,
     destroy() {

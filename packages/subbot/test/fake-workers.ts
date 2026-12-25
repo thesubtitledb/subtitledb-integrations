@@ -2,7 +2,14 @@
  * In-process stand-ins for the two worker roles, driven by a script of "truth"
  * lines, so the orchestrator can be run under vitest with no WASM and no WebCodecs.
  */
-import type { AsrOptions, FromAsr, FromAudio, ToAsr, ToAudio } from '../src/asr/protocol.js';
+import type {
+  AsrOptions,
+  FromAsr,
+  FromAudio,
+  SourceSpec,
+  ToAsr,
+  ToAudio,
+} from '../src/asr/protocol.js';
 import { RATE } from '../src/audio/resample.js';
 import type { Segment } from '../src/cues.js';
 import type { Spawn, WorkerLike } from '../src/workers.js';
@@ -71,6 +78,8 @@ export interface FakeLog {
   loads: number;
   /** What the models were given. `done`: and answered, not stopped on the way by a seek. */
   windows: Array<{ model: string; t0: number; t1: number; opts: AsrOptions; done: boolean }>;
+  /** What the audio workers were told to open. */
+  opens: SourceSpec[];
   reads: Array<[number, number]>;
   /** Reads nobody waited for any more. */
   cancelled: number;
@@ -115,7 +124,7 @@ class FakeWorker implements WorkerLike {
     if (m.type === 'init') {
       this.role = m.role;
       if (m.role === 'asr') {
-        this.model = /ggml-(.+)\.bin/.exec(m.modelUrl)?.[1] ?? m.modelUrl;
+        this.model = /ggml-(.+)\.bin/.exec(m.modelUrl ?? '')?.[1] ?? m.modelUrl ?? '';
         if (this.o.asrError) {
           this.reply({ type: 'progress', what: 'wasm', loaded: 0, total: 1 }, 1);
           this.reply({ type: 'error', message: this.o.asrError }, 2);
@@ -125,6 +134,7 @@ class FakeWorker implements WorkerLike {
         if (m.load) this.loadModel();
       } else {
         this.byPage = Boolean(m.ask);
+        this.log.opens.push(m.source);
         if (this.o.audioHang === true || (this.o.audioHang && m.ask)) return;
         const { audioError: code, guarded: url } = this.o;
         if (code) this.reply({ type: 'error', message: 'cannot open', code }, 1);
@@ -244,6 +254,10 @@ class FakeWorker implements WorkerLike {
       this.reply({ type: 'error', message: 'the model answered 503' }, 1);
       return;
     }
+    if (!this.model) {
+      this.reply({ type: 'listening' }, 1);
+      return;
+    }
     this.reply({ type: 'progress', what: 'model', loaded: 10, total: 100 }, 1);
     this.reply({ type: 'progress', what: 'model', loaded: 100, total: 100 }, 2);
     this.reply({ type: 'listening' }, 2);
@@ -267,6 +281,7 @@ export function fakeSpawn(o: FakeOptions): { spawn: Spawn; log: FakeLog } {
     terminated: 0,
     loads: 0,
     windows: [],
+    opens: [],
     reads: [],
     cancelled: 0,
     listens: [],

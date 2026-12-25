@@ -48,7 +48,7 @@ import type { AsrOptions } from './asr/protocol.js';
 import { quietestAt } from './audio/pcm.js';
 import { RATE } from './audio/resample.js';
 import { CueStore, held, segmentsToCues, type Tier, trimToSpeech } from './cues.js';
-import { SubbotError } from './errors.js';
+import { SubbotError, UNPLAYABLE } from './errors.js';
 import { type Plan, planFor, sourceOf } from './players.js';
 import { TrackRenderer } from './render.js';
 import {
@@ -121,8 +121,6 @@ function assetsFor(model: string, base: string | undefined, deps: RunDeps): AsrA
   };
 }
 
-/** What is wrong with the sound itself. Another way to ask for it brings the same. */
-const UNPLAYABLE = ['unsupported_codec', 'no_webcodecs'];
 /** A live window far from where a seek went is finished when no more work than this is left. */
 const RESTART_MS = 1500;
 /** A seek this soon after the last one is the bar being dragged: where it rests counts. */

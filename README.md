@@ -41,6 +41,7 @@ SubtitleDB.attach(player, {
   player: 'videojs',
   strict: false,
   transcribe: false,
+  sync: false,
   cacheTtlMs: 300000,
   maxRequests: 12,
   apiBase: 'https://api.thesubtitledb.org',
@@ -67,6 +68,7 @@ SubtitleDB.attach(player, {
 | `player`          | detected                        | Name the player binding instead of detecting it                                                                                                |
 | `strict`          | `false`                         | Throw when a player is found but its captions menu cannot be reached                                                                           |
 | `transcribe`      | `false`                         | Speech to text on the device when nothing matches, a line on screen within seconds. See [transcription](docs/documentation.md#transcription)   |
+| `sync`            | `false`                         | Put a subtitle that is off in time with the film by itself. See [auto sync](docs/documentation.md#auto-sync)                                   |
 | `cacheTtlMs`      | `300000`                        | How long a lookup is reused, in milliseconds                                                                                                   |
 | `maxRequests`     | `12`                            | Most network calls for the life of the attach                                                                                                  |
 | `apiBase`         | `https://api.thesubtitledb.org` | The API to call                                                                                                                                |
@@ -74,7 +76,7 @@ SubtitleDB.attach(player, {
 | `fetch`           | `window.fetch`                  | Your own fetch                                                                                                                                 |
 | `debug_key`       | none                            | Script tag only. Reports this video to the [playback debugger](docs/cdn.md#playback-debugger)                                                  |
 | `onResolved`      | none                            | Called after every lookup, including one that found nothing                                                                                    |
-| `onSelected`      | none                            | Called when a subtitle is fetched and handed to the player                                                                                     |
+| `onSelected`      | none                            | Called when a subtitle is fetched and handed to the player, and again when auto sync has moved its lines                                       |
 | `onDegraded`      | none                            | Called when a player is found but its captions menu is not                                                                                     |
 | `onError`         | none                            | Called on every failure. Errors never escape `attach`                                                                                          |
 
@@ -88,6 +90,7 @@ called, or the viewer turns one on.
 | `attach(target, options)`              | Adds subtitles to the player and returns a [handle](#handle)                                            |
 | `query(options)`                       | The ranked subtitles as data, each with `url`, `label`, `language`, `load()`, `blobUrl()` and `track()` |
 | `get(options)`                         | The best match, already loaded, or `null`                                                               |
+| `sync(player, file, options)`          | Puts a subtitle file of your own [in time](docs/documentation.md#auto-sync) with the film               |
 | `toBlobUrl(loaded)`, `toTrack(loaded)` | A loaded subtitle as an object URL or a `<track>`                                                       |
 | `debug(key, options)`                  | Reports every video on the page to the playback debugger                                                |
 | `preload()`                            | Fetches the player code ahead of time                                                                   |
@@ -115,6 +118,7 @@ handle.media(); // the <video> playing now
 handle.tracks(); // the subtitles on offer, in menu order
 handle.current(); // the last lookup's result
 await handle.select(track); // fetch, convert and show one
+await handle.sync(); // put the one that is on in time with the film
 await handle.refresh(); // look up again
 handle.destroy(); // remove the tracks and stop
 ```
@@ -241,6 +245,12 @@ where the bytes are for a given element and player. `MODELS`, `modelUrl` and
 `audioCtxFor` describe the models. The worker entry is `@subtitledb/subbot/worker`;
 the whisper.cpp build it instantiates is in `wasm/dist`, built by `wasm/build.sh`
 from a pinned whisper.cpp with Emscripten, and committed.
+
+### @subtitledb/autosync
+
+The engine behind `sync`: `runSync`, the contract core calls for a file it loaded, and
+`syncFile` for a file of the page's own. It hears where somebody speaks with SubBot's
+workers. [packages/autosync](packages/autosync/README.md) says how it works.
 
 ### @subtitledb/debug
 

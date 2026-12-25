@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SubtitleDbClient } from '../src/client.js';
 import { createSession } from '../src/session.js';
+import { type OnScreen, type SyncRequest, type SyncResult, syncResult } from '../src/sync.js';
 import { SYNTHETIC_ID } from '../src/transcribe.js';
 import { bundleSubtitle, movieBundle, stubFetch } from './fixtures.js';
 
@@ -649,5 +650,167 @@ describe('on-device transcription', () => {
     const r = await s.resolve({ imdbId: 'tt0133093' });
     expect(r.selected?.candidate.synthetic).toBeUndefined();
     expect(transcriber).not.toHaveBeenCalled();
+  });
+});
+
+describe('auto sync', () => {
+  const media = { currentSrc: 'https://x.test/a.mp4' } as HTMLMediaElement;
+  const moved = (req: SyncRequest, text = 'moved'): SyncResult =>
+    syncResult('moved', { ...req, text }, { offsetMs: -4000, confidence: 0.99 });
+
+  /** A subtitle that is on in a player, and what the player was given for it since. */
+  async function onScreen(opts: Record<string, unknown>) {
+    const { s } = session([BY_IMDB, DOWNLOAD], opts);
+    const row = (await s.resolve({ imdbId: 'tt0133093' })).candidates[0];
+    const file = row && (await s.load(row, { media }));
+    if (!file) throw new Error('expected a subtitle');
+    const got: string[] = [];
+    const changed = vi.fn();
+    const on: OnScreen = s.onScreen(file, { put: () => got.push(on.now.text), changed });
+    return { s, file, on, got, changed };
+  }
+
+  it('gives the player the first place at once and the last one after it, once a source', async () => {
+    const syncer = vi.fn(async (req: SyncRequest) => {
+      req.early?.('early');
+      return moved(req);
+    });
+    const onSync = vi.fn();
+    const config = { source: 'https://x.test/s', onSync };
+    const { s, file, on, got, changed } = await onScreen({ sync: config, syncer });
+    const player = {};
+    const result = await s.sync(on, { media, player });
+    const { text, format } = file;
+    expect(syncer.mock.calls[0]?.[0]).toMatchObject({ media, player, text, format, config });
+    expect(got).toEqual(['early', 'moved']);
+    expect(on.now).toEqual({ ...file, text: 'moved', synced: result });
+    expect(changed).toHaveBeenCalledOnce();
+    expect(onSync).toHaveBeenCalledExactlyOnceWith(result, on.now);
+    expect(await s.sync(on, { media })).toBe(result);
+    expect(syncer).toHaveBeenCalledOnce();
+
+    // Another copy of the film: compared as it came, and nothing to do for the player.
+    await s.sync(on, { media: { currentSrc: 'https://x.test/b.mp4' } as HTMLMediaElement });
+    expect(syncer.mock.calls[1]?.[0]).toMatchObject({ text });
+    expect(got).toEqual(['early', 'moved', 'early', 'moved']);
+    // Chosen again later, it comes as it was moved.
+    expect(s.onScreen(file, { put() {}, changed }).now.text).toBe('moved');
+  });
+
+  it('takes the first place back when it is not sure in the end', async () => {
+    const { s, file, on, got, changed } = await onScreen({
+      syncer: async (req: SyncRequest) => {
+        req.early?.('early');
+        return syncResult('unsure', req);
+      },
+    });
+    await s.sync(on, { media });
+    expect(got).toEqual(['early', file.text]);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('keeps lines that were moved when nothing sure is said of another copy', async () => {
+    let status: SyncResult['status'] = 'moved';
+    const { s, file, on, got } = await onScreen({
+      syncer: async (req: SyncRequest) =>
+        syncResult(status, status === 'moved' ? { ...req, text: 'moved' } : req),
+    });
+    for (const says of ['moved', 'unsure', 'other-film', 'failed', 'on-time'] as const) {
+      status = says;
+      await s.sync(on, { media: { currentSrc: `https://x.test/${says}` } as HTMLMediaElement });
+      expect(got).toEqual(says === 'on-time' ? ['moved', file.text] : ['moved']);
+    }
+  });
+
+  it('gives a player that threw the lines again when it is asked again', async () => {
+    const onError = vi.fn();
+    const syncer = async (req: SyncRequest) => moved(req);
+    const { s, file, on, changed } = await onScreen({ syncer, onError });
+    const { put } = on;
+    on.put = () => {
+      throw new Error('busy');
+    };
+    await s.sync(on, { media });
+    expect(on.now).toBe(file);
+    expect(changed).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledOnce();
+    on.put = put;
+    await s.sync(on, { media });
+    expect(on.now.text).toBe('moved');
+  });
+
+  it('goes by the last comparison when an advert came in between', async () => {
+    const ends: Array<(r: SyncResult) => void> = [];
+    const syncer = () => new Promise<SyncResult>((end) => ends.push(end));
+    const { s, file, on, got } = await onScreen({ syncer });
+    const film = { currentSrc: '' };
+    const runs = ['film', 'advert', 'film'].map((src) => {
+      film.currentSrc = src;
+      return s.sync(on, { media: film as HTMLMediaElement });
+    });
+    ends[2]?.(syncResult('moved', { ...file, text: 'moved' }));
+    await runs[2];
+    ends[0]?.(syncResult('on-time', file));
+    await runs[0];
+    expect(got).toEqual(['moved']);
+  });
+
+  it.each([
+    [
+      'the film changed',
+      (_: unknown, film: { currentSrc: string }) => {
+        film.currentSrc = 'https://x.test/next.mp4';
+      },
+    ],
+    ['the player is gone', (s: { dispose(): void }) => s.dispose()],
+  ])('keeps an answer to itself when %s in the meantime', async (_, happens) => {
+    const film = { currentSrc: 'https://x.test/a.mp4' };
+    const [onSync, onError] = [vi.fn(), vi.fn()];
+    let answer: (r: SyncResult | Promise<SyncResult>) => void = () => {};
+    const syncer = () =>
+      new Promise<SyncResult>((ok) => {
+        answer = ok;
+      });
+    const { s, on, got } = await onScreen({ sync: { onSync }, syncer, onError });
+    const running = s.sync(on, { media: film as HTMLMediaElement });
+    happens(s, film);
+    answer(moved({ format: 'srt' } as SyncRequest));
+    await running;
+    expect(got).toEqual([]);
+    expect(onSync).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('answers with the file as it came when the engine fails, and tries again', async () => {
+    const onError = vi.fn();
+    const syncer = vi.fn(async (req: SyncRequest) => moved(req));
+    syncer.mockRejectedValueOnce(new Error('no chunk'));
+    const onSync = () => {
+      throw new Error('the page');
+    };
+    const { s, file, on } = await onScreen({ syncer, onError, sync: { onSync } });
+    expect(await s.sync(on, { media })).toMatchObject({ status: 'failed', text: file.text });
+    expect(onError.mock.calls.map(([e]) => e.message)).toEqual(['no chunk', 'the page']);
+    expect((await s.sync(on, { media })).status).toBe('moved');
+  });
+
+  it('says what is missing rather than throw, and leaves a transcription alone', async () => {
+    const { s, on } = await onScreen({});
+    const why = async (...args: Parameters<typeof s.sync>) => (await s.sync(...args)).error;
+    expect(await why(null, { media })).toMatchObject({ message: 'cannot sync: no subtitle is on' });
+    expect(await why(on, {})).toMatchObject({ message: 'cannot sync: no media element' });
+    expect(await why(on, { media })).toMatchObject({ message: 'cannot sync: no sync engine' });
+    const [early, onSync, onError] = [vi.fn(), vi.fn(), vi.fn()];
+    const soon = await onScreen({ syncer: early, sync: { onSync }, onError });
+    const empty = { currentSrc: '', src: '' } as HTMLMediaElement;
+    expect((await soon.s.sync(soon.on, { media: empty })).error?.message).toContain('no film');
+    for (const fn of [early, onSync, onError]) expect(fn).not.toHaveBeenCalled();
+
+    const syncer = vi.fn();
+    const own = await onScreen({ syncer });
+    const candidate = { ...own.file.candidate, synthetic: true as const };
+    const row = own.s.onScreen({ ...own.file, candidate }, { put() {}, changed() {} });
+    expect((await own.s.sync(row, { media })).status).toBe('on-time');
+    expect(syncer).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,28 @@
+{
+  "name": "@subtitledb/autosync",
+  "version": "0.1.0",
+  "description": "Auto sync: puts a subtitle file in time with the film on the page. Compares the file's lines with where somebody speaks in a few short stretches of the film's sound, in the browser, or with another subtitle that is on time.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json --force"
+  },
+  "dependencies": {
+    "@subtitledb/core": "0.5.12",
+    "@subtitledb/subbot": "0.1.0"
+  }
+}

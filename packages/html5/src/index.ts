@@ -10,6 +10,7 @@ import {
   type MediaHint,
   type MediaRef,
   menuOrder,
+  type OnScreen,
   oneAtATime,
   type PlayerInfo,
   type PlayerVia,
@@ -18,6 +19,7 @@ import {
   type SessionOptions,
   type SubtitleDbHandle,
   type SubtitleSession,
+  type SyncResult,
   sameOffer,
   UnknownPlayerError,
 } from '@subtitledb/core';
@@ -165,6 +167,9 @@ export function attachSubtitleDb(
   let latest: ResolveResult | null = null;
   let offered: Candidate[] = [];
   let chosen: Candidate | null = null;
+  /** The tracks that have lines, and the one of them that was chosen last. */
+  const held = new Map<HTMLTrackElement, OnScreen>();
+  let last: HTMLTrackElement | undefined;
   /** Counts selections, so a slow one that ends after a later one is dropped. */
   let selection = 0;
   let destroyed = false;
@@ -175,6 +180,8 @@ export function attachSubtitleDb(
 
   function clearTracks(): void {
     chosen = null;
+    held.clear();
+    last = undefined;
     selection++;
     for (const t of added) t.remove();
     added.length = 0;
@@ -266,16 +273,39 @@ export function attachSubtitleDb(
     );
   }
 
+  /** What a transcription or a sync reads the sound through. */
+  const context = {
+    media: video,
+    ...(options.owner !== undefined ? { player: options.owner } : {}),
+  };
+
+  function fill(el: HTMLTrackElement, text: string): void {
+    const url = blobUrl(text);
+    objectUrls.push(url);
+    el.src = url;
+  }
+
+  function hold(el: HTMLTrackElement, loaded: LoadedSubtitle): OnScreen {
+    const on: OnScreen = session.onScreen(loaded, {
+      put: () => {
+        if (held.get(el) === on) fill(el, on.now.text);
+      },
+      changed: () => {
+        // Not of one that the viewer has left for another.
+        if (el === last && held.get(el) === on) options.onSelected?.(on.now);
+      },
+    });
+    held.set(el, on);
+    return on;
+  }
+
   async function select(c: Candidate): Promise<void> {
     const mine = ++selection;
     const before = chosen;
     chosen = c;
     // Pass the element for a synthetic candidate: transcription reads the audio from
     // it. A real candidate ignores it and downloads as before.
-    const loaded = await session.load(c, {
-      media: video,
-      ...(options.owner !== undefined ? { player: options.owner } : {}),
-    });
+    const loaded = await session.load(c, context);
     if (destroyed || mine !== selection) return;
     if (!loaded) {
       chosen = before;
@@ -284,9 +314,9 @@ export function attachSubtitleDb(
 
     const idx = offered.indexOf(c);
     const el = added[idx] ?? addTrack(c);
-    const url = blobUrl(loaded.text);
-    objectUrls.push(url);
-    el.src = url;
+    const on = hold(el, loaded);
+    last = el;
+    fill(el, on.now.text);
     placeholders.delete(el);
 
     for (const other of added) {
@@ -312,11 +342,27 @@ export function attachSubtitleDb(
     // run inside whatever the page was doing when it called select(), and a binding
     // that hands a track to a player mid-teardown can throw from deep inside it.
     try {
-      options.onShow?.(el, added.indexOf(el), loaded);
+      options.onShow?.(el, added.indexOf(el), on.now);
     } catch (err) {
       options.onError?.(err);
     }
-    options.onSelected?.(loaded);
+    options.onSelected?.(on.now);
+    keepInTime();
+  }
+
+  /** The one that is on: the viewer may have picked it in the player's own menu. */
+  function current(): OnScreen | undefined {
+    const el = added.find((t) => t.track?.mode === 'showing' && held.has(t)) ?? last;
+    return el && held.get(el);
+  }
+
+  const sync = (): Promise<SyncResult> => session.sync(current(), context);
+
+  /** With `sync` set. Once a source, also when that came to nothing. */
+  function keepInTime(): void {
+    // Not only 'showing': a player that draws the lines itself hides the track.
+    const on = added.some((t) => t.track?.mode !== 'disabled' && held.has(t));
+    if (on && session.syncing && current()?.run?.src !== source()) void sync();
   }
 
   /**
@@ -350,6 +396,9 @@ export function attachSubtitleDb(
     const same = src === builtFor || !next.some((c) => c.synthetic);
     if (added.length > 0 && same && sameOffer(next, offered)) {
       if (result.selected && !chosen) await select(result.selected.candidate);
+      // The same title from another source may be another cut of it.
+      else if (src !== builtFor) keepInTime();
+      builtFor = src;
       options.onResolved?.(result);
       return result;
     }
@@ -376,6 +425,7 @@ export function attachSubtitleDb(
    */
   const onTrackChange = () => {
     if (destroyed) return;
+    keepInTime();
     const waiting = (t: HTMLTrackElement) => !t.src || placeholders.has(t);
     const empty = added.filter((t) => waiting(t) && t.track?.mode === 'showing');
     if (empty.length === 0) return;
@@ -433,6 +483,7 @@ export function attachSubtitleDb(
     tracks: () => offered,
     refresh: resolveNow,
     select,
+    sync,
     destroy() {
       destroyed = true;
       clearTimeout(verifyTimer);

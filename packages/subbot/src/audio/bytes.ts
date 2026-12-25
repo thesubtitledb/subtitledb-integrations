@@ -120,6 +120,17 @@ export function fromBody(res: Response): ByteSource {
   return src;
 }
 
+/** What a host sends whole for a part of it may be this large. */
+const WHOLE = 1 << 26;
+
+/** An error when a host was asked for a part of a film and sends all of it. */
+export async function partOnly(res: Response): Promise<void> {
+  const size = Number(res.headers.get('content-length') ?? Number.POSITIVE_INFINITY);
+  if (res.status !== 200 || size < WHOLE) return;
+  await res.body?.cancel();
+  throw new SubbotError(`${res.url} answers no byte ranges`, 'audio_unreadable');
+}
+
 /** `fetch`, told what the request is for as well. */
 export type Fetch = (url: string, init?: RequestInit, what?: Wanted) => Promise<Response>;
 
@@ -205,16 +216,23 @@ export class Reader {
     return this.src.size;
   }
 
+  /** A reader of its own that has just this much, from one request. */
+  async part(start: number, end: number): Promise<Reader> {
+    const r = new Reader(this.src, this.chunk);
+    r.cache = { start, data: await this.src.read(start, end) };
+    return r;
+  }
+
   async read(start: number, end: number): Promise<Uint8Array> {
     if (end <= start) return new Uint8Array(0);
     const c = this.cache;
-    if (c && start >= c.start && end <= c.start + c.data.length) {
-      return c.data.subarray(start - c.start, end - c.start);
-    }
-    const want = Math.max(end - start, this.chunk);
-    const data = await this.src.read(start, start + want, end);
+    const have = c && start >= c.start ? c.data.subarray(start - c.start) : new Uint8Array(0);
+    if (have.length >= end - start) return have.subarray(0, end - start);
+    // Only what is not here yet: the index of an MP4 is often larger than one chunk.
+    const from = start + have.length;
+    const more = await this.src.read(from, Math.max(end, from + this.chunk), end);
+    const data = have.length ? concat([have, more]) : more;
     this.cache = { start, data };
-    if (data.length < end - start) return data;
     return data.subarray(0, end - start);
   }
 }

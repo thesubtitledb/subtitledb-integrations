@@ -11,6 +11,7 @@
  * does not carry. The page then makes the requests, through the player where it has a way.
  */
 import type { Answer, SourceSpec } from './asr/protocol.js';
+import { partOnly } from './audio/bytes.js';
 import { SubbotError } from './errors.js';
 import { ASK_MS, type Ask, LOAD_MS } from './workers.js';
 
@@ -101,9 +102,6 @@ const fine = (range: [number, number] | null) => (range ? 206 : 200);
 /** One that came without them. */
 const no = (status: number): Answer => ({ status, body: '' });
 
-/** A film that is sent whole is not collected in the page: the worker reads one as it comes in. */
-const WHOLE = 1 << 26;
-
 /** As the page itself asks, `like` it is told to: with its address, unless it hides that. */
 async function pageAsk(
   url: string,
@@ -120,11 +118,8 @@ async function pageAsk(
     const r = await fetch(url, { ...like, headers, signal: stop.signal });
     clearTimeout(limit);
     limit = within(LOAD_MS, 'did not come in time');
-    const size = Number(r.headers.get('content-length') ?? Number.POSITIVE_INFINITY);
-    if (range && r.status === 200 && size >= WHOLE) {
-      await r.body?.cancel();
-      throw new Error(`${url} answers no byte ranges`);
-    }
+    // A film that is sent whole is not collected here: the worker reads one as it comes in.
+    if (range) await partOnly(r);
     const body = await r.arrayBuffer();
     return { status: r.status, url: r.url, headers: Object.fromEntries(r.headers), body };
   } finally {

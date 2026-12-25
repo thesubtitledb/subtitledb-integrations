@@ -7,7 +7,7 @@
  */
 import type { FromAudio, ToAudio, Wanted } from '../asr/protocol.js';
 import { SubbotError } from '../errors.js';
-import type { Fetch } from './bytes.js';
+import { type Fetch, partOnly } from './bytes.js';
 import type { AudioCodec, EncodedChunk } from './codec.js';
 import { canDecode, hasWebCodecs, joined, type Pcm, PcmDecoder, runs } from './decode.js';
 import { openBlob, openUrl, SegmentedSource, type Source } from './sources.js';
@@ -38,7 +38,7 @@ export class AudioRole {
   async handle(m: ToAudio): Promise<void> {
     try {
       if (m.type === 'init') await this.init(m);
-      else if (m.type === 'read') await this.read(m.id, m.t0, m.t1);
+      else if (m.type === 'read') await this.read(m.id, m.t0, m.t1, m.whole);
       else if (m.type === 'cancel') this.reading.get(m.id)?.abort();
       else if (m.type === 'fetched') this.fetched(m);
       else if (m.type === 'trim') this.source?.trim?.(m.keep);
@@ -61,8 +61,11 @@ export class AudioRole {
   }: Extract<ToAudio, { type: 'init' }>): Promise<void> {
     // fetch is a method of the global: handed over bare and called as a property of
     // a source it throws "Illegal invocation". A wrapper keeps the receiver.
-    const fetchFn: Fetch = (url, init, what) =>
-      ask ? this.ask(url, init, what) : fetch(url, init);
+    const fetchFn: Fetch = async (url, init, what) => {
+      const res = await (ask ? this.ask(url, init, what) : fetch(url, init));
+      if (spec.parts && new Headers(init?.headers).has('range')) await partOnly(res);
+      return res;
+    };
     if (spec.kind === 'blob') this.source = await openBlob(spec.blob, language);
     else if (spec.kind === 'url') this.source = await openUrl(spec.url, language, fetchFn);
     else if (spec.kind === 'hls')
@@ -130,17 +133,17 @@ export class AudioRole {
     return joined(parts, from);
   }
 
-  private async read(id: number, t0: number, t1: number): Promise<void> {
+  private async read(id: number, t0: number, t1: number, whole?: boolean): Promise<void> {
     const s = this.source;
     if (!s) throw new SubbotError('read before open', 'no_source');
     const stop = new AbortController();
     this.reading.set(id, stop);
     try {
       // Two windows fetch side by side: the one a viewer waits for is not held up by the other.
-      const chunks = await s.chunks(Math.max(0, t0 - LEAD_IN), t1, stop.signal);
+      const chunks = await s.chunks(Math.max(0, t0 - LEAD_IN), t1, stop.signal, whole);
       const run = () => {
         stop.signal.throwIfAborted();
-        return this.decode(chunks, s.codec, t0);
+        return this.decode(chunks, s.codec, whole ? (chunks[0]?.ts ?? t0) : t0);
       };
       const decoded = this.decoding.then(run, run);
       this.decoding = decoded;

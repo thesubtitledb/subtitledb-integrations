@@ -161,6 +161,7 @@ one frozen object and fails if any of them stops honouring it.
 | `autoSelect`                    | off               | `true` picks the top candidate, `'locale'` the viewer's own language, a code like `'en-US'` pins one (matched on the base subtag).   |
 | `hearingImpaired`               | off               | Prefer HI subtitles when ranking.                                                                                                    |
 | `transcribe`                    | off               | On-device speech-to-text when the corpus has nothing. `true` for defaults, or an object; see [transcription](#transcription)         |
+| `sync`                          | off               | Put the subtitle that is chosen in time with the film by itself. `true`, or an object; see [auto sync](#auto-sync)                   |
 | `maxTracks`                     | 30                | Cap on how many subtitles are offered.                                                                                               |
 | `convert`                       | on                | Convert srt, ass and ssa to WebVTT in the browser.                                                                                   |
 | `formats`                       | the binding's own | What the player renders unaided. Anything else is converted.                                                                         |
@@ -171,7 +172,7 @@ one frozen object and fails if any of them stops honouring it.
 | `client`, `fetch`, `clientName` | none              | Bring your own transport. `clientName` is sent as a `client` query parameter.                                                        |
 | `player`                        | detected          | Force a binding by name and skip detection.                                                                                          |
 | `onResolved`                    | none              | Fires after every resolve, including one that found nothing.                                                                         |
-| `onSelected`                    | none              | Fires when a subtitle has been fetched, converted and handed over.                                                                   |
+| `onSelected`                    | none              | Fires when a subtitle has been fetched, converted and handed over, and again when auto sync has moved its lines.                     |
 | `onError`                       | none              | Every non-abort failure. Errors never escape `resolve()`.                                                                            |
 
 `formats` is the one default that is not the same everywhere, and it is a fact about
@@ -251,7 +252,7 @@ and memory for it. `best` runs the base model live and the small model (264 MB)
 behind. `model` names one whisper.cpp model to run alone instead, `tiny.en-q8_0` or
 `base-q8_0` say, or a URL to a ggml file. `models` is the directory they come from;
 the default is the whisper.cpp mirror on HuggingFace, which needs a [wider
-CSP](cdn.md#on-device-transcription).
+CSP](cdn.md#on-device-transcription-and-auto-sync).
 
 `language` is detected by default, and fixed for the rest of the run once two windows
 that gave lines agree on it. Set it when you know it; `pt-BR` is heard as `pt`, and a
@@ -322,6 +323,118 @@ it off when the page shows `onState` its own way. The cues go through the elemen
 text track and the browser renders them; a player that owns its captions and switches
 the native track off gets an overlay instead.
 
+### Auto sync
+
+A subtitle file made for another release of a film starts seconds early or late, runs at
+another speed, or slips where a scene was cut. `sync` finds out where the lines belong on
+the film that is playing, and moves them. It is off by default and needs 0.9.17 or later.
+
+```ts
+// Every subtitle that is chosen, by itself.
+attach(video, { hint, autoSelect: true, sync: true });
+
+attach(video, {
+  sync: {
+    reference: undefined, // a subtitle of the same film that is on time, in any language
+    source: undefined, // read the sound from here instead of the player's address
+    onSync: (result, subtitle) => {}, // what became of every file, and which it was
+  },
+});
+
+// The one that is on, from a button of your own. Works without the option.
+const result = await handle.sync();
+
+// A file of your own, with the script tag. No attach needed.
+const result = await SubtitleDB.sync(player, file);
+const result = await SubtitleDB.sync(player, file, { reference, source });
+```
+
+`file` is a URL, the text of the file, a `File` from an input, or the `<track>` that shows
+it. A track gets the moved lines, and stays on or off as it was. srt, vtt, ass and ssa are
+read, and `SubtitleDB.sync` answers in WebVTT. `reference` takes the same four. A URL has
+to allow the page to read it (CORS) and to answer within 30 s. Bytes are read as UTF-8, or as
+UTF-16 where the file says so, as a `<track>` does. Give the text itself of a file in another
+encoding.
+
+All three give the same result, and none of them rejects over a film or a file:
+
+```ts
+interface SyncResult {
+  status: 'moved' | 'on-time' | 'unsure' | 'other-film' | 'failed';
+  text: string; // the file: moved when `status` says so, otherwise as it came. '' when it could not be read
+  format: string;
+  offsetMs: number; // a line at t ms of the file belongs at rate * t + offsetMs of the film
+  rate: number; // 1, or what the times of a file made at another speed are multiplied by
+  parts?: { fromMs: number; offsetMs: number }[]; // where scenes were cut or added: each offset, and from where on the film
+  removed?: number; // lines taken out: those of a scene that this film does not have
+  confidence: number; // 0 to 1
+  by: 'speech' | 'reference'; // what the file was compared with
+  heard: number; // seconds of the film's sound that were listened to
+  error?: Error; // with 'failed'
+}
+```
+
+| `status`     | Meaning                                                                                                                                |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `moved`      | The file was off and has been moved.                                                                                                   |
+| `on-time`    | It is within 0.3 s already. Left alone.                                                                                                |
+| `unsure`     | Too little to go by: hardly any speech, or a file with few lines. Left alone.                                                          |
+| `other-film` | The lines do not go with what is said, up to 5 minutes earlier or later. Left alone. About one right file in fifty is called this too. |
+| `failed`     | The sound or the file could not be read. Left alone; `error` says why.                                                                 |
+
+It compares the lines with where somebody speaks, not with what is said. So a translation
+works as well as the original, and no speech model is loaded. About ten seconds of the sound
+are read near both ends of the film, and more in between until enough of them agree: 40 to
+70 s for most files, and about 200 s for one with a cut.
+
+The sound is read in a worker, from where the player gets the film, the way
+[transcription](#transcription) does it, with the same formats and the same limits. Only
+parts of the film are fetched, so a plain file over 64 MB needs a server with byte ranges.
+The player is not touched: nothing seeks, no second video plays, and it makes no difference
+whether the film is playing.
+
+The subtitle is on screen at once, as it came. Its lines move as soon as their place is sure.
+After that the rest of the film is checked for cuts, and the lines behind one move again. The
+player's menu is left alone: a subtitle that the viewer turned off, or left for another one,
+gets its lines moved and stays off. Another `src` for the same film is compared again, and
+when nothing sure can be said there the lines stay as they were.
+
+With a `reference` nothing is listened to: the lines are compared with those of a subtitle you
+know to be right, which is quicker, costs no sound and finds cuts better. A file that was put
+in time is the reference for the next one on the same film.
+
+Measured on 20 films and episodes in 9 languages, 613 files with a known answer. A file is
+right when nine lines in ten are within half a second:
+
+| The file                         | Right before | Right after | Wrong, though it was sure |
+| -------------------------------- | ------------ | ----------- | ------------------------- |
+| as found                         | 93%          | 96%         | 0.5%                      |
+| seconds or minutes off           | 0%           | 97%         | 1%                        |
+| at another speed                 | 0%           | 99%         | 0%                        |
+| with a scene cut or added        | 0%           | 86%         | 6%                        |
+| any of these, with a `reference` | 40%          | 97%         | 1%                        |
+
+Of the 14 files with a cut that are not right, 8 were left as they came and 6 are right for a
+part of the film. In the other 85 the exact place of the cut stays open: of a thousand lines
+about 5 beside it are off, or taken out though somebody says them, and 20 in one file out of
+ten. Of 98 files of another film 4 were moved, and with a `reference` none.
+
+The first time costs 1.3 MB (the engine, and a voice detector of 0.9 MB from HuggingFace),
+which the browser keeps and which [transcription](#transcription) uses too. The sound is
+small where a stream has it apart from the picture, under 1 MB. In a plain file and in
+MPEG-TS the picture between comes along, so 50 s of sound cost 50 s of the film. The tab
+takes up to 250 MB more memory for the seconds it runs.
+
+On a 10 Mbit/s line and a first visit, the lines of three films of 1 Mbit/s were right after
+2 to 5 s where the sound comes apart, and after 4 to 12 s in MP4 and MPEG-TS. The latter take
+longer the more a second of the film weighs. A later visit is a second or two quicker.
+
+Shaka cannot take a track back that a page has added, so its own menu lists a moved file
+again for each move, the right one last. THEOplayer has to load its film again for every
+track: there the file is compared first and shown once, some seconds later. A site with a CSP
+needs the [same directives](cdn.md#on-device-transcription-and-auto-sync) as for
+transcription.
+
 ## The handle
 
 ```ts
@@ -333,6 +446,7 @@ await handle.refresh(); // resolve again, e.g. after you changed the source your
 handle.tracks(); // candidates on offer, in menu order
 handle.current(); // the last ResolveResult, or null
 await handle.select(c); // fetch, convert and show one candidate
+await handle.sync(); // put the one that is on in time with the film
 handle.destroy(); // remove tracks, revoke blob URLs, cancel in-flight work
 ```
 
@@ -413,6 +527,7 @@ interface LoadedSubtitle {
   text: string; // the subtitle itself, converted already if it needed it
   format: string; // the format of `text`, not what the API stored
   convertedFrom?: string; // set when it was converted, naming the stored format
+  synced?: SyncResult; // set when auto sync moved its lines
 }
 ```
 

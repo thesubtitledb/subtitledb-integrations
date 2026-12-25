@@ -19,15 +19,12 @@
 import type { Transcriber } from '@subtitledb/core';
 import type { AttachHandle, AttachOptions } from '@subtitledb/players';
 import { isVideoElement, looksOwned } from '@subtitledb/players/marks';
-import { basePath } from './base.js';
 import { chunk } from './chunks.js';
 import { debugAttach } from './debug.js';
 import { type DeferredHandle, deferHandle } from './deferred.js';
 import { claim, type Incumbent, mismatch } from './guard.js';
 import { CLIENT } from './ids.js';
-
-/** Filled in by build.mjs. Read here for the worker chunk, which is spawned, not imported. */
-declare const __SDB_CHUNKS__: Record<string, string>;
+import { engineUrls } from './sync.js';
 
 declare const __SDB_VERSION__: string;
 
@@ -104,20 +101,21 @@ export function attach(
   // click that follows pays for the first window alone; a model a past run left on
   // this device is loaded then too.
   if (options.transcribe && !opts.transcriber) {
-    const deps = () => ({
-      workerUrl: basePath(moduleUrl) + __SDB_CHUNKS__['subbot-worker'],
-      wasmUrl: `${basePath(moduleUrl)}subbot.wasm`,
-    });
     const run: Transcriber = (req) =>
-      chunk('subbot', moduleUrl).then((m) => m.runTranscription(req, deps()));
+      chunk('subbot', moduleUrl).then((m) => m.runTranscription(req, engineUrls(moduleUrl)));
     run.warm = (cfg) => {
       // Best effort: a warm-up that fails changes nothing, the select loads from scratch.
       chunk('subbot', moduleUrl)
-        .then((m) => m.warmTranscription(cfg, deps()))
+        .then((m) => m.warmTranscription(cfg, engineUrls(moduleUrl)))
         .catch(() => {});
     };
     opts.transcriber = run;
   }
+
+  // Auto sync, for the `sync` option and for `handle.sync()`. Nothing of it is fetched
+  // until a file is to be compared.
+  opts.syncer ??= (req) =>
+    chunk('autosync', moduleUrl).then((m) => m.runSync(req, engineUrls(moduleUrl)));
 
   const handle = deferHandle(async (): Promise<() => AttachHandle> => {
     if (needsBindings(target, options)) {

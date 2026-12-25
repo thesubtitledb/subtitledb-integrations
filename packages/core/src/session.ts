@@ -7,6 +7,17 @@ import { baseLanguage, corpusLanguage, localeLanguages } from './languages.js';
 import { type Candidate, findSubtitles, type MatchResult, PAGE } from './match.js';
 import { identifySpeech } from './speech.js';
 import {
+  type OnScreen,
+  resolveSync,
+  type Syncer,
+  type SyncOptions,
+  type SyncRequest,
+  type SyncResult,
+  type SyncRun,
+  syncFailed,
+  syncResult,
+} from './sync.js';
+import {
   type Identified,
   type IdentifiedText,
   type LoadContext,
@@ -90,6 +101,16 @@ export interface SessionOptions {
    */
   transcriber?: Transcriber | undefined;
 
+  /**
+   * Put every subtitle that is chosen in time with the film. Off by default; `true` means
+   * every default. The file is on screen at once and changes place when the answer is in,
+   * and a file that is on time, or that nothing sure can be said about, is left alone.
+   */
+  sync?: boolean | SyncOptions | undefined;
+
+  /** The engine behind {@link sync}, injected for the reason {@link transcriber} is. */
+  syncer?: Syncer | undefined;
+
   limit?: number | undefined;
   cacheTtlMs?: number | undefined;
 
@@ -120,9 +141,13 @@ export interface LoadedSubtitle {
   convertedFrom?: string;
   /** Set when SubBot's words were matched and a corpus file is shown instead. */
   identified?: Identified;
+  /** Set when auto sync moved `text` in time with the film. */
+  synced?: SyncResult;
 }
 
 const DEFAULT_MAX_REQUESTS = 12;
+
+const srcOf = (media: HTMLMediaElement): string => media.currentSrc || media.src;
 
 function hintKey(hint: MediaHint, langs: string[] | undefined): string {
   return JSON.stringify([
@@ -159,6 +184,8 @@ export class SubtitleSession {
     format: string;
     identified?: Identified;
   }>;
+  /** Subtitles that were moved: the best guess when one comes back, on another source too. */
+  private readonly moved = new Map<number, LoadedSubtitle>();
   private requests = 0;
   private aborter: AbortController | null = null;
   private inflightKey: string | null = null;
@@ -539,7 +566,7 @@ export class SubtitleSession {
     const onProgress =
       typeof this.opts.transcribe === 'object' ? this.opts.transcribe.onProgress : undefined;
     // The source is in the key: the same row on the next film is another transcription.
-    const src = media.currentSrc || media.src;
+    const src = srcOf(media);
     const key = `transcribe:${cfg.engine}:${cfg.model}:${src}`;
     try {
       const got = await this.textCache.resolve(key, () =>
@@ -587,6 +614,97 @@ export class SubtitleSession {
       this.report(err);
       return null;
     }
+  }
+
+  /** Whether every subtitle that is chosen is to be put in time with the film. */
+  get syncing(): boolean {
+    return resolveSync(this.opts.sync) !== null;
+  }
+
+  /** A loaded subtitle for an adapter's player: with its lines moved, when they were before. */
+  onScreen(file: LoadedSubtitle, how: Omit<OnScreen, 'file' | 'now' | 'run'>): OnScreen {
+    return { file, now: this.moved.get(file.candidate.subtitle.id) ?? file, ...how };
+  }
+
+  /**
+   * Compares a subtitle that is on with the film, and gives the player its lines moved when
+   * they were off. Never throws. It is done once for each source: asked again, the answer is
+   * there.
+   */
+  sync(on: OnScreen | null | undefined, { media, player }: LoadContext): Promise<SyncResult> {
+    const { syncer } = this.opts;
+    const lack = (what: string) =>
+      Promise.resolve(syncFailed(on?.now ?? { text: '', format: 'vtt' }, new Error(what)));
+    if (!on) return lack('cannot sync: no subtitle is on');
+    if (!media) return lack('cannot sync: no media element');
+    if (!syncer) return lack('cannot sync: no sync engine');
+    // SubBot's own lines were written from this very sound.
+    if (on.file.candidate.synthetic)
+      return Promise.resolve(syncResult('on-time', on.now, { confidence: 1 }));
+    const src = srcOf(media);
+    // A page may load its film later, on a click. The adapter asks again then.
+    if (!src && !media.srcObject) return lack('cannot sync: no film is loaded');
+    if (on.run?.src === src && !on.run.again) return on.run.result;
+    const { text, format } = on.file;
+    const run = { src } as SyncRun;
+    on.run = run;
+    const req = { media, ...(player === undefined ? {} : { player }), text, format };
+    run.result = this.compare(on, run, req, syncer);
+    return run.result;
+  }
+
+  private async compare(
+    on: OnScreen,
+    run: SyncRun,
+    req: Pick<SyncRequest, 'media' | 'player' | 'text' | 'format'>,
+    syncer: Syncer,
+  ): Promise<SyncResult> {
+    const { file, now } = on;
+    const { signal } = this.live;
+    const config = resolveSync(this.opts.sync) ?? {};
+    /** Nobody waits for this any more: the player is gone, or it plays another film. */
+    const late = () => signal.aborted || on.run !== run || srcOf(req.media) !== run.src;
+    // One after the other: a player may take its time over a track.
+    let putting: Promise<unknown> = Promise.resolve();
+    const put = (next: LoadedSubtitle) => {
+      putting = putting.then(async () => {
+        if (late()) return;
+        this.moved.set(file.candidate.subtitle.id, next);
+        const has = on.now;
+        on.now = next;
+        try {
+          if (next.text === has.text || (await on.put()) !== false) return;
+        } catch (err) {
+          this.report(err);
+        }
+        // Not taken: asked again, it is given again.
+        on.now = has;
+        run.again = true;
+      });
+      return putting;
+    };
+    const early = on.reloads ? {} : { early: (text: string) => void put({ ...file, text }) };
+    const result = await syncer({ ...req, config, signal, ...early }).catch((e: unknown) =>
+      syncFailed(file, e),
+    );
+    if (late()) return result;
+    const { status, text } = result;
+    // With nothing sure to say it keeps the lines it had: they may be right for another copy
+    // of the film.
+    let best = status === 'on-time' ? file : now;
+    if (status === 'moved') best = { ...file, text, synced: result };
+    await put(best);
+    if (status === 'failed') {
+      run.again = true;
+      this.report(result.error);
+    }
+    try {
+      if (on.now.text !== now.text) on.changed();
+      config.onSync?.(result, on.now);
+    } catch (err) {
+      this.report(err);
+    }
+    return result;
   }
 
   /** Cancel in-flight work and drop caches. Adapters call this on player destroy. */

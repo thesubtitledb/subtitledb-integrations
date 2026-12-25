@@ -194,6 +194,11 @@ describe('toVtt', () => {
 });
 
 describe('srt edge cases', () => {
+  it('is not held up by thousands of braces that never close', () => {
+    const vtt = srtToVtt(`00:00:01,000 --> 00:00:02,000\n{\\an8}Hi ${'{'.repeat(200_000)}\n`);
+    expect(vtt).toContain('\nHi {{{');
+  });
+
   it('reads a cue with no sequence number', () => {
     expect(srtToVtt('00:00:01,000 --> 00:00:02,000\nhi\n')).toContain(
       '00:00:01.000 --> 00:00:02.000\nhi',

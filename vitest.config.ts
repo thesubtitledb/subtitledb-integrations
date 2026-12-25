@@ -16,14 +16,16 @@ export default defineConfig({
       // a file that does not exist.
       { find: '@subtitledb/players/marks', replacement: src('players/src/marks.ts') },
       { find: '@subtitledb/players', replacement: src('players/src/index.ts') },
+      { find: '@subtitledb/autosync', replacement: src('autosync/src/index.ts') },
       { find: '@subtitledb/core', replacement: src('core/src/index.ts') },
       { find: '@subtitledb/debug', replacement: src('debug/src/index.ts') },
       { find: '@subtitledb/html5', replacement: src('html5/src/index.ts') },
+      { find: '@subtitledb/subbot/listen', replacement: src('subbot/src/listen.ts') },
       { find: '@subtitledb/subbot/worker', replacement: src('subbot/src/asr/worker.ts') },
       { find: '@subtitledb/subbot', replacement: src('subbot/src/index.ts') },
     ],
   },
-  // What build.mjs stamps in. The loader reads all four, and a test that had to
+  // What build.mjs stamps in. The loader reads all of them, and a test that had to
   // supply them by hand would be testing a different program than the one shipped.
   // The chunk names point at real fixture modules so the dynamic import under test is
   // a real dynamic import.
@@ -34,7 +36,15 @@ export default defineConfig({
       players: 'players.mjs',
       subbot: 'subbot.mjs',
       'subbot-worker': 'subbot-worker.mjs',
+      autosync: 'autosync.mjs',
       debug: 'debug.mjs',
+    }),
+    __SDB_ALONG__: JSON.stringify({
+      engine: ['core.mjs'],
+      players: ['core.mjs'],
+      subbot: ['subbot-worker.mjs'],
+      autosync: ['core.mjs', 'subbot-worker.mjs'],
+      debug: [],
     }),
     __SDB_BASE__: JSON.stringify('https://cdn.example.test/v/0.0.0-test/'),
     __SDB_PIN__: 'false',

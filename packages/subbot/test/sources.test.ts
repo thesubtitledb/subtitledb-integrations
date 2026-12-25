@@ -31,6 +31,18 @@ function server(files: Record<string, Uint8Array> = {}) {
   return { fetchFn, log };
 }
 
+/** The bytes as a source that notes where each read starts. */
+function logged(bytes: Uint8Array) {
+  const src = fromBytes(bytes);
+  const log: number[] = [];
+  const read = src.read.bind(src);
+  src.read = (a, b) => {
+    log.push(a);
+    return read(a, b);
+  };
+  return { src, log };
+}
+
 describe('opening a flat MP4', () => {
   it('waits for its index, not for the rest of a body that names no length', async () => {
     const file = media('sintel.mp4');
@@ -112,10 +124,23 @@ describe('a stream', () => {
     expect(a.every((c) => c.data.buffer.byteLength === c.data.length)).toBe(true);
   });
 
+  it('gives whole segments near a stretch when any sound about there will do', async () => {
+    const { fetchFn, log } = server();
+    const src = await openUrl('https://x.test/hls-fmp4/index.m3u8', undefined, fetchFn);
+    // Segments start at 0, 5.9, 9.5, 13.5 and 16.
+    const near = await src.chunks(9, 15, undefined, true);
+    expect(log.asked.slice(2)).toEqual(['hls-fmp4/seg002.m4s', 'hls-fmp4/seg003.m4s']);
+    expect(near[0]?.ts).toBeCloseTo(9.5, 0);
+    expect(near.at(-1)?.ts).toBeCloseTo(16, 0);
+    // Of segments much longer than the stretch only that is given.
+    const short = await src.chunks(6, 7, undefined, true);
+    expect(short.at(-1)?.ts).toBeLessThan(7);
+  });
+
   it('refused says so, and does not read the page it was sent instead', async () => {
     // What a script feeds the element cannot be fetched at all, and that alone says nothing.
     const fed = openUrl('blob:https://x.test/1', undefined, () => Promise.reject(new TypeError()));
-    await expect(fed).rejects.toThrow('transcribe.source');
+    await expect(fed).rejects.toThrow('address of the stream as `source`');
     const fetchFn = (async () => new Response('Forbidden', { status: 403 })) as typeof fetch;
     for (const url of ['https://x.test/a.m3u8', 'https://x.test/a.mpd'])
       await expect(openUrl(url, undefined, fetchFn)).rejects.toThrow(`${url} answered 403`);
@@ -184,15 +209,33 @@ describe('a Matroska file with attachments', () => {
   });
 });
 
+describe('a stretch of a Matroska file', () => {
+  it('is read without the cluster behind it', async () => {
+    const file = logged(media('sintel-excerpt.mkv'));
+    const mkv = await new MkvSource(new Reader(file.src)).open();
+    const got = await mkv.chunks(5, 8);
+    expect(got.at(-1)?.ts).toBeGreaterThan(7.9);
+    const { seen } = mkv as unknown as { seen: Map<number, number> };
+    expect(seen.size).toBe(1);
+
+    // Clusters start at 0, 5, 10 and so on. Two stretches side by side, a request for each.
+    seen.clear();
+    const { log } = file;
+    log.length = 0;
+    const [near, late] = await Promise.all([
+      mkv.chunks(9.5, 18.5, undefined, true),
+      mkv.chunks(41, 50, undefined, true),
+    ]);
+    expect(log).toHaveLength(2);
+    expect([...seen.values()].map(Math.round).sort((a, b) => a - b)).toEqual([10, 15, 40, 45]);
+    expect([near[0], near.at(-1)].map((c) => Math.round(c?.ts ?? 0))).toEqual([10, 20]);
+    expect([late[0], late.at(-1)].map((c) => Math.round(c?.ts ?? 0))).toEqual([40, 50]);
+  });
+});
+
 describe('a Matroska file with no Cues', () => {
   it('goes on from the clusters it has read, not from the first one again', async () => {
-    const src = fromBytes(media('sintel-aac.mkv'));
-    const starts: number[] = [];
-    const read = src.read.bind(src);
-    src.read = (a, b) => {
-      starts.push(a);
-      return read(a, b);
-    };
+    const { src, log: starts } = logged(media('sintel-aac.mkv'));
     const mkv = await new MkvSource(new Reader(src, 64)).open();
     const { h } = mkv as unknown as { h: { cues: unknown[]; firstCluster: number } };
     h.cues = [];

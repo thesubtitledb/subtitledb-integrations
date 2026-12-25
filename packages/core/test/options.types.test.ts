@@ -36,7 +36,8 @@ void query({
   convertTo: undefined, offsetMs: n, fps: undefined, encoding: s, cues: b,
   apiBase: s, clientName: s, downloadClient: s, antispamId: s,
 });
-createSession({ formats: [], languages: undefined, key: s, apiBase: s, autoSelect: undefined, limit: n, maxRequests: n, hearingImpaired: b, convertTo: undefined, onError: undefined, transcribe: undefined });
+createSession({ formats: [], languages: undefined, key: s, apiBase: s, autoSelect: undefined, limit: n, maxRequests: n, hearingImpaired: b, convertTo: undefined, onError: undefined, transcribe: undefined, sync: b, syncer: undefined });
+createSession({ formats: [], sync: { reference: s, source: s, onSync: undefined } });
 const nav: LocaleSource = { languages: ['pt-BR'] };
 void localeLanguages(nav);
 // @ts-expect-error it takes navigator, not navigator.languages

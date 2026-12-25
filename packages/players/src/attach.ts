@@ -8,6 +8,7 @@ import {
   handleForAny,
   type LoadedSubtitle,
   menuOrder,
+  type OnScreen,
   oneAtATime,
   type PlayerInfo,
   PlayerNotReachableError,
@@ -15,6 +16,7 @@ import {
   registerHandle,
   type SessionOptions,
   type SubtitleSession,
+  type SyncResult,
   sameOffer,
   subtitleMime,
   UnknownPlayerError,
@@ -220,6 +222,10 @@ function attachViaElement(
       const h = await waiting;
       await h?.select(candidate);
     },
+    async sync() {
+      const h = await waiting;
+      return h ? h.sync() : session.sync(null, {});
+    },
     tracks: () => inner?.tracks() ?? [],
     current: () => inner?.current() ?? null,
     destroy() {
@@ -255,6 +261,7 @@ function elementHandle(
     media,
     refresh: inner.refresh,
     select: inner.select,
+    sync: inner.sync,
     tracks: inner.tracks,
     current: inner.current,
     destroy() {
@@ -262,6 +269,11 @@ function elementHandle(
       session.dispose();
     },
   };
+}
+
+/** A subtitle that a player with text tracks of its own has from us, and what it calls it. */
+interface Held extends OnScreen {
+  added?: unknown;
 }
 
 /**
@@ -288,6 +300,8 @@ function attachViaApi(
   let latest: ResolveResult | null = null;
   let offered: Candidate[] = [];
   let chosen: Candidate | null = null;
+  /** The subtitles the player has from us, the one chosen last at the end. */
+  const held: Held[] = [];
   /** Counts selections, so a slow one that ends after a later one is dropped. */
   let selection = 0;
   /** The source the subtitle on screen was chosen for. */
@@ -299,6 +313,7 @@ function attachViaApi(
   };
 
   function release(): void {
+    held.length = 0;
     api?.clear(target);
     for (const u of objectUrls) URL.revokeObjectURL(u);
     objectUrls.length = 0;
@@ -308,19 +323,77 @@ function attachViaApi(
     const mine = ++selection;
     const before = chosen;
     chosen = candidate;
-    // The element is read live for a synthetic candidate, whose audio is transcribed
-    // on the device. These players mount and swap their element late, so this is the
-    // same live lookup resolve uses, not a reference captured at attach.
-    const loaded: LoadedSubtitle | null = await session.load(candidate, {
-      media: media(),
-      player: options.owner ?? target,
-    });
+    const loaded = await session.load(candidate, context());
+    const on = loaded && hold(loaded);
+    if (on?.reloads && session.syncing) await session.sync(on, context());
     if (destroyed || mine !== selection) return;
-    if (!loaded) {
+    if (!on) {
       chosen = before;
       return;
     }
+    try {
+      const spec = specOf(on.now);
+      // A binding may add asynchronously, Shaka does: await what comes back before show().
+      on.added = await api?.add(target, spec);
+      if (destroyed || mine !== selection) return;
+      api?.show(target, on.added, spec);
+      // Chosen again, it takes the place of the track it had.
+      const at = held.findIndex((h) => h.file.candidate.subtitle.id === candidate.subtitle.id);
+      const [old] = at < 0 ? [] : held.splice(at, 1);
+      if (old) api?.remove?.(target, old.added);
+    } catch (err) {
+      // A player that throws from its own publish call, typically because it was disposed
+      // underneath us, is reported and not rethrown: refresh() calls this, and refresh() is
+      // called from an event handler.
+      options.onError?.(err);
+      return;
+    }
+    held.push(on);
+    options.onSelected?.(on.now);
+    if (session.syncing && !on.reloads) void session.sync(on, context());
+  }
 
+  /**
+   * What a transcription or a sync reads the sound through. The element is read live: these
+   * players mount and swap theirs late, so this is the same lookup resolve uses, not a
+   * reference captured at attach.
+   */
+  const context = () => ({ media: media(), player: options.owner ?? target });
+
+  function hold(loaded: LoadedSubtitle): Held {
+    const on: Held = session.onScreen(loaded, {
+      put: () => again(on),
+      changed: () => {
+        // Not of one that the viewer has left for another.
+        if (held.at(-1) === on) options.onSelected?.(on.now);
+      },
+      reloads: api?.reloads,
+    });
+    return on;
+  }
+
+  /**
+   * Other lines for a subtitle that the player has. It stays on or off, as the viewer has it.
+   * False when the player did not take them.
+   */
+  async function again(on: Held): Promise<unknown> {
+    if (!api || !held.includes(on)) return;
+    const { added: old } = on;
+    // The film is not loaded again for a subtitle that nobody sees.
+    if (on.reloads && !api.isOn(target, old)) return false;
+    const spec = specOf(on.now);
+    on.added = await api.add(target, spec);
+    // Only now: the viewer may have turned it off while the player took its time.
+    const shown = held.includes(on) && api.isOn(target, old);
+    api.remove?.(target, old);
+    if (shown) api.show(target, on.added, spec, true);
+  }
+
+  /** The one that is on: the viewer may have picked it in the player's own menu. */
+  const sync = async (): Promise<SyncResult> =>
+    session.sync(held.find((on) => api.isOn(target, on.added)) ?? held.at(-1), context());
+
+  function specOf({ candidate, format, text }: LoadedSubtitle): TrackSpec {
     // Blob rather than the API URL for the same reason as the element path: the
     // bytes are already in memory, and a same-origin URL sidesteps the whole class
     // of cross-origin track failures that render as an empty caption track.
@@ -328,31 +401,16 @@ function attachViaApi(
     // Typed from the file rather than always text/vtt: a binding that declares its
     // own `formats` gets the subtitle untouched, and a player that sniffs the blob
     // then picks its parser from this header.
-    const type = `${subtitleMime(loaded.format)};charset=utf-8`;
-    const url = URL.createObjectURL(new Blob([loaded.text], { type }));
+    const type = `${subtitleMime(format)};charset=utf-8`;
+    const url = URL.createObjectURL(new Blob([text], { type }));
     objectUrls.push(url);
-
-    const spec: TrackSpec = {
+    return {
       url,
-      format: loaded.format,
+      format,
       label: candidateLabel(candidate),
       language: candidate.subtitle.language,
       candidate,
     };
-
-    // A binding may add asynchronously, Shaka does, so await whatever comes back
-    // before handing it to show(). A player that throws from its own publish call,
-    // typically because it was disposed underneath us, is reported and not rethrown:
-    // refresh() calls this, and refresh() is called from an event handler.
-    try {
-      const added = await api?.add(target, spec);
-      if (destroyed || mine !== selection) return;
-      api?.show(target, added, spec);
-    } catch (err) {
-      options.onError?.(err);
-      return;
-    }
-    options.onSelected?.(loaded);
   }
 
   // These players report one load as two or three events.
@@ -415,6 +473,7 @@ function attachViaApi(
     media,
     refresh,
     select,
+    sync,
     tracks: () => offered,
     current: () => latest,
     destroy() {
@@ -424,6 +483,14 @@ function attachViaApi(
       session.dispose();
     },
   };
+}
+
+/** The element a player object plays in, for a call that needs only that. */
+export function mediaOf(target: unknown): HTMLVideoElement {
+  const found = resolvePlayer(target);
+  const media = found && (found.binding.media?.(found.player) ?? findVideo(found.player));
+  if (!media) throw new UnknownPlayerError('found no video element in this player');
+  return media;
 }
 
 /** What resolution settled on, after asking the page whether it can be believed. */

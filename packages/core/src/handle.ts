@@ -1,5 +1,6 @@
 import type { Candidate } from './match.js';
 import type { ResolveResult, SubtitleSession } from './session.js';
+import type { SyncResult } from './sync.js';
 
 /**
  * Which binding was used, and how the target was recognised.
@@ -79,6 +80,11 @@ export interface SubtitleDbHandle {
   refresh(): Promise<ResolveResult>;
   /** Fetch one candidate, convert it if the player cannot render it, and show it. */
   select(candidate: Candidate): Promise<void>;
+  /**
+   * Put the subtitle that is on in time with the film, for a page with a button of its own.
+   * Answers with what was done, or why nothing was. With `sync` set it happens by itself.
+   */
+  sync(): Promise<SyncResult>;
   /** Candidates currently offered, in menu order. */
   tracks(): Candidate[];
   /** Latest resolve result, or null before the first one completes. */

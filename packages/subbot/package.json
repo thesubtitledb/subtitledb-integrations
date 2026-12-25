@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./listen": {
+      "types": "./dist/listen.d.ts",
+      "default": "./dist/listen.js"
+    },
     "./worker": {
       "types": "./dist/asr/worker.d.ts",
       "default": "./dist/asr/worker.js"
@@ -30,6 +34,6 @@
     "build:wasm": "bash wasm/build.sh"
   },
   "dependencies": {
-    "@subtitledb/core": "0.5.11"
+    "@subtitledb/core": "0.5.12"
   }
 }

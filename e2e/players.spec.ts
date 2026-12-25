@@ -130,6 +130,99 @@ test.describe('every player, one attach call', () => {
 });
 
 /**
+ * Auto sync gives a player other lines for a subtitle it has. The players with text tracks of
+ * their own each say in their own way what is on and take a track out in their own way, and
+ * the viewer may have used their menu since.
+ */
+test.describe('lines moved by auto sync', () => {
+  /** What the player's button does. */
+  const OFF: Record<string, (player: never) => void> = {
+    videojs: (p: { textTracks(): ArrayLike<TextTrack> }) => {
+      for (const t of Array.from(p.textTracks())) t.mode = 'disabled';
+    },
+    videojs10: (p: { store: { selectSubtitlesTrack(id: null): void } }) =>
+      p.store.selectSubtitlesTrack(null),
+    shaka: (p: { selectTextTrack(t: null): void }) => p.selectTextTrack(null),
+    vidstack: (p: { textTracks: Iterable<{ mode: string }> }) => {
+      for (const t of p.textTracks) t.mode = 'disabled';
+    },
+    bitmovin: (p: { subtitles: { list(): { id: string }[]; disable(id: string): void } }) => {
+      for (const t of p.subtitles.list()) p.subtitles.disable(t.id);
+    },
+    artplayer: (p: { subtitle: { show: boolean } }) => {
+      p.subtitle.show = false;
+    },
+  };
+
+  for (const [player, off] of Object.entries(OFF)) {
+    test(`${player}: take the place of the ones it has, on or off as those are`, async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        const answers: ((lines: number) => void)[] = [];
+        const clock = (s: number) => new Date(s * 1000).toISOString().slice(11, 23);
+        Object.assign(window, { __answers: answers });
+        window.__options = {
+          sync: true,
+          syncer: (req: { format: string }) =>
+            new Promise((ok) => {
+              answers.push((lines) => {
+                // As many as asked for, to tell them by.
+                const cues = Array.from({ length: lines }, (_, i) => [
+                  `${clock(i * 100)} --> ${clock(i * 100 + 99)}`,
+                  'Moved.',
+                ]);
+                const vtt = ['WEBVTT', ...cues.map((c) => c.join('\n'))].join('\n\n');
+                const text = req.format === 'vtt' ? vtt : vtt.slice(8).replaceAll('.', ',');
+                ok({ status: 'moved', text, format: req.format });
+              });
+            }),
+        };
+      });
+      await open(page, player);
+      const choose = (n: number) =>
+        page.evaluate((i) => {
+          const row = window.__handle().tracks()[i];
+          return row && window.__handle().select(row);
+        }, n);
+      const answer = (n: number, lines: number) =>
+        page.evaluate(
+          ([i, k]) =>
+            (window as unknown as { __answers: ((k: number) => void)[] }).__answers[i as number]?.(
+              k as number,
+            ),
+          [n, lines],
+        );
+      const cues = () =>
+        page.evaluate(async () => {
+          const { cues, url } = window.__state();
+          return cues ?? (url ? (await (await fetch(url)).text()).split('-->').length - 1 : 0);
+        });
+
+      await choose(0);
+      await expect.poll(cues).toBeGreaterThan(10);
+      await answer(0, 3);
+      await expect.poll(cues).toBe(3);
+
+      await choose(1);
+      await expect.poll(cues).toBeGreaterThan(10);
+      await page.evaluate(`(${off})(window.__target())`);
+      await answer(1, 5);
+      await page.waitForTimeout(500);
+      const { showing, active } = await page.evaluate(() => window.__state());
+      const shown = await page.evaluate(
+        () => (window.__target() as { subtitle?: { show: boolean } }).subtitle?.show ?? false,
+      );
+      expect({ showing, active: player === 'artplayer' ? 0 : active, shown }).toEqual({
+        showing: 0,
+        active: 0,
+        shown: false,
+      });
+    });
+  }
+});
+
+/**
  * The commercial players, split by what a licence actually gates.
  *
  * Three of the four load and construct without a key, and that is enough to check the
