@@ -68,12 +68,24 @@ export interface PlayerBinding<T = unknown> {
   api?: {
     /** Publish one track. May return a handle the player later needs back. */
     add(target: T, spec: TrackSpec): unknown;
-    /** Show the track previously added, identified by the value `add` returned. */
-    show(target: T, added: unknown, spec: TrackSpec): void;
+    /**
+     * Show the track previously added, identified by the value `add` returned. `again` when
+     * it takes the place of one that was on: what the viewer hid stays hidden.
+     */
+    show(target: T, added: unknown, spec: TrackSpec, again?: boolean): void;
+    /** Whether that track is on. The viewer may have used the player's menu. */
+    isOn(target: T, added: unknown): boolean;
+    /** Take that one track out. Not there for a player that cannot, or that has only one. */
+    remove?(target: T, added: unknown): void;
     /** Remove everything this adapter added. Must not touch the player's own tracks. */
     clear(target: T): void;
     /** Subscribe to whatever the player calls "the source changed". */
     events?(target: T, onChange: () => void): () => void;
+    /**
+     * Set when a track can only be published by loading the source again. With `sync` on the
+     * file is then compared first and published once, rather than shown and moved.
+     */
+    reloads?: true;
   };
 
   /**

@@ -8,6 +8,7 @@ build step, no install, no import map, no account and no key.
 - [What gets downloaded](#what-gets-downloaded)
 - [The handle](#the-handle)
 - [Query API](#query-api)
+- [Auto sync](#auto-sync)
 - [Playback debugger](#playback-debugger)
 - [Pinning a version](#pinning-a-version)
 - [Content Security Policy](#content-security-policy)
@@ -77,25 +78,28 @@ of itself.
 
 ## What gets downloaded
 
-The script tag is about 2 KB over the wire. Everything else is fetched only if your
+The script tag is about 3 KB over the wire. Everything else is fetched only if your
 page turns out to need it.
 
 | File                                            | Fetched when                                         | Gzipped |
 | ----------------------------------------------- | ---------------------------------------------------- | ------- |
-| `subtitle-helper.js` / `subtitle-helper.esm.js` | always                                               | ~1.8 KB |
-| the shared core                                 | on the first `attach()`, `query()` or `get()`        | ~10 KB  |
-| the element engine                              | the target is a plain `<video>`, or a query          | ~0.1 KB |
-| the player bindings                             | the target is a player, or a player owns the element | ~6 KB   |
-| the debugger                                    | a page passes a [debugger key](#playback-debugger)   | ~6.6 KB |
+| `subtitle-helper.js` / `subtitle-helper.esm.js` | always                                               | ~3 KB   |
+| the shared core                                 | on the first `attach()`, `query()` or `get()`        | ~15 KB  |
+| the element engine                              | the target is a plain `<video>`, or a query          | ~2 KB   |
+| the player bindings                             | the target is a player, or a player owns the element | ~7 KB   |
+| the debugger                                    | a page passes a [debugger key](#playback-debugger)   | ~7 KB   |
+| auto sync                                       | a subtitle is to be [put in time](#auto-sync)        | ~11 KB  |
 
-So a page with a bare `<video>` costs about 12 KB and never downloads the sixteen
+So a page with a bare `<video>` costs about 20 KB and never downloads the sixteen
 bindings or the resolver that picks between them. A page with a player costs about
-18 KB. The split is decided by looking at the target, and it errs towards fetching the
+27 KB. The split is decided by looking at the target, and it errs towards fetching the
 bindings: a `<video>` that Video.js has taken over is still a `<video>`, and putting a
 plain text track on one publishes something the player renders nothing from.
 
+Auto sync then fetches its worker, engine and voice detector, 1.3 MB that the browser keeps.
+
 Nothing subtitle-related is downloaded until a selection is made, and no request is
-made at all until you call `attach`, `query`, `get` or `debug`.
+made at all until you call `attach`, `query`, `get`, `sync` or `debug`.
 
 To spend the requests earlier, on a page that knows a player is coming:
 
@@ -187,6 +191,30 @@ into a blob URL or a `<track>` directly, for when you kept the loaded bytes your
 
 Every query and download carries `client=loader`, so the loader's traffic can be told
 apart. A page's own `clientName` replaces the name on queries, never on downloads.
+
+## Auto sync
+
+A subtitle file that is seconds off, runs at another speed or slips after a cut scene can be
+put in time with the film by itself. It needs 0.9.17 or later.
+
+For the subtitles `attach` offers, one option:
+
+```js
+SubtitleDB.attach(video, { hint: { imdbId: 'tt0133093' }, autoSelect: true, sync: true });
+```
+
+For a file of your own, one call with the element or the player:
+
+```js
+const track = document.querySelector('track'); // or a URL, a File, or the text itself
+const result = await SubtitleDB.sync(player, track);
+
+result.status; // 'moved', 'on-time', 'unsure', 'other-film' or 'failed'
+result.text; // the lines as WebVTT, moved or as they came
+```
+
+A `<track>` shows the moved lines by itself. What it compares, what the result holds, how
+often it is right and what it costs is in [documentation.md](documentation.md#auto-sync).
 
 ## Playback debugger
 
@@ -357,7 +385,7 @@ media-src   blob:
 rather than as a link to our origin, because a cross-origin `<track>` without
 permissive CORS fails by rendering nothing at all rather than by reporting an error.
 
-### On-device transcription
+### On-device transcription and auto sync
 
 If you turn on `transcribe`, selecting the transcription row loads the engine chunk
 and its worker from this CDN, the whisper.cpp build next to them, and the models from
@@ -376,8 +404,12 @@ worker chunk from this CDN, which `script-src` already allows for the loader.
 covers the build (fetched from here) and the models (the HuggingFace hub, which
 redirects downloads to `*.hf.co`). This is a deliberate third-party exposure: a visitor
 who runs transcription fetches the model bytes from HuggingFace. Nothing loads from it
-unless transcription is both enabled and selected, and `models` in the `transcribe`
-options points the download at a copy you host instead.
+unless transcription is both enabled and selected, or a file is put in time by auto sync,
+and `models` in the `transcribe` options points the download at a copy you host instead.
+
+Auto sync runs in the same worker and needs the same directives, from the first file it is to
+compare. Of the models it fetches the voice detector alone, 0.9 MB, always from HuggingFace.
+Where the policy forbids that, it answers `failed` and leaves the file as it came.
 
 ## Self-hosting
 

@@ -98,6 +98,12 @@ with the file the session fetched (already shifted, and in the viewer's language
 the corpus had one to line up), and resolves with that file. A run that covers a short
 file while a lookup is out waits for the answer before it resolves.
 
+[Auto sync](../autosync/README.md) listens with the same two workers, through
+`src/listen.ts`. Its live worker loads the voice detector and no speech model. Its audio
+worker reads `whole` segments or clusters, since any stretch about there does, and opens a
+source for `parts` of it only: a server without Range support is an error there, and not a
+download of the film.
+
 ## Models
 
 q8_0 on purpose: on single-thread WebAssembly it is the fastest quantisation measured

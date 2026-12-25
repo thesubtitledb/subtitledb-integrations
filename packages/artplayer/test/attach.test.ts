@@ -1,4 +1,4 @@
-import { SubtitleDbClient } from '@subtitledb/core';
+import { SubtitleDbClient, syncResult } from '@subtitledb/core';
 import { describe, expect, it, vi } from 'vitest';
 import { bundleSubtitle, movieBundle, stubFetch } from '../../core/test/fixtures.js';
 import { type ArtplayerLike, attachSubtitleDb, UnknownPlayerError } from '../src/index.js';
@@ -159,6 +159,49 @@ describe('ArtPlayer adapter', () => {
     expect(switched[0]?.url.startsWith('blob:')).toBe(true);
     expect(switched[0]?.opts?.type).toBe('srt');
     expect(art.subtitle.show).toBe(true);
+    handle.destroy();
+  });
+
+  it('auto sync hands over moved lines without a notice, for the subtitle that is on', async () => {
+    const { art, emit, switched } = fakeArtplayer();
+    const { client } = wire([
+      ...RESOLVE_TITLE,
+      { match: /\/get\/\d$/, text: '1\n00:00:01,000 --> 00:00:02,000\nhello\n' },
+    ]);
+    const asked: Array<(text: string) => void> = [];
+    const [onSync, onSelected] = [vi.fn(), vi.fn()];
+    const handle = attachSubtitleDb(art, {
+      client,
+      onSelected,
+      sync: { onSync },
+      syncer: (req) =>
+        new Promise((ok) => {
+          asked.push((text) => ok(syncResult('moved', { text, format: req.format })));
+        }),
+    });
+    const [first, second] = (await handle.refresh()).candidates;
+    if (!first || !second) throw new Error('expected two candidates');
+    await handle.select(first);
+    await handle.select(second);
+    art.subtitle.show = false;
+    asked[0]?.('the first, moved');
+    await vi.waitFor(() => expect(onSync).toHaveBeenCalledTimes(1));
+    expect(switched).toHaveLength(2);
+    expect(onSelected).toHaveBeenCalledTimes(2);
+    asked[1]?.('the second, moved');
+    await vi.waitFor(() => expect(switched).toHaveLength(3));
+    expect(await (await fetch(switched[2]?.url ?? '')).text()).toBe('the second, moved');
+    expect(switched[2]?.opts?.name).toBeUndefined();
+    expect(art.subtitle.show).toBe(false);
+
+    // Another copy of the film is compared again. The page has a subtitle of its own by then.
+    Object.assign(art.video ?? {}, { currentSrc: 'https://cdn.test/The.Matrix.1999.2160p.mkv' });
+    emit('restart');
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    Object.assign(art.subtitle, { option: { url: 'https://site.test/own.vtt' } });
+    asked[2]?.('moved again');
+    await vi.waitFor(() => expect(onSync).toHaveBeenCalledTimes(3));
+    expect(switched).toHaveLength(3);
     handle.destroy();
   });
 

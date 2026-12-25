@@ -10,8 +10,9 @@ import { attach, preload } from './attach.js';
 import { setBasePath } from './base.js';
 import { debug } from './debug.js';
 import { get, query, toBlobUrl, toTrack } from './query.js';
+import { sync } from './sync.js';
 
 declare const __SDB_VERSION__: string;
 
-export { attach, debug, get, preload, query, setBasePath, toBlobUrl, toTrack };
+export { attach, debug, get, preload, query, setBasePath, sync, toBlobUrl, toTrack };
 export const version = __SDB_VERSION__;

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Auto sync: a subtitle file put in time with the film</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <h1>Auto sync: a subtitle file put in time with the film</h1>
+      <p>
+        The page has a subtitle file that is off. One call moves it:
+        <code>SubtitleDB.sync(player, file)</code>. The loader comes from the CDN like any other
+        page (<code>?cdn=http://localhost:4174</code> points it at a local build). A minute of
+        Sintel plays as a plain file, through hls.js, dash.js or Shaka.
+      </p>
+    </header>
+
+    <main class="grid">
+      <section>
+        <div class="picker" id="players">
+          <button type="button" data-player="native">Plain video</button>
+          <button type="button" data-player="hlsjs">hls.js</button>
+          <button type="button" data-player="dashjs">dash.js</button>
+          <button type="button" data-player="shaka">Shaka</button>
+        </div>
+        <div class="picker">
+          <label>The file is off by <input id="off" type="number" value="4" step="0.5" /> s</label>
+          <button type="button" id="go">Put it in time</button>
+        </div>
+        <div id="stage" class="stage"></div>
+      </section>
+
+      <aside class="panel">
+        <h2>What happened</h2>
+        <p class="state" id="state">pick a player</p>
+        <dl id="result"></dl>
+        <h2>The lines</h2>
+        <ol id="lines" class="candidates"></ol>
+      </aside>
+    </main>
+
+    <script>
+      const CDN = new URL(location.href).searchParams.get('cdn') || 'https://cdn.thesubtitledb.org';
+      const el = (id) => document.getElementById(id);
+      const loader = document.createElement('script');
+      loader.src = `${CDN}/latest/subtitle-helper.js`;
+      document.head.appendChild(loader);
+
+      const at = (path) => new URL(`vendor/subbot/${path}`, location.href).href;
+      const FILE = at('sintel-excerpt.en.srt');
+
+      function script(src) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = src;
+          s.onload = resolve;
+          s.onerror = () => reject(new Error(`could not load ${src}`));
+          document.head.appendChild(s);
+        });
+      }
+
+      /** Each starts its player on `video` and answers what to hand SubtitleDB. */
+      const PLAYERS = {
+        async native(video) {
+          video.src = at('sintel-excerpt.webm');
+          return video;
+        },
+        async hlsjs(video) {
+          await script('./vendor/hlsjs/hls.min.js');
+          const hls = new window.Hls();
+          hls.attachMedia(video);
+          hls.loadSource(at('hls-opus/audio.m3u8'));
+          return hls;
+        },
+        async dashjs(video) {
+          await script('./vendor/dashjs/dash.all.min.js');
+          const player = window.dashjs.MediaPlayer().create();
+          player.initialize(video, at('dash-opus/manifest.mpd'), false);
+          return player;
+        },
+        async shaka(video) {
+          await script('./vendor/shaka/shaka-player.compiled.js');
+          window.shaka.polyfill.installAll();
+          const player = new window.shaka.Player();
+          await player.attach(video);
+          await player.load(at('dash-opus/manifest.mpd'));
+          return player;
+        },
+      };
+
+      let player = null;
+
+      async function mount(name) {
+        const video = document.createElement('video');
+        Object.assign(video, { id: 'player', className: 'player', controls: true, muted: true });
+        el('stage').replaceChildren(video);
+        for (const b of el('players').children) b.classList.toggle('on', b.dataset.player === name);
+        player = await PLAYERS[name](video);
+        el('state').textContent = 'ready';
+      }
+
+      /** The page's own file, `seconds` later than it should be, as text. */
+      async function late(seconds) {
+        const srt = await (await fetch(FILE)).text();
+        return srt.replace(/(\d+):(\d+):(\d+),(\d+)/g, (_, h, m, s, ms) => {
+          const t = ((+h * 60 + +m) * 60 + +s + seconds) * 1000 + +ms;
+          return new Date(Math.max(0, t)).toISOString().slice(11, 23).replace('.', ',');
+        });
+      }
+
+      /** Takes a file as SubtitleDB.sync does, and shows what became of it. */
+      async function sync(file, options) {
+        el('state').textContent = 'listening';
+        const from = performance.now();
+        const result = await SubtitleDB.sync(player, file, options);
+        const took = Math.round(performance.now() - from);
+        el('state').textContent = result.status;
+        el('result').replaceChildren(
+          ...Object.entries({
+            offsetMs: result.offsetMs,
+            rate: result.rate,
+            confidence: result.confidence.toFixed(3),
+            'sound heard': `${result.heard} s`,
+            took: `${took} ms`,
+            ...(result.error && { error: result.error.message }),
+          }).flatMap(([k, v]) => [
+            Object.assign(document.createElement('dt'), { textContent: k }),
+            Object.assign(document.createElement('dd'), { textContent: v }),
+          ]),
+        );
+        el('lines').replaceChildren(
+          ...result.text
+            .split('\n\n')
+            .filter((c) => c.includes('-->'))
+            .map((c) => Object.assign(document.createElement('li'), { textContent: c })),
+        );
+        const track = document.createElement('track');
+        track.default = true;
+        track.src = URL.createObjectURL(new Blob([result.text], { type: 'text/vtt' }));
+        el('player').replaceChildren(track);
+        return { ...result, error: result.error?.message, took };
+      }
+
+      for (const b of el('players').children)
+        b.addEventListener('click', () => mount(b.dataset.player));
+      el('go').addEventListener('click', async () => {
+        if (!player) await mount('native');
+        await sync(await late(Number(el('off').value)));
+      });
+
+      // The end to end run drives the page through these.
+      window.__autosync = { mount, late, sync, player: () => player };
+    </script>
+  </body>
+</html>

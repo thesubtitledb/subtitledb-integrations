@@ -19,9 +19,38 @@ export interface Source {
   duration: number;
   codec: AudioCodec;
   container: string;
-  /** `signal` aborted, no more is asked for and it rejects. */
-  chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]>;
+  /**
+   * `signal` aborted, no more is asked for and it rejects. `whole`: where the sound comes in
+   * segments or clusters, those nearest by, and all that is in them.
+   */
+  chunks(t0: number, t1: number, signal?: AbortSignal, whole?: boolean): Promise<EncodedChunk[]>;
   trim?(keep: Array<[number, number]>): void;
+}
+
+/** Whole pieces that come to this much of a stretch are as good as all of it. */
+const ENOUGH = 0.9;
+
+/**
+ * The pieces in a row that are nearest to a stretch and about as long: the first, and the one
+ * behind the last. None where they are so long that most of them would be decoded for nothing.
+ */
+function nearest(
+  pieces: ReadonlyArray<readonly [start: number, end: number]>,
+  t0: number,
+  t1: number,
+): [number, number] {
+  let row: [number, number] = [0, 0];
+  let off = Number.POSITIVE_INFINITY;
+  let j = 0;
+  for (const [i, [start]] of pieces.entries()) {
+    while (j < pieces.length && (pieces[j] as [number, number])[1] - start < ENOUGH * (t1 - t0))
+      j++;
+    const end = pieces[j]?.[1];
+    if (end === undefined) break;
+    const far = Math.abs(start + end - t0 - t1);
+    if (far < off && end - start <= 2 * (t1 - t0)) [off, row] = [far, [i, j + 1]];
+  }
+  return row;
 }
 
 export function sniff(head: Uint8Array): 'mp4' | 'mkv' | 'ts' | 'm3u8' | 'mpd' | null {
@@ -199,14 +228,37 @@ export class MkvSource implements Source {
     return this;
   }
 
-  async chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]> {
+  async chunks(
+    t0: number,
+    t1: number,
+    signal?: AbortSignal,
+    whole?: boolean,
+  ): Promise<EncodedChunk[]> {
+    const { cues, segmentStart, timestampScale } = this.h;
     const out: EncodedChunk[] = [];
     let p = ebml.clusterFor(this.h, t0);
     for (const [at, t] of this.seen) if (t <= t0 && at > p) p = at;
-    const end = this.h.segmentEnd ?? this.r.size ?? Number.POSITIVE_INFINITY;
+    let end = this.h.segmentEnd ?? this.r.size ?? Number.POSITIVE_INFINITY;
+    let [from, to] = [t0 - 0.5, t1];
+    let { r } = this;
+    if (whole) {
+      const times = cues.map((c) => (c.time * timestampScale) / 1e9);
+      const [i, j] = nearest(
+        times.map((t, k) => [t, times[k + 1] ?? this.duration]),
+        t0,
+        t1,
+      );
+      const [first, behind] = [cues[i], cues[j]];
+      if (j && first && behind && behind.position > first.position) {
+        // The Cues say where all of it is: one request, and nothing around it.
+        [p, end] = [segmentStart + first.position, segmentStart + behind.position];
+        [from, to] = [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+        r = await r.part(p, end);
+      }
+    }
     for (let guard = 0; guard < 100000 && p < end; guard++) {
       signal?.throwIfAborted();
-      const head = await this.r.read(p, p + 16);
+      const head = await r.read(p, p + 16);
       const e = ebml.element(head, 0);
       if (!e) break;
       if (e.id !== ebml.EBML_ID.Cluster) {
@@ -217,7 +269,7 @@ export class MkvSource implements Source {
       // A cluster is read whole: its audio blocks sit between video frames, and one
       // read of the lot costs less than a read per block.
       const size = e.size === ebml.EBML_UNKNOWN ? 4 * 1024 * 1024 : e.size;
-      const bytes = await this.r.read(p, p + e.start + size);
+      const bytes = await r.read(p, p + e.start + size);
       const cluster = ebml.parseCluster(bytes, {
         ...e,
         start: e.start,
@@ -225,9 +277,10 @@ export class MkvSource implements Source {
       });
       this.seen.set(p, (cluster.time * this.h.timestampScale) / 1e9);
       const chunks = ebml.chunksOfCluster(this.h, this.track, cluster);
-      for (const c of chunks) if (c.ts < t1 && c.ts >= t0 - 0.5) out.push(c);
-      const first = chunks[0]?.ts;
-      if (first !== undefined && first >= t1) break;
+      for (const c of chunks) if (c.ts < to && c.ts >= from) out.push(c);
+      // All that follows is later still, and a cluster is seconds of the picture too.
+      const last = chunks[chunks.length - 1]?.ts;
+      if (last !== undefined && last >= to) break;
       p += e.size === ebml.EBML_UNKNOWN ? cluster.end : e.start + e.size;
     }
     return out;
@@ -369,6 +422,9 @@ async function fetchRange(
   // A server that ignored the Range answers the whole file with 200.
   return range && res.status === 200 ? bytes.subarray(range[0], range[1]) : bytes;
 }
+
+/** When a segment is on the film's clock. */
+const at = (s: Segment) => s.start + (s.late ?? 0);
 
 /** Segments demuxed each on its own and put at the film's times, their audio kept until trimmed. */
 export class SegmentedSource implements Source {
@@ -589,7 +645,6 @@ export class SegmentedSource implements Source {
 
   /** The segments that reach into any of `spans`. */
   private within(spans: Array<[number, number]>): number[] {
-    const at = (s: Segment) => s.start + (s.late ?? 0);
     return this.segments.flatMap((s, i) => {
       const next = this.segments[i + 1];
       const end = Math.max(at(s) + s.duration, next?.part === s.part ? at(next) : 0);
@@ -597,7 +652,17 @@ export class SegmentedSource implements Source {
     });
   }
 
-  async chunks(t0: number, t1: number, signal?: AbortSignal): Promise<EncodedChunk[]> {
+  async chunks(
+    t0: number,
+    t1: number,
+    signal?: AbortSignal,
+    whole?: boolean,
+  ): Promise<EncodedChunk[]> {
+    const read = (row: number[]) => readAll(row, (i) => this.segment(i), signal);
+    const all = [...this.segments.keys()];
+    const span = (s: Segment) => [at(s), at(s) + s.duration] as const;
+    const near = whole ? all.slice(...nearest(this.segments.map(span), t0, t1)) : [];
+    if (near.length) return (await read(near)).flat();
     let want: number[] = [];
     let got: EncodedChunk[][] = [];
     // What is heard can show that the window is in other segments than the ones listed there.
@@ -605,7 +670,7 @@ export class SegmentedSource implements Source {
       const next = this.within([[t0 - 0.5, t1 + 0.5]]);
       if (next.join() === want.join()) break;
       want = next;
-      got = await readAll(want, (i) => this.segment(i), signal);
+      got = await read(want);
     }
     return got.flat().filter((c) => c.ts < t1 && c.ts >= t0 - 0.5);
   }
@@ -646,7 +711,7 @@ export async function openUrl(
     const res = await fetchFn(url).catch(() => null);
     if (!res?.ok)
       throw new SubbotError(
-        'a script feeds this video: pass its hls.js, dash.js or Shaka object as `owner`, or the address of the stream as `transcribe.source`',
+        'a script feeds this video: pass the hls.js, dash.js or Shaka object that does, as `owner` next to the video, or the address of the stream as `source`',
         'audio_unreadable',
       );
     return openBlob(await res.blob(), language);

@@ -26,7 +26,8 @@ export type ToAsr =
       type: 'init';
       role: 'asr';
       wasmUrl: string;
-      modelUrl: string;
+      /** Null: only the voice detector is wanted. */
+      modelUrl: string | null;
       vadUrl: string | null;
       cacheName: string;
       /** Load the model now. Else the engine alone comes up, and `load` brings the model later. */
@@ -56,11 +57,15 @@ export type FromAsr =
   | { type: 'error'; id?: number; message: string; code?: string };
 
 /** How the audio worker is told where the bytes are. */
-export type SourceSpec =
+export type SourceSpec = (
   | { kind: 'blob'; blob: Blob }
   | { kind: 'url'; url: string }
   | { kind: 'hls'; url: string }
-  | { kind: 'dash'; url: string };
+  | { kind: 'dash'; url: string }
+) & {
+  /** Only some of it is wanted: a host that can only send all of a film is an error. */
+  parts?: boolean;
+};
 
 /** What a request is for: a playlist or a manifest, a key it names, or the media. */
 export type Wanted = 'list' | 'key' | 'media';
@@ -77,7 +82,8 @@ export interface Answer {
 export type ToAudio =
   /** With `ask` the page makes the requests: `fetch` below, answered by `fetched`. */
   | { type: 'init'; role: 'audio'; source: SourceSpec; language?: string; ask?: boolean }
-  | { type: 'read'; id: number; t0: number; t1: number }
+  /** `whole`: about that much from about there, in the pieces the film is fetched in. */
+  | { type: 'read'; id: number; t0: number; t1: number; whole?: boolean }
   /** Nobody waits for that read any more. */
   | { type: 'cancel'; id: number }
   | { type: 'fetched'; n: number; answer: Answer }

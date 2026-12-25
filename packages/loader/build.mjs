@@ -63,6 +63,7 @@ const chunks = await build({
     join(here, 'src/chunks/engine.ts'),
     join(here, 'src/chunks/players.ts'),
     join(here, 'src/chunks/subbot.ts'),
+    join(here, 'src/chunks/autosync.ts'),
     join(here, 'src/chunks/debug.ts'),
   ],
   outdir: versioned,
@@ -76,13 +77,26 @@ const chunks = await build({
   metafile: true,
 });
 
-/** Source entry basename to the hashed file it produced. */
+const base = (path) => path.slice(path.lastIndexOf('/') + 1);
+const outputs = Object.fromEntries(
+  Object.entries(chunks.metafile.outputs).map(([file, meta]) => [base(file), meta]),
+);
+/** The files `file` imports before it runs, and what those import. */
+const under = (file) => [
+  ...new Set(
+    outputs[file].imports
+      .filter((i) => i.kind === 'import-statement')
+      .flatMap((i) => [base(i.path), ...under(base(i.path))]),
+  ),
+];
+/** Source entry basename to the hashed file it produced, and to what comes with that. */
 const named = {};
-for (const [file, meta] of Object.entries(chunks.metafile.outputs)) {
-  const from = meta.entryPoint;
-  if (!from) continue;
-  const name = from.slice(from.lastIndexOf('/') + 1).replace(/\.ts$/, '');
-  named[name] = file.slice(file.lastIndexOf('/') + 1);
+const along = {};
+for (const [file, { entryPoint }] of Object.entries(outputs)) {
+  if (!entryPoint) continue;
+  const name = base(entryPoint).replace(/\.ts$/, '');
+  named[name] = file;
+  along[name] = under(file);
 }
 // ---- pass one-b: the worker ------------------------------------------------
 //
@@ -98,11 +112,13 @@ const worker = await build({
   metafile: true,
 });
 for (const [file, meta] of Object.entries(worker.metafile.outputs)) {
-  if (meta.entryPoint) named['subbot-worker'] = file.slice(file.lastIndexOf('/') + 1);
+  if (meta.entryPoint) named['subbot-worker'] = base(file);
 }
-for (const name of ['engine', 'players', 'subbot', 'subbot-worker', 'debug']) {
+for (const name of ['engine', 'players', 'subbot', 'subbot-worker', 'autosync', 'debug']) {
   if (!named[name]) throw new Error(`chunk pass produced no ${name} entry`);
 }
+along.subbot.push(named['subbot-worker']);
+along.autosync.push(named['subbot-worker']);
 
 // ---- pass two: the loader --------------------------------------------------
 
@@ -122,6 +138,7 @@ async function loader({ file, name, format, global: globalName }, dir, pinned) {
     define: {
       __SDB_VERSION__: JSON.stringify(version),
       __SDB_CHUNKS__: JSON.stringify(named),
+      __SDB_ALONG__: JSON.stringify(along),
       __SDB_BASE__: JSON.stringify(PINNED),
       __SDB_PIN__: JSON.stringify(pinned),
     },

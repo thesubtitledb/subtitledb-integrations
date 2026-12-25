@@ -98,8 +98,9 @@ export const SRT = '1\n00:00:01,000 --> 00:00:02,000\nWake up, Neo.\n';
 export const ownsTracks = (name: string): boolean =>
   Boolean(BINDINGS.find((b) => b.name === name)?.api);
 
-export function client() {
+export function client(more: Parameters<typeof stubFetch>[0] = []) {
   const { fetch, calls } = stubFetch([
+    ...more,
     {
       match: /by-imdb/,
       body: movieBundle([
@@ -175,17 +176,20 @@ export const FAKES: Record<string, () => unknown> = {
   // Shaka 5. It dropped setTextTrackVisibility and kept setTextVisibility, which is
   // the branch the shipped library actually takes. Version 4 is covered separately.
   shaka: () => {
-    const got: unknown[] = [];
+    const got: { id: number; src: string; active: boolean }[] = [];
     const media = fakeVideo();
     return {
       __got: got,
-      addTextTrackAsync: async (url: string) => {
-        got.push(url);
-        return { id: got.length };
+      addTextTrackAsync: async (src: string) => {
+        const track = { id: got.length + 1, src, active: false };
+        got.push(track);
+        return { ...track };
       },
-      selectTextTrack: () => {},
+      selectTextTrack: (one: { id: number } | null) => {
+        for (const t of got) t.active = t.id === one?.id;
+      },
       setTextVisibility: () => {},
-      getTextTracks: () => [],
+      getTextTracks: () => got.map((t) => ({ ...t })),
       getMediaElement: () => media,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -208,13 +212,18 @@ export const FAKES: Record<string, () => unknown> = {
     return { tagName: 'MEDIA-PLAYER', el: fakeVideo(), startLoading: () => {}, textTracks: tracks };
   },
   bitmovin: () => {
-    const list: { id?: string }[] = [];
+    const list: { id?: string; enabled?: boolean }[] = [];
     const media = fakeVideo();
     return {
       __got: list,
       subtitles: {
-        add: (t: { id?: string }) => list.push(t),
-        enable: () => {},
+        add: (t: { id?: string }) => {
+          // It takes no second one with the same id.
+          if (!list.some((own) => own.id === t.id)) list.push({ ...t, enabled: false });
+        },
+        enable: (id: string) => {
+          for (const t of list) t.enabled = t.id === id;
+        },
         remove: (id: string) => {
           const at = list.findIndex((t) => t.id === id);
           if (at >= 0) list.splice(at, 1);
@@ -235,12 +244,31 @@ export const FAKES: Record<string, () => unknown> = {
   // A real THEOplayer always has a source once it is playing anything, and the
   // binding publishes by rewriting it. A fake without one made every assertion pass
   // while the player received nothing at all.
-  theoplayer: () => ({
-    textTracks: [] as unknown[],
-    play: () => {},
-    element: fakeVideo(),
-    source: { sources: [{ src: 'https://cdn.test/stream.m3u8' }], textTracks: [] as unknown[] },
-  }),
+  theoplayer: () => {
+    type Text = { label: string; src: string; default?: boolean };
+    const textTracks: { label: string; src: string; mode: string }[] = [];
+    const element = fakeVideo();
+    let source = { sources: [{ src: 'https://cdn.test/stream.m3u8' }], textTracks: [] as Text[] };
+    return {
+      __got: textTracks,
+      textTracks,
+      play: () => {},
+      element,
+      get source() {
+        return source;
+      },
+      // The film is loaded again, from the start and as another blob.
+      set source(next) {
+        source = next;
+        (element as { currentSrc: string }).currentSrc = `blob:film-${textTracks.length}`;
+        const own = next.textTracks.map((t) => ({
+          ...t,
+          mode: t.default ? 'showing' : 'disabled',
+        }));
+        textTracks.splice(0, textTracks.length, ...own);
+      },
+    };
+  },
   plyr: () => ({ media: fakeVideo(), toggleCaptions: () => {}, currentTrack: -1 }),
   dplayer: () => ({ video: fakeVideo(), seek: () => {}, notice: () => {} }),
   clappr: () => ({
@@ -276,7 +304,9 @@ export const FAKES: Record<string, () => unknown> = {
       setting: { add: () => {} },
       subtitle: {
         show: false,
+        option: null as { url: string } | null,
         switch(url: string, opt?: Record<string, unknown>) {
+          this.option = { url };
           got.length = 0;
           got.push({ url, ...opt });
           template.$track = {

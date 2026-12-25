@@ -134,8 +134,10 @@ export function srtToVtt(input: string): string {
 
 /** `{\an8}`, `{\i1}` and friends. Styling we cannot express, so it is removed. */
 function stripAssOverrides(s: string): string {
-  return s
-    .replace(/\{[^}]*\}/g, '')
+  // Up to the last one that ends: an open one behind it would be looked for to the end of the
+  // file, and so would each of thousands.
+  const end = s.lastIndexOf('}') + 1;
+  return (s.slice(0, end).replace(/\{[^}]*\}/g, '') + s.slice(end))
     .replace(/\\[Nn]/g, '\n')
     .replace(/\\h/g, ' ');
 }

@@ -8,6 +8,7 @@ import {
   type LoadedSubtitle,
   type MediaHint,
   type MediaRef,
+  type OnScreen,
   oneAtATime,
   type PlayerInfo,
   type PlayerVia,
@@ -16,6 +17,7 @@ import {
   type SessionOptions,
   type SubtitleDbHandle,
   type SubtitleSession,
+  type SyncResult,
   sameOffer,
   subtitleMime,
   UnknownPlayerError,
@@ -37,6 +39,8 @@ export interface ArtplayerLike {
   subtitle: {
     switch(url: string, opts?: { name?: string; type?: string }): void | Promise<void>;
     show: boolean;
+    /** What it was given last. */
+    option?: { url?: string } | null;
   };
   setting: {
     add(item: Record<string, unknown>): void;
@@ -149,6 +153,8 @@ export function attachSubtitleDb(
   let latest: ResolveResult | null = null;
   let offered: Candidate[] = [];
   let chosen: Candidate | null = null;
+  /** The subtitle that is on, for `sync`. */
+  let shown: OnScreen | null = null;
   /** Counts selections, so a slow one that ends after a later one is dropped. */
   let selection = 0;
   /** The source the subtitle on screen was chosen for. */
@@ -180,15 +186,31 @@ export function attachSubtitleDb(
       chosen = before;
       return;
     }
-    const url = blobUrlFor(loaded.text, loaded.format);
-    objectUrls.push(url);
-    await art.subtitle.switch(url, {
-      name: candidateLabel(c),
-      type: artType(loaded.format),
+    const on: OnScreen = session.onScreen(loaded, {
+      put: async () => {
+        // Not when the page has given ArtPlayer another subtitle since.
+        const { option } = art.subtitle;
+        if (on === shown && (!option || option.url === objectUrls.at(-1))) await publish(on.now);
+      },
+      changed: () => {
+        if (on === shown) options.onSelected?.(on.now);
+      },
     });
+    shown = on;
+    await publish(on.now, candidateLabel(c));
     art.subtitle.show = true;
-    options.onSelected?.(loaded);
+    options.onSelected?.(on.now);
+    if (session.syncing) void sync();
   }
+
+  /** With a name ArtPlayer announces the switch on the screen. */
+  async function publish({ text, format }: LoadedSubtitle, name?: string): Promise<void> {
+    const url = blobUrlFor(text, format);
+    objectUrls.push(url);
+    await art.subtitle.switch(url, { ...(name && { name }), type: artType(format) });
+  }
+
+  const sync = (): Promise<SyncResult> => session.sync(shown, { media: videoEl() });
 
   function buildMenu(result: ResolveResult): void {
     const selector = offered.map((c, i) => ({
@@ -242,10 +264,15 @@ export function attachSubtitleDb(
     if (!same || next.length === 0) {
       if (chosen) art.subtitle.show = false;
       chosen = null;
+      shown = null;
       selection++;
       builtFor = src;
       offered = next;
       buildMenu(result);
+    } else if (src !== builtFor) {
+      // The same title from another source may be another cut of it.
+      builtFor = src;
+      if (session.syncing) void sync();
     }
     if (result.selected && !chosen) await selectCandidate(result.selected.candidate);
     options.onResolved?.(result);
@@ -280,8 +307,10 @@ export function attachSubtitleDb(
     current: () => latest,
     refresh: resolveNow,
     select: selectCandidate,
+    sync,
     destroy() {
       destroyed = true;
+      shown = null;
       art.off?.('ready', onReady);
       art.off?.('restart', onRestart);
       for (const u of objectUrls) URL.revokeObjectURL(u);

@@ -157,13 +157,15 @@ describe('every chunk the loader can ask for exists', () => {
     // Two shared files, not one: the transcription chunk uses a corner of core (the
     // candidate label), and esbuild splits that corner from the rest.
     expect(shared.length, 'splitting produced no shared chunk').toBeGreaterThanOrEqual(1);
-    for (const name of ['engine', 'players', 'subbot']) {
+    for (const name of ['engine', 'players', 'subbot', 'autosync']) {
       const text = await readFile(join(out, 'v', version, manifest.chunks[name]), 'utf8');
       expect(
         shared.some((f) => text.includes(f)),
         `${name} imports no shared file`,
       ).toBe(true);
     }
+    // The entry knows them too, and asks for them with the chunk, not after it.
+    for (const file of shared) expect(iife).toContain(file);
     // The worker stands alone: spawned by URL from a blob, it carries what it needs.
     const worker = await readFile(
       join(out, 'v', version, manifest.chunks['subbot-worker']),
@@ -257,6 +259,7 @@ const SURFACE = [
   'preload',
   'query',
   'setBasePath',
+  'sync',
   'toBlobUrl',
   'toTrack',
   'version',
@@ -325,6 +328,19 @@ describe('the entry stays small enough to be worth splitting', () => {
       const gz = gzipSync(Buffer.from(text)).length;
       expect(gz, `${name} is ${gz} B gzipped`).toBeLessThan(6 * 1024);
     }
+  });
+
+  it('and auto sync under 11 KB, without the transcription it shares a worker with', async () => {
+    const { gzipSync } = await import('node:zlib');
+    const dir = join(out, 'v', version);
+    const engine = await readFile(join(dir, manifest.chunks.engine), 'utf8');
+    const text = await readFile(join(dir, manifest.chunks.autosync), 'utf8');
+    const files = (await readdir(dir)).filter((f) => f.endsWith('.js'));
+    // What it imports beyond what a page with the loader has already.
+    const more = files.filter((f) => text.includes(f) && !engine.includes(f));
+    const all = [text, ...(await Promise.all(more.map((f) => readFile(join(dir, f), 'utf8'))))];
+    const gz = all.reduce((sum, t) => sum + gzipSync(Buffer.from(t)).length, 0);
+    expect(gz, `auto sync is ${gz} B gzipped, with ${more}`).toBeLessThan(11 * 1024);
   });
 
   it('and the debugger chunk under 7 KB, since it rides along with a video', async () => {

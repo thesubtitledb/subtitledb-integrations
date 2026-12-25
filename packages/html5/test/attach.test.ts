@@ -1,4 +1,10 @@
-import { createSession, SubtitleDbClient } from '@subtitledb/core';
+import {
+  createSession,
+  SubtitleDbClient,
+  type SyncRequest,
+  type SyncResult,
+  syncResult,
+} from '@subtitledb/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bundleSubtitle, movieBundle, stubFetch } from '../../core/test/fixtures.js';
 import { attachSubtitleDb } from '../src/index.js';
@@ -118,6 +124,7 @@ function installDom(): { video: FakeVideo; tracks: FakeTrack[] } {
 }
 
 const SRT = '1\n00:00:01,000 --> 00:00:02,000\nWake up, Neo.\n';
+const ASS = '[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,Bonjour.\n';
 
 function attach(video: HTMLVideoElement, opts: Record<string, unknown> = {}) {
   const { fetch, calls } = stubFetch([
@@ -130,6 +137,7 @@ function attach(video: HTMLVideoElement, opts: Record<string, unknown> = {}) {
       ]),
     },
     { match: /\/get\/1$/, text: SRT },
+    { match: /\/get\/2$/, text: ASS },
   ]);
   const handle = attachSubtitleDb(video, {
     client: new SubtitleDbClient({ fetch, retries: 0 }),
@@ -321,6 +329,110 @@ describe('html5 track adapter', () => {
     handle.destroy();
     expect(children).toHaveLength(0);
     expect(revoked).toHaveLength(1);
+  });
+});
+
+describe('auto sync', () => {
+  async function page(opts: Record<string, unknown> = {}) {
+    const { video, tracks } = installDom();
+    /** What the engine was asked, for the test to answer. */
+    const asked: Array<{ req: SyncRequest; end(status: SyncResult['status'], to: string): void }> =
+      [];
+    const syncer = (req: SyncRequest) =>
+      new Promise<SyncResult>((ok) => {
+        asked.push({ req, end: (status, text) => ok(syncResult(status, { text, format: 'vtt' })) });
+      });
+    const onSelected = vi.fn();
+    const { handle } = attach(video, { sync: true, syncer, onSelected, ...opts });
+    const rows = (await handle.refresh()).candidates;
+    const choose = async (language: string) => {
+      const row = rows.find((c) => c.subtitle.language === language);
+      if (row) await handle.select(row);
+    };
+    const trackOf = (language: string) => tracks.find((t) => t.srclang === language) as FakeTrack;
+    const lines = (language: string) => blobs[Number(trackOf(language).src.split(':')[1])];
+    return { video, handle, asked, choose, trackOf, lines, onSelected };
+  }
+
+  it('shows the file at once, and moves its lines in the same track', async () => {
+    const onShow = vi.fn();
+    const { handle, asked, choose, trackOf, lines, onSelected } = await page({ onShow });
+    await choose('en');
+    expect(lines('en')).toContain('Wake up, Neo.');
+    // Turned off in the meantime: it stays off.
+    trackOf('en').track.mode = 'disabled';
+    asked[0]?.req.early?.('WEBVTT moved');
+    await vi.waitFor(() => expect(lines('en')).toBe('WEBVTT moved'));
+    asked[0]?.end('moved', 'WEBVTT moved');
+    await vi.waitFor(() => expect(onSelected).toHaveBeenCalledTimes(2));
+    expect(onSelected.mock.lastCall?.[0]).toMatchObject({ synced: { status: 'moved' } });
+    expect(trackOf('en').track.mode).toBe('disabled');
+    // Chosen again it comes as it was moved.
+    await choose('en');
+    expect(lines('en')).toBe('WEBVTT moved');
+    expect(onShow.mock.lastCall?.[2]).toMatchObject({ text: 'WEBVTT moved' });
+    handle.destroy();
+  });
+
+  it('says nothing more of a subtitle that was left, and tries once by itself', async () => {
+    const { video, handle, asked, choose, lines, onSelected } = await page();
+    await choose('en');
+    await choose('fr');
+    asked[0]?.end('moved', 'WEBVTT moved');
+    await vi.waitFor(() => expect(lines('en')).toBe('WEBVTT moved'));
+    asked[1]?.end('failed', '');
+    await new Promise((r) => setTimeout(r, 5));
+    video.textTracks.emitChange();
+    expect(asked).toHaveLength(2);
+    expect(onSelected).toHaveBeenCalledTimes(2);
+    handle.destroy();
+  });
+
+  it('compares it again with another copy of the film, and drops the answer for the first', async () => {
+    const { video, handle, asked, choose, lines } = await page();
+    await choose('en');
+    const asItCame = lines('en');
+    Object.assign(video, { currentSrc: 'https://cdn.test/The.Matrix.1999.2160p.mkv' });
+    asked[0]?.end('moved', 'WEBVTT for the first');
+    await handle.refresh();
+    expect(asked[1]?.req.text).toBe(asItCame);
+    expect(lines('en')).toBe(asItCame);
+    asked[1]?.end('moved', 'WEBVTT for the second');
+    await vi.waitFor(() => expect(lines('en')).toBe('WEBVTT for the second'));
+    expect(asked).toHaveLength(2);
+    handle.destroy();
+  });
+
+  it('gives a track that was chosen twice one answer, the last', async () => {
+    const { handle, asked, choose, lines, onSelected } = await page();
+    await choose('en');
+    await choose('en');
+    asked[0]?.end('moved', 'WEBVTT first');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(lines('en')).toContain('Wake up, Neo.');
+    asked[1]?.end('moved', 'WEBVTT last');
+    await vi.waitFor(() => expect(lines('en')).toBe('WEBVTT last'));
+    await vi.waitFor(() => expect(onSelected).toHaveBeenCalledTimes(3));
+    handle.destroy();
+  });
+
+  it('is about the subtitle that is on, also when it was picked in the player', async () => {
+    const { video, handle, asked, choose, trackOf, lines } = await page({ sync: false });
+    await choose('en');
+    await choose('fr');
+    trackOf('fr').track.mode = 'disabled';
+    trackOf('en').track.mode = 'showing';
+    video.textTracks.emitChange();
+    expect(asked).toEqual([]);
+    const result = handle.sync();
+    expect(asked[0]?.req.text).toContain('Wake up, Neo.');
+    asked[0]?.end('moved', 'WEBVTT moved');
+    expect((await result).status).toBe('moved');
+    expect([lines('en'), lines('fr')]).toEqual([
+      'WEBVTT moved',
+      expect.stringContaining('Bonjour'),
+    ]);
+    handle.destroy();
   });
 });
 

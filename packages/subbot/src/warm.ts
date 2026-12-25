@@ -62,7 +62,7 @@ export async function warmUp(spawn: Spawn, assets: AsrAssets): Promise<boolean |
     warm.timer = setTimeout(dropWarm, WARM_TTL_MS);
   }
   const w = warm.worker;
-  if (!(await isCached(assets.modelUrl, assets.cacheName))) return false;
+  if (!assets.modelUrl || !(await isCached(assets.modelUrl, assets.cacheName))) return false;
   w.load();
   return w.ready.then(
     () => true,

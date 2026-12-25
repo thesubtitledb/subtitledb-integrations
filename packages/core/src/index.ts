@@ -58,6 +58,16 @@ export { handleFor, handleForAny, registerHandle } from './registry.js';
 export type { LoadedSubtitle, ResolveResult, SessionOptions } from './session.js';
 export { createSession, SubtitleSession } from './session.js';
 export type {
+  OnScreen,
+  SubtitleFile,
+  Syncer,
+  SyncOptions,
+  SyncRequest,
+  SyncResult,
+  SyncStatus,
+} from './sync.js';
+export { syncFailed, syncResult } from './sync.js';
+export type {
   Identified,
   IdentifiedText,
   LoadContext,

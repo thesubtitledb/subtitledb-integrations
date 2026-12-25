@@ -20,7 +20,7 @@ const isModel = (b: Uint8Array): boolean =>
   b[0] === 0x6c && b[1] === 0x6d && b[2] === 0x67 && b[3] === 0x67;
 
 type Init = Extract<ToAsr, { type: 'init' }>;
-type Models = { model: Promise<Fetched>; vad: Promise<Fetched | null> };
+type Models = { model: Promise<Fetched | null>; vad: Promise<Fetched | null> };
 type Progress = (what: 'wasm' | 'model' | 'vad') => (loaded: number, total: number) => void;
 
 export class AsrRole {
@@ -80,7 +80,7 @@ export class AsrRole {
     const get = (url: string, what: 'model' | 'vad') =>
       fetchCached(url, m.cacheName, this.progress(what), isModel);
     const models = {
-      model: get(m.modelUrl, 'model'),
+      model: m.modelUrl ? get(m.modelUrl, 'model') : Promise.resolve(null),
       vad: m.vadUrl ? get(m.vadUrl, 'vad') : Promise.resolve(null),
     };
     // One that fails while the other is waited for is heard of when its turn comes.
@@ -115,6 +115,7 @@ export class AsrRole {
     this.hears = Boolean(vad);
     this.post({ type: 'listening' });
     const model = await fetching.model;
+    if (!model) return;
     if (!mod.load_model(model.bytes, true)) throw new Error('whisper could not load the model');
     this.loaded = true;
     this.post({ type: 'ready' });

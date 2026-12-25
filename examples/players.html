@@ -452,7 +452,18 @@
               .catch((err) => note('bitmovin', err));
             return player;
           },
-          state: (p) => ({ count: p.subtitles.list().length, cues: null }),
+          // It draws the lines itself and says only which track is on, and where it got it.
+          state: (p) => {
+            const tracks = p.subtitles.list();
+            const on = tracks.filter((t) => t.enabled);
+            return {
+              count: tracks.length,
+              cues: null,
+              showing: on.length,
+              active: 0,
+              url: on[0]?.url,
+            };
+          },
         },
         {
           name: 'theoplayer',
@@ -644,6 +655,8 @@
           onError(err) {
             setState(`error: ${err?.message ?? String(err)}`);
           },
+          // What a test wants besides.
+          ...window.__options,
         };
 
         const handed = HANDS_ELEMENT ? (findVideo(target) ?? target) : target;
@@ -691,6 +704,8 @@
         const r = handle?.current();
         if (r?.candidates.length) await handle.select(r.candidates[0]);
       };
+      window.__handle = () => handle;
+      window.__target = () => target;
       window.__players = PLAYERS.map((p) => p.name);
       window.__free = PLAYERS.filter((p) => !p.licensed).map((p) => p.name);
       window.__commercial = PLAYERS.filter((p) => p.licensed).map((p) => ({

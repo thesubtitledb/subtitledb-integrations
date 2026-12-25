@@ -51,8 +51,8 @@ function published(target: unknown): unknown[] {
   return [...(PUBLISHED.get(target) ?? [])];
 }
 
-function forget(target: unknown): void {
-  if (target && typeof target === 'object') PUBLISHED.delete(target);
+function forget(target: unknown, track: unknown): void {
+  PUBLISHED.get(target as object)?.delete(track);
 }
 
 /**
@@ -78,6 +78,9 @@ function captionIndex(media: unknown, track: unknown, fallback: number): number 
   }
   return fallback;
 }
+const idOf = (t: unknown) => (t as { id?: unknown } | null | undefined)?.id;
+const modeOf = (t: unknown) => (t as { mode?: unknown } | null | undefined)?.mode;
+
 const call = (t: unknown, fn: string, ...args: unknown[]): unknown => {
   const f = (t as Any)?.[fn];
   return typeof f === 'function' ? (f as (...a: unknown[]) => unknown).call(t, ...args) : undefined;
@@ -118,12 +121,17 @@ const videojs: PlayerBinding = {
       }
       if (own) own.mode = 'showing';
     },
+    isOn: (_target, added) =>
+      modeOf((added as { track?: unknown } | undefined)?.track) === 'showing',
+    remove(target, added) {
+      call(target, 'removeRemoteTextTrack', added);
+      forget(target, added);
+    },
     clear(target) {
       // Only ours. remoteTextTracks() also holds the tracks Video.js registered from
       // the page's own <track> children and from options.tracks, and walking the list
       // deleted those too.
-      for (const track of published(target)) call(target, 'removeRemoteTextTrack', track);
-      forget(target);
+      for (const track of published(target)) this.remove?.(target, track);
     },
     events(target, onChange) {
       call(target, 'on', 'loadedmetadata', onChange);
@@ -170,10 +178,17 @@ const videojs10: PlayerBinding = {
       const id = (added as { id?: unknown } | undefined)?.id;
       if (typeof id === 'string') call(vjsStore(target), 'selectSubtitlesTrack', id);
     },
+    isOn(target, added) {
+      const list = vjsStore(target)?.textTrackList as { id?: unknown }[] | undefined;
+      return modeOf(list?.find((t) => t.id === idOf(added))) === 'showing';
+    },
+    remove(target, added) {
+      // Each handle removes its own track, never the media's.
+      call(added, 'remove');
+      forget(target, added);
+    },
     clear(target) {
-      // Only ours: each handle removes its own track, never the media's.
-      for (const handle of published(target)) call(handle, 'remove');
-      forget(target);
+      for (const handle of published(target)) this.remove?.(target, handle);
     },
     events(target, onChange) {
       // Media events do not bubble, but the capture phase passes through the player.
@@ -210,6 +225,14 @@ const shaka: PlayerBinding = {
       else if (hasFn(target, 'setTextTrackVisibility'))
         call(target, 'setTextTrackVisibility', true);
       if (added) call(target, 'selectTextTrack', added);
+    },
+    isOn(target, added) {
+      // Shaka 4 keeps a track active that it does not show. Shaka 5 has none active then.
+      const hidden = ['isTextVisible', 'isTextTrackVisible'].some((f) => call(target, f) === false);
+      const list = call(target, 'getTextTracks') as
+        | { id?: unknown; active?: boolean }[]
+        | undefined;
+      return !hidden && Boolean(list?.find((t) => t.id === idOf(added))?.active);
     },
     clear() {
       // Shaka has no public removal for a side-loaded track. It drops them when the
@@ -258,12 +281,15 @@ const vidstack: PlayerBinding = {
         if (track) track.mode = track === added ? 'showing' : 'disabled';
       }
     },
+    isOn: (_target, added) => modeOf(added) === 'showing',
+    remove(target, added) {
+      call((target as Any).textTracks, 'remove', added);
+      forget(target, added);
+    },
     clear(target) {
       // Only ours: the list is the player's, and the page may have declared tracks of
       // its own before this adapter ever ran.
-      const tracks = (target as Any).textTracks as Any;
-      for (const track of published(target)) call(tracks, 'remove', track);
-      forget(target);
+      for (const track of published(target)) this.remove?.(target, track);
     },
     events(target, onChange) {
       const types = ['load-start', 'loaded-metadata'];
@@ -285,7 +311,8 @@ const bitmovin: PlayerBinding = {
   media: (t) => findVideo(call(t, 'getVideoElement')) ?? findVideo(t),
   api: {
     add(target, spec) {
-      const id = `subtitledb-${spec.candidate.subtitle.id}`;
+      // It takes no second one with the same id, and moved lines come before the old ones go.
+      const id = `subtitledb-${spec.candidate.subtitle.id}-${spec.url}`;
       call((target as Any).subtitles, 'add', {
         id,
         lang: spec.language,
@@ -297,6 +324,13 @@ const bitmovin: PlayerBinding = {
     },
     show(target, added) {
       call((target as Any).subtitles, 'enable', added, true);
+    },
+    isOn(target, added) {
+      const list = call((target as Any).subtitles, 'list') as { id?: string; enabled?: boolean }[];
+      return Boolean(list?.find((t) => t.id === added)?.enabled);
+    },
+    remove(target, added) {
+      call((target as Any).subtitles, 'remove', added);
     },
     clear(target) {
       const subs = (target as Any).subtitles as Any;
@@ -471,6 +505,7 @@ const theoplayer: PlayerBinding = {
   detect: (t) => hasKey(t, 'textTracks') && hasFn(t, 'play') && hasKey(t, 'element'),
   media: (t) => findVideo((t as Any).element),
   api: {
+    reloads: true,
     // THEOplayer has no "add a track now" call. Side-loaded text is part of the
     // source description, so publishing one means re-assigning the source with the
     // track appended. Appending a <track> to its video element instead does not
@@ -513,6 +548,14 @@ const theoplayer: PlayerBinding = {
         const ours = String(track.label ?? '').startsWith(SUBTITLEDB);
         track.mode = ours ? 'showing' : 'disabled';
       }
+    },
+    isOn(target, added) {
+      const { source, textTracks } = target as { source?: Any; textTracks: ArrayLike<Any> };
+      // It has one of ours at a time: the last.
+      const { src } = (added ?? {}) as { src?: string };
+      const has = (source?.textTracks as Any[] | undefined)?.some((t) => t.src === src);
+      const ours = (t: Any) => String(t.label).startsWith(SUBTITLEDB);
+      return Boolean(has) && Array.from(textTracks).some((t) => modeOf(t) === 'showing' && ours(t));
     },
     clear(target) {
       const player = target as Any;
@@ -562,7 +605,7 @@ const artplayer: PlayerBinding = {
     // once. So add() carries the spec through and show() does the work, which is
     // also why nothing is fetched until a subtitle is chosen.
     add: (_target, spec) => spec,
-    show(target, _added, spec) {
+    show(target, _added, spec, again) {
       const sub = (target as Any).subtitle as Any | undefined;
       if (!sub) return;
       remember(target, spec);
@@ -571,10 +614,16 @@ const artplayer: PlayerBinding = {
       // sends every file down the branch that treats the URL as WebVTT already.
       const format = spec.format.toLowerCase();
       void call(sub, 'switch', spec.url, {
-        name: spec.label,
+        // With a name ArtPlayer announces the switch on the screen.
+        ...(again ? {} : { name: spec.label }),
         type: format === 'ssa' ? 'ass' : format,
       });
-      sub.show = true;
+      if (!again) sub.show = true;
+    },
+    // The one it has, on the screen or hidden: it loads the lines of no other.
+    isOn(target, added) {
+      const { option } = (target as Any).subtitle as { option?: { url?: string } };
+      return option ? option.url === (added as TrackSpec).url : published(target).at(-1) === added;
     },
     clear(target) {
       // Guarded on having published, because the element being removed is the one
@@ -592,7 +641,7 @@ const artplayer: PlayerBinding = {
       // line ArtPlayer painted stays on screen with nothing left to clear it.
       const box = template?.$subtitle as { innerHTML?: string } | undefined;
       if (box) box.innerHTML = '';
-      forget(target);
+      PUBLISHED.delete(target as object);
     },
     events(target, onChange) {
       const fn = () => {

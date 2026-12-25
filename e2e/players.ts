@@ -12,6 +12,8 @@
  * registers its tests a second time, under the importing file.
  */
 
+import type { SubtitleDbHandle } from '../packages/core/src/index.js';
+
 /**
  * The players this page mounts from a real build with no licence needed.
  *
@@ -112,11 +114,18 @@ export interface PlayerState {
   active?: number;
   /** Start time of the first cue, or -1 when nothing has been published yet. */
   first?: number;
+  /** Where the lines that are on came from, for a player that does not show its cues. */
+  url?: string;
   error?: string;
 }
 
 declare global {
   interface Window {
+    /** Set before the page loads: options for its attach call besides its own. */
+    __options?: object;
+    __handle: () => SubtitleDbHandle;
+    /** The player object the page handed over. */
+    __target: () => unknown;
     __pickFirst: () => Promise<void>;
     __state: () => PlayerState;
     __free: string[];

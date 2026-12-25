@@ -26,6 +26,7 @@ function later() {
     select: async (c: unknown) => {
       calls.push(`select:${(c as { id: number }).id}`);
     },
+    sync: async () => ({ status: 'moved' }),
     tracks: () => [{ id: 1 }],
     current: () => ({ candidates: [{ id: 1 }] }),
     destroy: () => {
@@ -77,9 +78,11 @@ describe('before the chunk lands', () => {
     // dropped select there is a viewer whose language preference silently did not
     // apply.
     const pending = handle.select({ id: 7 } as never);
+    const synced = handle.sync();
     release();
     await pending;
     expect(calls).toEqual(['select:7']);
+    expect(await synced).toEqual({ status: 'moved' });
   });
 });
 

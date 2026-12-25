@@ -157,7 +157,8 @@ class Client<Out, In extends { type: string; id?: number }> {
 
 export interface AsrAssets {
   wasmUrl: string;
-  modelUrl: string;
+  /** Null for the voice detector alone: `ears` settles, `ready` never does. */
+  modelUrl: string | null;
   vadUrl: string | null;
   cacheName: string;
 }
@@ -367,12 +368,20 @@ export class AudioWorker {
     }
   }
 
-  /** `signal` aborted, nobody waits for it: what is not under way yet is not fetched. */
-  read(t0: number, t1: number, signal?: AbortSignal): Promise<Extract<FromAudio, { type: 'pcm' }>> {
+  /**
+   * `signal` aborted, nobody waits for it: what is not under way yet is not fetched. `whole`:
+   * any sound about there will do, and none that is fetched is left out.
+   */
+  read(
+    t0: number,
+    t1: number,
+    signal?: AbortSignal,
+    whole = false,
+  ): Promise<Extract<FromAudio, { type: 'pcm' }>> {
     return this.client.request(
       (id) => {
         signal?.addEventListener('abort', () => this.client.post({ type: 'cancel', id }));
-        return { type: 'read', id, t0, t1 };
+        return { type: 'read', id, t0, t1, whole };
       },
       (x): x is Extract<FromAudio, { type: 'pcm' }> => x.type === 'pcm',
     );

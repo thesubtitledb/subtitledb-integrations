@@ -5,4 +5,4 @@
  * or an element some player has visibly mounted. It imports the element engine too,
  * so nothing here is a second copy of it.
  */
-export { attachedTo, attachSubtitleDb, observeSubtitleDb } from '@subtitledb/players';
+export { attachedTo, attachSubtitleDb, mediaOf, observeSubtitleDb } from '@subtitledb/players';

@@ -6,7 +6,7 @@
  * renamed, none of which `document.currentScript` survives, and in a module
  * `currentScript` is null anyway.
  */
-import type { QueryOptions } from '@subtitledb/core';
+import type { QueryOptions, SubtitleFile, SyncOptions, SyncResult } from '@subtitledb/core';
 import { type LoaderAttachOptions, attach as run, preload as warm } from './attach.js';
 import { setBasePath } from './base.js';
 import { type DebugHandle, type DebugOptions, debug as watchAll } from './debug.js';
@@ -20,6 +20,7 @@ import {
   type WiredResult,
   type WiredSubtitle,
 } from './query.js';
+import { sync as runSync } from './sync.js';
 
 declare const __SDB_VERSION__: string;
 
@@ -45,7 +46,23 @@ export function get(options: QueryOptions): Promise<GotSubtitle | null> {
   return runGet(options, here);
 }
 
-export type { LoadedQuery, QueryOptions, QueryResult, QuerySubtitle } from '@subtitledb/core';
+export function sync(
+  target: unknown,
+  file: SubtitleFile,
+  options?: Omit<SyncOptions, 'onSync'>,
+): Promise<SyncResult> {
+  return runSync(target, file, options, here);
+}
+
+export type {
+  LoadedQuery,
+  QueryOptions,
+  QueryResult,
+  QuerySubtitle,
+  SubtitleFile,
+  SyncOptions,
+  SyncResult,
+} from '@subtitledb/core';
 export type {
   DebugHandle,
   DebugOptions,

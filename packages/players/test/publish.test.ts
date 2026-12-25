@@ -1,6 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { attachSubtitleDb } from '../src/index.js';
-import { clearDom, client, fakeVideo, installDom, resetFakes } from './fakes.js';
+import { type SyncRequest, type SyncResult, syncResult } from '@subtitledb/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bundleSubtitle, movieBundle } from '../../core/test/fixtures.js';
+import { type AttachHandle, attachSubtitleDb, BINDINGS } from '../src/index.js';
+import {
+  blobs,
+  clearDom,
+  client,
+  FAKES,
+  fakeVideo,
+  installDom,
+  published,
+  resetFakes,
+} from './fakes.js';
 
 /**
  * What the player is holding at the moment a viewer would see the subtitle.
@@ -316,6 +327,161 @@ describe('what the player ends up holding', () => {
     await expect(chooseFirst(handle)).resolves.toBeUndefined();
     expect(errors.map(String)).toEqual(['Error: playback is gone']);
     expect(showingCount(player.media)).toBe(1);
+    handle.destroy();
+  });
+});
+
+describe('auto sync', () => {
+  /** A track as one of the fake players keeps it. */
+  type Kept = {
+    src?: string;
+    url?: string;
+    mode?: string;
+    track?: { mode: string };
+    active?: boolean;
+    enabled?: boolean;
+  };
+  const kept = (player: unknown) => published(player) as Kept[];
+  const linesOf = (t: Kept) => blobs[Number((t.src ?? t.url ?? '').split(':')[1])];
+  /** What the viewer sees. */
+  const onScreen = (player: unknown) => {
+    const { show } = (player as { subtitle?: { show: boolean } }).subtitle ?? {};
+    return kept(player)
+      .filter((t) => show || (t.track ?? t).mode === 'showing' || t.active || t.enabled)
+      .map(linesOf);
+  };
+  /** The player's own button. */
+  function turnOff(player: unknown): void {
+    for (const t of kept(player)) {
+      Object.assign(t.track ?? t, { mode: 'disabled' });
+      Object.assign(t, { active: false, enabled: false });
+    }
+    Object.assign((player as { subtitle?: object }).subtitle ?? {}, { show: false });
+  }
+  const moved = (text: string, { format }: SyncRequest) => syncResult('moved', { text, format });
+  const film = { languages: ['en', 'fr'], hint: { imdbId: 'tt0133093' } };
+  const french = '1\n00:00:01,000 --> 00:00:02,000\nBonjour.\n';
+  const corpus = () => client([{ match: /\/get\/5$/, text: french }]).client;
+  async function choose(handle: AttachHandle, id: number): Promise<void> {
+    if (!handle.tracks().length) await handle.refresh();
+    const one = handle.tracks().find((c) => c.subtitle.id === id);
+    if (one) await handle.select(one);
+  }
+
+  /** A sync that is answered by the test. */
+  function byHand() {
+    const asked: { early?: (text: string) => void; answer(text: string): void }[] = [];
+    const syncer = (req: SyncRequest) =>
+      new Promise<SyncResult>((ok) => {
+        asked.push({ ...req, answer: (text) => ok(moved(text, req)) });
+      });
+    return { asked, sync: true, syncer };
+  }
+
+  const OWN = BINDINGS.filter((b) => b.api && !b.api.reloads).map((b) => b.name);
+  it.each(OWN)('%s: changes the lines of one subtitle, on or off as it is', async (name) => {
+    installDom();
+    const player = FAKES[name]?.();
+    const { asked, ...sync } = byHand();
+    const onSelected = vi.fn();
+    const handle = attachSubtitleDb(player, { ...film, client: corpus(), onSelected, ...sync });
+    await choose(handle, 1);
+    expect(onScreen(player)).toEqual([expect.stringContaining('Wake up, Neo.')]);
+    asked[0]?.early?.('one, early');
+    await vi.waitFor(() => expect(onScreen(player)).toEqual(['one, early']));
+
+    // The viewer goes on to another one: what comes for the first does not bring it back.
+    await choose(handle, 5);
+    asked[0]?.answer('one');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(onScreen(player)).toEqual([expect.stringContaining('Bonjour.')]);
+    expect(onSelected).toHaveBeenCalledTimes(2);
+
+    turnOff(player);
+    asked[1]?.answer('two');
+    await vi.waitFor(() => expect(kept(player).map(linesOf)).toContain('two'));
+    expect(onScreen(player)).toEqual([]);
+    // Shaka cannot take a track out, and ArtPlayer has only one.
+    if (name !== 'shaka' && name !== 'artplayer')
+      expect(kept(player).map(linesOf)).toEqual(['one', 'two']);
+
+    // Back to the first in the player's own menu: that is the one a button is about.
+    if (name === 'artplayer') return handle.destroy();
+    const first = kept(player).find((t) => linesOf(t) === 'one') as Kept;
+    Object.assign(first.track ?? first, { mode: 'showing' });
+    Object.assign(first, { active: true, enabled: true });
+    expect((await handle.sync()).text).toBe('one');
+    // Chosen again, it is not listed twice.
+    await choose(handle, 1);
+    if (name !== 'shaka') expect(kept(player).map(linesOf)).toEqual(['two', 'one']);
+    handle.destroy();
+  });
+
+  it('keeps an answer to itself when the page has gone on to another title', async () => {
+    installDom();
+    const other = movieBundle([bundleSubtitle({ id: 7, language: 'en', format: 'srt' })]);
+    const { client: api } = client([{ match: /tt0000007/, body: other }]);
+    const hint = { imdbId: 'tt0133093' };
+    const { asked, ...sync } = byHand();
+    const player = FAKES.videojs?.();
+    const onSelected = vi.fn();
+    const handle = attachSubtitleDb(player, { hint, client: api, onSelected, ...sync });
+    await chooseFirst(handle);
+    hint.imdbId = 'tt0000007';
+    await handle.refresh();
+    asked[0]?.answer('late');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(kept(player)).toEqual([]);
+    expect(onSelected).toHaveBeenCalledOnce();
+    handle.destroy();
+  });
+
+  it('leaves off what was turned off while the player took the lines', async () => {
+    installDom();
+    const player = FAKES.shaka?.() as { addTextTrackAsync(...a: unknown[]): Promise<unknown> };
+    const { asked, ...sync } = byHand();
+    const handle = attachSubtitleDb(player, { ...film, client: corpus(), ...sync });
+    await choose(handle, 1);
+    const add = player.addTextTrackAsync;
+    player.addTextTrackAsync = (...a) => {
+      turnOff(player);
+      return add(...a);
+    };
+    asked[0]?.answer('one');
+    await vi.waitFor(() => expect(kept(player).map(linesOf)).toContain('one'));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(onScreen(player)).toEqual([]);
+    handle.destroy();
+  });
+
+  it('hands its lines once to a player that loads the film again for them', async () => {
+    installDom();
+    const api = corpus();
+    const syncer = vi.fn(async (req: SyncRequest): Promise<SyncResult> => {
+      expect(req.early).toBeUndefined();
+      return moved('WEBVTT moved', req);
+    });
+    const player = FAKES.theoplayer?.();
+    const first = attachSubtitleDb(player, { ...film, client: api, sync: true, syncer });
+    await chooseFirst(first);
+    expect(blobs).toEqual(['WEBVTT moved']);
+    expect(onScreen(player)).toEqual(['WEBVTT moved']);
+    expect(syncer).toHaveBeenCalledOnce();
+    first.destroy();
+
+    // By hand, the subtitle is there already. Turned off, it is not worth it.
+    const other = FAKES.theoplayer?.();
+    const handle = attachSubtitleDb(other, { ...film, client: api, syncer });
+    await choose(handle, 1);
+    await choose(handle, 5);
+    turnOff(other);
+    expect((await handle.sync()).status).toBe('moved');
+    expect(blobs).toHaveLength(3);
+    // On again, it is. Of the two that were chosen the player has the last one.
+    for (const t of kept(other)) t.mode = 'showing';
+    await handle.sync();
+    expect(syncer.mock.lastCall?.[0].text).toContain('Bonjour.');
+    expect(onScreen(other)).toEqual(['WEBVTT moved']);
     handle.destroy();
   });
 });
