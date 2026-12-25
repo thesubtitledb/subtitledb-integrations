@@ -581,35 +581,41 @@ describe('the whole file', () => {
     expect(log.spawned).toBe(4);
   });
 
-  it('keeps the live lines where the bigger model gets lost', async () => {
-    const truth = lines(60);
-    const { run } = start(
-      {
-        truth,
-        duration: 60,
-        suffix: { parakeet: ' better' },
-        bad: (model, t0, t1) => model === 'parakeet' && t0 < 40 && t1 > 20 && 'lost',
-      },
-      { quality: 'balanced' },
-    );
-    const { text } = await settle(run);
-    for (const l of truth) expect(text).toContain(l.text);
-    expect(text).toContain('line at 30.5\n');
-    expect(text).toContain('line at 2.5 better');
-  });
+  it.each([8, 4])(
+    'leaves what the bigger model gets lost in to the small one, on %i cores',
+    async (n) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: n, deviceMemory: 8 });
+      const truth = lines(200);
+      const { run, log } = start(
+        {
+          truth,
+          duration: 200,
+          suffix: { parakeet: ' better' },
+          bad: (model, t0, t1) => model === 'parakeet' && t0 < 125 && t1 > 95 && 'lost',
+        },
+        { quality: 'balanced' },
+        // The small one has nothing to do there any more, but for this.
+        150,
+      );
+      const { text } = await settle(run);
+      for (const l of truth) expect(text).toContain(l.text);
+      expect(text).toContain('line at 110.5\n');
+      expect(text).toContain('line at 2.5 better');
+      expect(log.windows.some((w) => w.model === 'base-q8_0')).toBe(false);
+    },
+  );
 
   it.each([8, 4])(
     'leaves a film that only begins in English to the other, on %i cores',
     async (n) => {
       vi.stubGlobal('navigator', { hardwareConcurrency: n, deviceMemory: 8 });
-      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const { run, log } = start(
         {
           truth: lines(400),
           duration: 400,
           lang: (t0) => (t0 < 40 ? 'en' : 'es'),
-          bad: (model, t0) => model === 'parakeet' && t0 > 40 && 'lost',
           suffix: { 'base-q8_0': ' better' },
+          bad: (_model, t0) => t0 > 65 && t0 < 79 && 'sure',
         },
         { quality: 'balanced' },
       );
@@ -617,12 +623,9 @@ describe('the whole file', () => {
       // All of it by one of the two bigger ones, and what is Spanish as Spanish.
       expect(text.match(/line at/g)).toHaveLength(lines(400).length);
       expect(text.match(/ better\n/g)?.length).toBeGreaterThan(170);
-      const base = log.windows.filter((w) => w.model === 'base-q8_0');
-      expect(new Set(base.map((w) => w.opts.language))).toEqual(new Set(['es']));
-      expect(log.windows.filter((w) => w.model === 'parakeet').length).toBeLessThan(40);
-      expect(told).toHaveBeenCalledOnce();
+      expect(text).not.toContain(' in ');
+      expect(log.windows.filter((w) => w.model === 'parakeet').length).toBeLessThan(60);
       expect(log.terminated).toBe(log.spawned);
-      told.mockRestore();
     },
   );
 
@@ -710,6 +713,64 @@ describe('the whole file', () => {
     expect(live[0]).toMatchObject({ language: null });
     expect(live.at(-1)).toMatchObject({ language: 'en' });
     expect(live.some((s) => s.language === 'ja')).toBe(false);
+  });
+
+  it.each<[string, number, (t: number) => string, string, string]>([
+    ['goes on in English', 8, (t) => (t < 60 ? 'es' : 'en'), 'en', 'parakeet'],
+    ['goes on in English', 4, (t) => (t < 60 ? 'es' : 'en'), 'en', 'parakeet'],
+    ['goes on in German', 8, (t) => (t < 60 ? 'es' : 'de'), 'de', 'base-q8_0'],
+    ['goes back and forth', 8, (t) => (Math.floor(t / 50) % 2 ? 'en' : 'es'), 'es', 'base-q8_0'],
+    ['has a scene in Spanish', 8, (t) => (t > 95 && t < 195 ? 'es' : 'en'), 'en', 'parakeet'],
+    ['has a scene in Spanish', 4, (t) => (t > 95 && t < 195 ? 'es' : 'en'), 'en', 'parakeet'],
+  ])('writes what is said in its own language where a film %s, on %i cores', async (...args) => {
+    const [, hardwareConcurrency, lang, most, last] = args;
+    vi.stubGlobal('navigator', { hardwareConcurrency, deviceMemory: 8 });
+    const truth = lines(450);
+    const { run, log, states } = start({ truth, duration: 450, lang }, { quality: 'balanced' });
+    const { text } = await settle(run);
+    expect(text.match(/line at/g)).toHaveLength(truth.length);
+    expect(text).not.toContain(' in ');
+    // Found out twice for each change, once for each model. Not for every window.
+    expect(log.windows.filter((w) => w.opts.language !== lang(w.t0)).length).toBeLessThan(50);
+    expect(states.filter((s) => s.state === 'live').at(-1)).toMatchObject({ language: most });
+    // English has a bigger model of its own.
+    expect(log.windows.findLast((w) => w.model !== 'tiny-q8_0')?.model).toBe(last);
+  });
+
+  it('goes on in the language of a film that has a few words in another one', async () => {
+    const lang = (t: number) => (t > 200 && t < 214 ? 'ja' : 'de');
+    const { run, log } = start({ truth: lines(300), duration: 300, lang });
+    await settle(run);
+    expect(log.windows.some((w) => lang(w.t0) === 'ja')).toBe(true);
+    expect(log.windows.some((w) => w.opts.language === 'ja')).toBe(false);
+  });
+
+  it('keeps what the small model heard in another language, however sure the English one is', async () => {
+    const lang = (t: number) => (t > 95 && t < 125 ? 'es' : 'en');
+    const msPerSec = { 'tiny-q8_0': 1, parakeet: 3 };
+    const { run, log } = start(
+      { truth: lines(300), duration: 300, lang, msPerSec, bad: () => 'sure' },
+      { quality: 'balanced' },
+    );
+    const { text } = await settle(run);
+    expect(text).not.toContain(' in ');
+    expect(log.windows.some((w) => w.model === 'base-q8_0')).toBe(false);
+  });
+
+  it('does not fetch the English model again for the end of a film where none are kept', async () => {
+    const { run, log } = start(
+      {
+        truth: lines(450),
+        duration: 450,
+        lang: (t) => (t > 95 && t < 195 ? 'es' : 'en'),
+        noStore: true,
+      },
+      { quality: 'balanced' },
+    );
+    await settle(run);
+    const bigger = log.windows.filter((w) => w.model !== 'tiny-q8_0');
+    expect(new Set(bigger.map((w) => w.model))).toEqual(new Set(['parakeet', 'base-q8_0']));
+    expect(bigger.at(-1)?.model).toBe('base-q8_0');
   });
 
   it('does not take a language from windows that gave no lines', async () => {
@@ -823,6 +884,22 @@ describe('trouble on the way', () => {
     await settle(run);
     expect(new Set(log.windows.map((w) => w.opts.language))).toEqual(new Set(['pt']));
   });
+
+  it.each([
+    ['de', 'en'],
+    ['en', 'es'],
+  ])(
+    'writes a film in the language the page says it is in, %s, though it sounds like %s',
+    async (language, lang) => {
+      const film = { truth: lines(300), duration: 300, lang };
+      const { run, log } = start(film, { language, quality: 'balanced' });
+      await settle(run);
+      expect(new Set(log.windows.map((w) => w.opts.language))).toEqual(new Set([language]));
+      // The English model has no part in the one, and is given up for good in the other.
+      const models = log.windows.map((w) => w.model);
+      expect(models.lastIndexOf('parakeet')).toBeLessThan(models.indexOf('base-q8_0'));
+    },
+  );
 });
 
 describe('any film', () => {

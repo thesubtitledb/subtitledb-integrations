@@ -114,7 +114,7 @@ export interface TranscribeOptions {
   /** `translate` targets English only, whatever the audio language. */
   task?: TranscribeTask;
   device?: TranscribeDevice;
-  /** The audio's language, or `auto` (the default) to detect it from the first seconds. */
+  /** The audio's language, or `auto` (the default) to detect it all through the film. */
   language?: string;
   /**
    * Where to read the audio from, when the media element's own source is not readable
@@ -263,7 +263,8 @@ export function resolveTranscribe(
 export function syntheticCandidate(language: string): Candidate {
   const subtitle: BundleSubtitle = {
     id: SYNTHETIC_ID,
-    language,
+    // Players hand it to the browser, which knows no language called `auto`.
+    language: language === 'auto' ? 'und' : language,
     format: 'vtt',
     season: null,
     episode: null,

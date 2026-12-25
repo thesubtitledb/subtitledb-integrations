@@ -23,7 +23,7 @@ decodes with the browser's `AudioDecoder`, four seconds at a time, so that a win
 viewer waits for is not behind a long one. A window that goes on from one before it decodes
 the new part alone. A server without Range support sends the whole file, which is read
 while it arrives. HLS and DASH segments are read as fragmented MP4, MPEG-TS or bare
-AAC; WebM segments are not. Their audio is kept until the last tier has covered it.
+AAC; WebM segments are not. Their audio is kept until every tier has covered it.
 
 Two channels are averaged. Of five and more it is five sixths the centre, where a film has its
 talk, and a twelfth each left and right (`downmix` in `src/audio/resample.ts`). In the 5.1
@@ -91,15 +91,17 @@ cores, and once that has found out the language: English has a bigger model of i
 The first of its workers downloads the model and the others take it from the Cache API;
 where nothing can be kept there is only the first. When the English model cannot be had, or
 fails for good, the one for all languages takes over, and when that one fails the live tier
-does the whole file.
+does the whole file. The run is over once both have covered it: what the bigger model got lost
+in is left to the live tier.
 
 With under five cores there is no pool, and the bigger model takes the small one's place. One
 worker with it starts when a pool would, and the live one is stopped once it is ready. From
 then on it does what the viewer waits for too, the phrase at the playhead first after a seek.
-The small model comes back for another soundtrack, or when the bigger one fails. It does the
-whole file alone with under 4 GB of memory, on a touch screen that does not say how much there
-is (Safari gives every iPhone four cores), where a window cannot be interrupted, and where the
-bigger one would take over 0.3 s for a second of sound, going by what the small one took
+The small model comes back for another soundtrack, when the bigger one fails, and at the end
+for what that one got lost in. It does the whole file alone with under 4 GB of memory, on a
+touch screen that does not say how much there is (Safari gives every iPhone four cores), where a
+window cannot be interrupted, and where the bigger one would take over 0.3 s for a second of
+sound, going by what the small one took
 (`takesTurns` and `ALONE_MS` in `src/schedule.ts`, `MODEL_MS` in `src/asr/models.ts`).
 
 The scheduler (`src/schedule.ts`) is a set of intervals per tier and two functions:
@@ -135,12 +137,27 @@ line to show for it is heard again in two halves.
 The English model writes when each word begins and ends, and no lines: a new one starts
 after a pause of a second, and too long ones are cut as Whisper's are. It writes numbers in
 words, so an English line has those from eleven on put in digits, as subtitles do
-(`src/numbers.ts`). A window it is less than 70% sure of, taken over all its tokens, keeps
-the lines of the live tier. That is how it tells other languages: 70 of 72 windows of a
-German and a Spanish film are such, and 13 of 231 of seven English ones. When they outweigh
-the others by 45 seconds the film is in another language than its first lines, or sung. The
-model for all languages takes over then, and the language is found out again (`DOUBT` in
-`src/subbot.ts`).
+(`src/numbers.ts`). A window it is less than 70% sure of, taken over all its tokens, is left
+to the live tier, and so is one where that has heard another language. That is how it tells
+other languages: 70 of 72 windows of a German and a Spanish film are such, and 13 of 231 of
+seven English ones. When they outweigh the others by 45 seconds (`DOUBT` in `src/subbot.ts`)
+the film goes on in another language, or is sung. The model for all languages takes over then.
+It does all of that stretch again, as the English one is sure of a part of it, and wrong. The
+English model comes back where two minutes more are in English than in other languages
+(`GOES_ON`), as after a long scene. Not where nothing can be kept: it would be downloaded again.
+
+A film may change its language. The first step of Whisper's decoder has the odds of every
+language in it, so each window comes back with the one it sounds like most, and how many times
+likelier that is than the one it was told to write. Until two windows with lines agree on a
+language each is written in its own. From then on a window is told the language of two of the
+three nearest to it. Those next to each other that sound like the same other one are written
+again in it when together that is 500 times likelier (`OTHER` in `src/subbot.ts`). Whisper hears
+a language in music too, but is not that sure of it: in 18 films in one language this happens
+once in 2669 windows. One window of clear English is enough, and Spanish takes two or three, as
+Whisper takes it to be only 30 to 50 times likelier than English. A window with less than three
+seconds of speech does not count and is written in the language around it, and one with two
+languages in it is written in one of them. Languages that Whisper mixes up stay mixed up: a film
+in Urdu may be partly in Hindi.
 
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and

@@ -250,7 +250,8 @@ looked up while translating. A lookup spends up to five requests of `maxRequests
 `quality` picks the models. `fast` is Whisper's tiny model alone: fewest bytes (43 MB) and
 cores. `balanced` adds a bigger one behind it: Parakeet (90 MB) when English is spoken, and
 else Whisper's base model (82 MB). `best` runs the base model live, with Parakeet or else
-Whisper's small model (264 MB) behind. Some devices stay with the first one, and download no
+Whisper's small model (264 MB) behind. A film with minutes of English and minutes of another
+language takes both. Some devices stay with the first one, and download no
 other: those with under 4 GB of memory, and of those with under five cores the slow ones,
 iPhones and other touch screens that do not say how much memory they have, and browsers
 older than Chrome 137, Firefox 153 or Safari 27.
@@ -266,11 +267,12 @@ file](https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf) that Han
 made of it, both under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). A page that
 names what it is built with should name it too.
 
-`language` is detected by default, and fixed for the rest of the run once two windows
-that gave lines agree on it. Set it when you know it; `pt-BR` is heard as `pt`, and a
-language Whisper does not know is detected. `translate` is Whisper's own
-and only ever targets English, so `autoSelect: 'locale'` on a foreign film is not
-satisfied by it.
+`language` is detected by default, all through the film: what is said in another language for
+a minute or more is written in that one. Shorter than that it may come out in the language
+around it. Set it when you know it, and all of the film is written in that language; `pt-BR`
+is heard as `pt`, and a language Whisper does not know is detected.
+`translate` is Whisper's own and only ever targets English, so `autoSelect: 'locale'` on a
+foreign film is not satisfied by it.
 
 The audio comes from wherever the player gets it. A plain element is read from its source:
 a file, or a URL that answers byte ranges. hls.js, dash.js and Shaka are read from their
@@ -334,7 +336,8 @@ In `live`, `covered` is the seconds covered so far, and `heard` is where: a list
 `[from, to]` pairs in order, and after it one of what the bigger model has gone over as
 well. There is no second list where that model takes no part: with `quality: 'fast'`, with
 a `model` of your own, on a device that stays with the first one, or from when it could
-not be loaded or went on failing.
+not be loaded or went on failing. `language` is the one most of the film so far is in, and
+`null` until that is known.
 
 `identified` names the file shown: `sub_id`, `imdb_id`, `season`, `episode`, `lang`,
 `shift_ms` (added to its cue times), and `matched_sub_id`, the spoken-language file

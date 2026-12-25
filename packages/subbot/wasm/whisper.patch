@@ -72,7 +72,7 @@ index 7a73e138..769a1071 100644
          case GGML_PREC_DEFAULT:
          case GGML_PREC_F32:
 diff --git a/src/whisper.cpp b/src/whisper.cpp
-index 6e0fbf4a..eb956667 100644
+index 6e0fbf4a..b9acb643 100644
 --- a/src/whisper.cpp
 +++ b/src/whisper.cpp
 @@ -5,6 +5,7 @@
@@ -139,15 +139,17 @@ index 6e0fbf4a..eb956667 100644
      std::map<std::string, struct ggml_tensor *> tensors;
  };
  
-@@ -921,6 +944,7 @@ struct whisper_state {
+@@ -921,6 +944,9 @@ struct whisper_state {
  
      whisper_token tid_last;
  
 +    int subbot_heard = 0; // subbot: 1, the encoder's pass alone is wanted; 2, it is done for the next window
++    int   subbot_likely = 0; // subbot: see whisper_subbot_likely
++    float subbot_odds   = 1; // subbot
      std::vector<float> energy; // PCM signal energy
      float no_speech_prob = 0.0f;
  
-@@ -951,7 +975,7 @@ struct whisper_context {
+@@ -951,7 +977,7 @@ struct whisper_context {
      int64_t t_start_us = 0;
  
      ggml_type wtype = ggml_type::GGML_TYPE_F16; // weight type (FP32 / FP16 / QX)
@@ -156,7 +158,7 @@ index 6e0fbf4a..eb956667 100644
  
      whisper_context_params params;
  
-@@ -1494,6 +1518,29 @@ static ggml_backend_buffer_type_t select_weight_buft(const whisper_hparams & hpa
+@@ -1494,6 +1520,29 @@ static ggml_backend_buffer_type_t select_weight_buft(const whisper_hparams & hpa
  //
  // see the convert-pt-to-ggml.py script for details
  //
@@ -186,7 +188,7 @@ index 6e0fbf4a..eb956667 100644
  static bool whisper_model_load(struct whisper_model_loader * loader, whisper_context & wctx) {
      WHISPER_LOG_INFO("%s: loading model\n", __func__);
  
-@@ -1628,7 +1675,7 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+@@ -1628,7 +1677,7 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
              }
  
              vocab.token_to_id[word] = i;
@@ -195,7 +197,7 @@ index 6e0fbf4a..eb956667 100644
  
              //printf("%s: vocab[%d] = '%s'\n", __func__, i, word.c_str());
          }
-@@ -1685,7 +1732,7 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+@@ -1685,7 +1734,7 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
                      word = "[_extra_token_" + std::to_string(i) + "]";
                  }
                  vocab.token_to_id[word] = i;
@@ -204,7 +206,7 @@ index 6e0fbf4a..eb956667 100644
              }
          }
  
-@@ -1876,12 +1923,25 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+@@ -1876,12 +1925,25 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
          }
      }
  
@@ -232,7 +234,7 @@ index 6e0fbf4a..eb956667 100644
          std::vector<char> read_buf;
  
          while (true) {
-@@ -1949,8 +2009,10 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+@@ -1949,8 +2011,10 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
  
              if (ggml_backend_buffer_is_host(tensor->buffer)) {
                  // for the CPU and Metal backend, we can read directly into the tensor
@@ -244,7 +246,7 @@ index 6e0fbf4a..eb956667 100644
              } else {
                  // read into a temporary buffer first, then copy to device memory
                  read_buf.resize(ggml_nbytes(tensor));
-@@ -1966,22 +2028,41 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+@@ -1966,22 +2030,41 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
  
          WHISPER_LOG_INFO("%s: model size    = %7.2f MB\n", __func__, total_size/1e6);
  
@@ -294,7 +296,7 @@ index 6e0fbf4a..eb956667 100644
  
  static bool whisper_encode_external(const whisper_state & wstate) {
      GGML_UNUSED(wstate);
-@@ -2049,17 +2130,10 @@ static struct ggml_cgraph * whisper_build_graph_conv(
+@@ -2049,17 +2132,10 @@ static struct ggml_cgraph * whisper_build_graph_conv(
      struct ggml_tensor * cur = nullptr;
  
      if (!whisper_encode_external(wstate)) {
@@ -315,7 +317,7 @@ index 6e0fbf4a..eb956667 100644
          }
  
          ggml_set_name(cur, "embd_conv");
-@@ -2100,7 +2174,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+@@ -2100,7 +2176,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
  
      WHISPER_ASSERT(!!kv_pad.buffer);
  
@@ -324,7 +326,7 @@ index 6e0fbf4a..eb956667 100644
  
      struct ggml_init_params params = {
          /*.mem_size   =*/ wstate.sched_encode.meta.size(),
-@@ -2134,7 +2208,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+@@ -2134,7 +2210,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
      const size_t e_pe_offset = model.e_pe->ne[0]*ggml_element_size(model.e_pe)*n_ctx*iter;
  
      struct ggml_tensor * e_pe = ggml_view_2d(ctx0, model.e_pe, model.e_pe->ne[0], n_ctx, e_pe_stride, e_pe_offset);
@@ -333,7 +335,7 @@ index 6e0fbf4a..eb956667 100644
  
      // ===================================================================
  
-@@ -2329,7 +2403,7 @@ static struct ggml_cgraph * whisper_build_graph_cross(
+@@ -2329,7 +2405,7 @@ static struct ggml_cgraph * whisper_build_graph_cross(
  
      const int n_state_head = n_state/n_head;
  
@@ -342,7 +344,7 @@ index 6e0fbf4a..eb956667 100644
  
      struct ggml_init_params params = {
          /*.mem_size   =*/ wstate.sched_cross.meta.size(),
-@@ -2413,9 +2487,11 @@ static bool whisper_encode_internal(
+@@ -2413,9 +2489,11 @@ static bool whisper_encode_internal(
      ggml_abort_callback   abort_callback,
                     void * abort_callback_data) {
      const int64_t t_start_us = ggml_time_us();
@@ -355,7 +357,7 @@ index 6e0fbf4a..eb956667 100644
          auto & sched = wstate.sched_conv.sched;
  
          ggml_cgraph * gf = whisper_build_graph_conv(wctx, wstate);
-@@ -2487,7 +2563,7 @@ static bool whisper_encode_internal(
+@@ -2487,7 +2565,7 @@ static bool whisper_encode_internal(
      }
  
      // encoder
@@ -364,7 +366,7 @@ index 6e0fbf4a..eb956667 100644
          auto & sched = wstate.sched_encode.sched;
  
          ggml_cgraph * gf = whisper_build_graph_encoder(wctx, wstate);
-@@ -2503,6 +2579,7 @@ static bool whisper_encode_internal(
+@@ -2503,6 +2581,7 @@ static bool whisper_encode_internal(
      }
  
      // cross
@@ -372,7 +374,7 @@ index 6e0fbf4a..eb956667 100644
      if (!whisper_cross_external(wstate)) {
          auto & sched = wstate.sched_cross.sched;
  
-@@ -2516,6 +2593,9 @@ static bool whisper_encode_internal(
+@@ -2516,6 +2595,9 @@ static bool whisper_encode_internal(
          if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
              return false;
          }
@@ -382,7 +384,7 @@ index 6e0fbf4a..eb956667 100644
      }
  
      wstate.t_encode_us += ggml_time_us() - t_start_us;
-@@ -2547,7 +2627,7 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
+@@ -2547,7 +2629,7 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
      const int n_tokens    = batch.n_tokens;
      const int n_audio_ctx = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : hparams.n_audio_ctx;
  
@@ -391,7 +393,7 @@ index 6e0fbf4a..eb956667 100644
  
      const int32_t n_kv    = worst_case ? n_ctx            : kv_self.n;
      const int32_t kv_head = worst_case ? n_ctx - n_tokens : kv_self.head;
-@@ -2884,6 +2964,9 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
+@@ -2884,6 +2966,9 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
      // comment this line to compute logits for all n_tokens
      // might be useful in the future
      //cur = ggml_view_2d(ctx0, cur, cur->ne[0], 1, cur->nb[1], (cur->ne[1] - 1)*cur->nb[1]);
@@ -401,7 +403,7 @@ index 6e0fbf4a..eb956667 100644
  
      struct ggml_tensor * logits = ggml_mul_mat(ctx0, model.d_te, cur);
  
-@@ -3020,7 +3103,8 @@ static bool whisper_decode_internal(
+@@ -3020,7 +3105,8 @@ static bool whisper_decode_internal(
          if (batch.logits[i] == 0) {
              continue;
          }
@@ -411,7 +413,7 @@ index 6e0fbf4a..eb956667 100644
      }
  
      if (batch.n_tokens > 1) {
-@@ -3101,15 +3185,17 @@ struct whisper_global_cache {
+@@ -3101,15 +3187,17 @@ struct whisper_global_cache {
  } global_cache;
  }
  
@@ -434,7 +436,7 @@ index 6e0fbf4a..eb956667 100644
  
          for (int n = 0; n < N; n++) {
              int idx = (k * n * sin_cos_step) % (SIN_COS_N_COUNT); // t = 2*M_PI*k*n/N
-@@ -3125,11 +3211,11 @@ static void dft(const float* in, int N, float* out) {
+@@ -3125,11 +3213,11 @@ static void dft(const float* in, int N, float* out) {
  // Cooley-Tukey FFT
  // poor man's implementation - use something better
  // input is real-valued
@@ -449,7 +451,7 @@ index 6e0fbf4a..eb956667 100644
          return;
      }
  
-@@ -3139,98 +3225,86 @@ static void fft(float* in, int N, float* out) {
+@@ -3139,98 +3227,86 @@ static void fft(float* in, int N, float* out) {
          return;
      }
  
@@ -530,15 +532,15 @@ index 6e0fbf4a..eb956667 100644
 +            }
          }
 +    }
-+
-+    std::fill(mel.data.begin(), mel.data.end(), -10.0f); // log10(1e-10), where there is no sound
-+
-+    for (int i = 0; i < std::min(n_samples / frame_step + 1, mel.n_len - 3); i += 4) {
-+        const float * x = samples.data() + i * frame_step;
  
 -        // fill the rest with zeros
 -        if (n_samples - offset < frame_size) {
 -            std::fill(fft_in.begin() + (n_samples - offset), fft_in.end(), 0.0);
++    std::fill(mel.data.begin(), mel.data.end(), -10.0f); // log10(1e-10), where there is no sound
++
++    for (int i = 0; i < std::min(n_samples / frame_step + 1, mel.n_len - 3); i += 4) {
++        const float * x = samples.data() + i * frame_step;
++
 +        for (int j = 0; j < frame_size; j++) {
 +            fft_in[j] = hann[j] * f4{x[j], x[j + frame_step], x[j + 2 * frame_step], x[j + 3 * frame_step]};
          }
@@ -586,7 +588,7 @@ index 6e0fbf4a..eb956667 100644
          }
      }
  }
-@@ -3568,7 +3642,7 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
+@@ -3568,7 +3644,7 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
          WHISPER_LOG_INFO("%s: ANEForge encoder loaded\n", __func__);
      }
  
@@ -595,7 +597,7 @@ index 6e0fbf4a..eb956667 100644
  
      state->batch = whisper_batch_init(ctx->model.hparams.n_text_ctx, WHISPER_MAX_DECODERS);
  
-@@ -3582,6 +3656,9 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
+@@ -3582,6 +3658,9 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
  
      state->decoders[0].rng = std::mt19937(0);
  
@@ -605,7 +607,7 @@ index 6e0fbf4a..eb956667 100644
      // conv allocator
      {
          bool ok = whisper_sched_graph_init(state->sched_conv, state->backends,
-@@ -6305,36 +6382,15 @@ static void whisper_compute_logprobs(
+@@ -6305,36 +6384,15 @@ static void whisper_compute_logprobs(
                  const std::vector<float> & logits,
                                const int    n_logits,
                        std::vector<float> & logprobs) {
@@ -645,7 +647,7 @@ index 6e0fbf4a..eb956667 100644
  }
  
  // process the logits for the selected decoder
-@@ -6347,7 +6403,7 @@ static void whisper_process_logits(
+@@ -6347,7 +6405,7 @@ static void whisper_process_logits(
                struct whisper_decoder & decoder,
      const struct whisper_full_params   params,
                                 float   temperature) {
@@ -654,7 +656,7 @@ index 6e0fbf4a..eb956667 100644
      const auto & tokens_cur = decoder.sequence.tokens;
  
      const bool is_initial = tokens_cur.size() == 0;
-@@ -6443,21 +6499,22 @@ static void whisper_process_logits(
+@@ -6443,21 +6501,22 @@ static void whisper_process_logits(
          // suppress non-speech tokens
          // ref: https://github.com/openai/whisper/blob/7858aa9c08d98f75575035ecd6481f462d66ca27/whisper/tokenizer.py#L224-L253
          if (params.suppress_nst) {
@@ -689,7 +691,7 @@ index 6e0fbf4a..eb956667 100644
              }
          }
  
-@@ -6524,7 +6581,7 @@ static void whisper_process_logits(
+@@ -6524,7 +6583,7 @@ static void whisper_process_logits(
                  }
              }
  
@@ -698,7 +700,7 @@ index 6e0fbf4a..eb956667 100644
  
              //WHISPER_LOG_INFO("timestamp_logprob=%f max_text_token_logprob=%f\n", timestamp_logprob, max_text_token_logprob);
  
-@@ -6667,13 +6724,9 @@ static whisper_token_data whisper_sample_token(
+@@ -6667,13 +6726,9 @@ static whisper_token_data whisper_sample_token(
      }
  
      if (best) {
@@ -715,7 +717,7 @@ index 6e0fbf4a..eb956667 100644
      } else {
          std::discrete_distribution<> dist(probs.begin(), probs.end());
  
-@@ -6976,6 +7029,24 @@ static bool whisper_vad(
+@@ -6976,6 +7031,31 @@ static bool whisper_vad(
      return true;
  }
  
@@ -732,6 +734,13 @@ index 6e0fbf4a..eb956667 100644
 +    ctx->state->subbot_heard = yes ? 2 : 0;
 +}
 +
++// subbot: the language the last window sounds like most, and how many times likelier that one is
++// than the one it was written in.
++int whisper_subbot_likely(struct whisper_context * ctx, float * odds) {
++    *odds = ctx->state->subbot_odds;
++    return ctx->state->subbot_likely;
++}
++
 +// subbot: `stop` is asked after every step of a computation, and true ends it.
 +void whisper_subbot_stops(struct whisper_context * ctx, bool (*stop)(void *)) {
 +    for (ggml_backend_t backend : ctx->state->backends) ggml_backend_cpu_set_abort_callback(backend, stop, nullptr);
@@ -740,7 +749,7 @@ index 6e0fbf4a..eb956667 100644
  int whisper_full_with_state(
          struct whisper_context * ctx,
            struct whisper_state * state,
-@@ -6995,6 +7066,8 @@ int whisper_full_with_state(
+@@ -6995,6 +7075,8 @@ int whisper_full_with_state(
          }
      }
  
@@ -749,7 +758,7 @@ index 6e0fbf4a..eb956667 100644
      // auto-detect language if not specified
      if (params.language == nullptr || strlen(params.language) == 0 || strcmp(params.language, "auto") == 0 || params.detect_language) {
          std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
-@@ -7012,6 +7085,7 @@ int whisper_full_with_state(
+@@ -7012,6 +7094,7 @@ int whisper_full_with_state(
              return -3;
          }
          state->lang_id = lang_id;
@@ -757,7 +766,7 @@ index 6e0fbf4a..eb956667 100644
          params.language = whisper_lang_str(lang_id);
  
          WHISPER_LOG_INFO("%s: auto-detected language: %s (p = %f)\n", __func__, params.language, probs[whisper_lang_id(params.language)]);
-@@ -7218,7 +7292,7 @@ int whisper_full_with_state(
+@@ -7218,7 +7301,7 @@ int whisper_full_with_state(
          }
  
          // encode audio features starting at offset seek
@@ -766,7 +775,7 @@ index 6e0fbf4a..eb956667 100644
              WHISPER_LOG_ERROR("%s: failed to encode\n", __func__);
              return -6;
          }
-@@ -7343,6 +7417,8 @@ int whisper_full_with_state(
+@@ -7343,6 +7426,8 @@ int whisper_full_with_state(
                  whisper_kv_cache_clear(state->kv_self);
  
                  whisper_batch_prep_legacy(state->batch, prompt.data(), prompt.size(), 0, 0);
@@ -775,7 +784,7 @@ index 6e0fbf4a..eb956667 100644
  
                  if (!whisper_decode_internal(*ctx, *state, state->batch, params.n_threads, false, params.abort_callback, params.abort_callback_user_data)) {
                      WHISPER_LOG_ERROR("%s: failed to decode\n", __func__);
-@@ -7356,8 +7432,10 @@ int whisper_full_with_state(
+@@ -7356,9 +7441,16 @@ int whisper_full_with_state(
                      std::vector<float> logprobs(n_logits);
                      std::vector<float> probs(n_logits);
  
@@ -786,9 +795,15 @@ index 6e0fbf4a..eb956667 100644
 +                    whisper_compute_logprobs(sot, n_logits, logprobs);
 +                    whisper_compute_probs(sot, n_logits, logprobs, probs);
                      state->no_speech_prob = probs[whisper_token_nosp(ctx)];
++
++                    // subbot: it says the language too
++                    const float * langs = probs.data() + whisper_token_lang(ctx, 0);
++                    state->subbot_likely = subbot_top(langs, ctx->vocab.num_languages());
++                    state->subbot_odds = langs[state->subbot_likely] / langs[state->lang_id];
                  }
  
-@@ -7874,7 +7952,7 @@ int whisper_full_with_state(
+                 {
+@@ -7874,7 +7966,7 @@ int whisper_full_with_state(
                  }
  
                  if (!text.empty()) {
@@ -797,7 +812,7 @@ index 6e0fbf4a..eb956667 100644
  
                      const auto tt0 = t0;
                      const auto tt1 = t1;
-@@ -8762,14 +8840,13 @@ static std::vector<float> get_signal_energy(const float * signal, int n_samples,
+@@ -8762,14 +8854,13 @@ static std::vector<float> get_signal_energy(const float * signal, int n_samples,
  
      std::vector<float> result(n_samples);
  
@@ -818,7 +833,7 @@ index 6e0fbf4a..eb956667 100644
      }
  
      return result;
-@@ -8842,7 +8919,7 @@ static void whisper_exp_compute_token_level_timestamps(
+@@ -8842,7 +8933,7 @@ static void whisper_exp_compute_token_level_timestamps(
  
          const int64_t tt = t_beg + 2*(token.tid - whisper_token_beg(&ctx));
  

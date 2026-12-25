@@ -59,6 +59,8 @@ export type FromAsr =
       id: number;
       segments: Segment[];
       lang: string;
+      /** Where it sounds more like another language: which, and how many times likelier. */
+      likely?: [string, number];
       ms: number;
       cut?: number;
       early?: boolean;

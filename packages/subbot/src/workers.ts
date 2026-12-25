@@ -160,6 +160,8 @@ export type LoadProgress = (what: 'wasm' | 'model', loaded: number, total: numbe
 export interface Done {
   segments: Segment[];
   lang: string;
+  /** Where it sounds more like another language: which, and how many times likelier. */
+  likely?: [string, number];
   ms: number;
   /** The model broke off, and its last whole line ends there. */
   cut?: number;

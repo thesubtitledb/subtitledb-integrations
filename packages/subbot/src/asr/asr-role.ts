@@ -60,6 +60,7 @@ type Written = {
   error?: string;
   wait?: boolean;
   lang?: string;
+  likely?: [string, number];
   segments?: Segment[];
   cut?: number;
   early?: boolean;
@@ -343,6 +344,7 @@ export class AsrRole {
       id,
       segments: r.segments ?? [],
       lang: r.lang ?? opts.language,
+      ...(r.likely ? { likely: r.likely } : {}),
       ms: performance.now() - started,
       ...(r.cut === undefined ? {} : { cut: r.cut }),
       ...(r.early ? { early: true } : {}),

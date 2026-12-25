@@ -174,6 +174,8 @@ describe('html5 track adapter', () => {
     await handle.refresh();
 
     expect(video.children.map((t) => t.label)).toEqual(['AI subtitles', 'English - 1386 lines']);
+    // Not known yet, in the way a browser takes it.
+    expect(video.children.map((t) => t.srclang)).toEqual(['und', 'en']);
     handle.destroy();
   });
 

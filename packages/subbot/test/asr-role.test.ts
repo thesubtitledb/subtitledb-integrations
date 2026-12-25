@@ -62,6 +62,12 @@ let posted: FromAsr[] = [];
 let role: AsrRole;
 /** Lets a part of the file through, by the byte it starts at, in however many pieces. */
 let come: (from: number) => Promise<void>;
+/** And waits for what the engine is told then, which takes a busy computer longer. */
+const brings = async (from: number) => {
+  const { length } = engine.calls;
+  await come(from);
+  await vi.waitFor(() => expect(engine.calls.length).toBeGreaterThan(length));
+};
 const PARTS = [0, head, words, words + 16384 * row, words + 50256 * row, ears];
 const send = (m: ToAsr) => role.handle(m);
 const told = (type: FromAsr['type']) => posted.filter((m) => m.type === type);
@@ -99,13 +105,13 @@ afterEach(() => vi.unstubAllGlobals());
 it('listens, writes English and then everything as the parts of the model come in', async () => {
   const pcm = new Int16Array(64000);
   send({ type: 'hear', pcm, t0: 3, audioCtx: 296 });
-  await come(0);
+  await brings(0);
   expect(engine.calls).toEqual([`model ${head}`]);
-  await come(ears);
+  await brings(ears);
   expect(engine.calls.slice(1)).toEqual([`more ${size - ears}`, 'hear 64000 296']);
-  await come(words + 50256 * row);
+  await brings(words + 50256 * row);
   expect(told('early')).toHaveLength(0);
-  await come(words);
+  await brings(words);
   expect(told('early')).toHaveLength(1);
   expect(told('ready')).toHaveLength(0);
 
@@ -147,7 +153,7 @@ it('goes on loading while it listens, and writes the first line before it loads 
   const pcm = new Int16Array(64000);
   engine.rests = 1e6;
   send({ type: 'hear', pcm, t0: 3, audioCtx: 296 });
-  for (const at of [0, ears, words + 50256 * row, words]) await come(at);
+  for (const at of [0, ears, words + 50256 * row, words]) await brings(at);
   expect(engine.calls.slice(2).map((c) => c.split(' ').slice(0, 2).join(' '))).toEqual([
     'hear 64000',
     'words 50256',

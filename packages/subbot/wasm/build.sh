@@ -36,6 +36,7 @@ fi
 #     to kernels.c, and the spectrogram is made four frames at a time
 #   - the no-speech probability is read where the model writes it, and the words of a line
 #     get its whole time, not what is left after the timestamps in it
+#   - the language the window sounds like most is read there too
 git -C "$src" checkout -q -f "$PIN"
 git -C "$src" apply "$here/whisper.patch"
 

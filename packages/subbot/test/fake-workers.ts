@@ -54,8 +54,11 @@ export interface FakeOptions {
   noModel?: string;
   /** A model whose worker is killed while it loads it, as when memory runs out. */
   killed?: string;
-  /** Windows of a model that fail, and those it gets lost in: it breaks off with no line done. */
-  bad?: (model: string, t0: number, t1: number) => 'fails' | 'lost' | false;
+  /**
+   * Windows of a model that fail, and those it gets lost in: it breaks off with no line done.
+   * The English one does in any other language, but where it is wrong and sure of it.
+   */
+  bad?: (model: string, t0: number, t1: number) => 'fails' | 'lost' | 'sure' | false;
   /** Nothing can be kept on this device. */
   noStore?: boolean;
   /** The file does not say how long it is. */
@@ -219,7 +222,11 @@ class FakeWorker implements WorkerLike {
       const t1 = m.t0 + len;
       const window = { model: this.model, t0: m.t0, t1, opts: m.opts, done: false };
       this.log.windows.push(window);
-      const bad = this.o.bad?.(this.model, m.t0, t1);
+      const heard = m.pcm[0] === 1000 ? 'en' : 'es';
+      const { lang: spoken = heard, langs } = this.o;
+      const own = langs?.[this.windows++] ?? (typeof spoken === 'string' ? spoken : spoken(m.t0));
+      const parakeet = this.model === 'parakeet';
+      const bad = this.o.bad?.(this.model, m.t0, t1) || (parakeet && own !== 'en' && 'lost');
       if (bad === 'fails') {
         this.reply({ type: 'error', id: m.id, message: 'memory access out of bounds' }, 1);
         return;
@@ -228,7 +235,9 @@ class FakeWorker implements WorkerLike {
         this.reply({ type: 'done', id: m.id, segments: [], lang: 'en', ms: 1, cut: m.t0 }, 1);
         return;
       }
-      const suffix = this.o.suffix?.[this.model] ?? '';
+      const { language } = m.opts;
+      const lang = parakeet ? 'en' : language === 'auto' ? own : language;
+      const suffix = (this.o.suffix?.[this.model] ?? '') + (lang === own ? '' : ` in ${lang}`);
       const said = this.said(m.pcm).flatMap((l) => {
         if (l.t0 >= m.t0 - 0.05) return l.t0 < t1 ? [l] : [];
         // Of a line that began before the window the model hears the rest.
@@ -247,10 +256,12 @@ class FakeWorker implements WorkerLike {
           p: 0.9,
         }));
       const ms = len * (this.o.msPerSec?.[this.model] ?? 10);
-      const heard = m.pcm[0] === 1000 ? 'en' : 'es';
-      const { lang: spoken = heard, langs } = this.o;
-      const lang = langs?.[this.windows++] ?? (typeof spoken === 'string' ? spoken : spoken(m.t0));
-      const more = { ...(cut ? { cut } : {}), ...(early ? { early } : {}) };
+      const likely: [string, number] = [own, 30];
+      const more = {
+        ...(cut ? { cut } : {}),
+        ...(early ? { early } : {}),
+        ...(lang === own || parakeet ? {} : { likely }),
+      };
       const answer = setTimeout(() => {
         this.writing = null;
         window.done = true;

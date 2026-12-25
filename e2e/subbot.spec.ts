@@ -205,14 +205,15 @@ test('Video.js, whose own engine plays the stream and tells nobody but by its so
   await run('videojs', true, 17);
 });
 
+const spanish = /espacio|compartim|caminata|izquierda|módulo/i;
+const english = /dragon|scales|sintel|gatekeeper|strange/i;
+const text = async () => (await report()).vtt ?? '';
+
 /** The minute of Sintel again, with a second soundtrack: a tour of the ISS in Spanish. */
 test('two soundtracks: the lines are of the one the viewer listens to', async () => {
   const listenTo = (n: number) =>
     page.evaluate((n) => (window as unknown as Driver).__subbot.sound(n), n);
-  const text = async () => (await report()).vtt ?? '';
   const heard = async () => (await report()).lines.join(' ');
-  const spanish = /espacio|compartim|caminata|izquierda|módulo/i;
-  const english = /dragon|scales|sintel|gatekeeper|strange/i;
 
   await page.evaluate(() =>
     (window as unknown as Driver).__subbot.mount('hlsjs', 'vendor/subbot/dub/master.m3u8'),
@@ -231,6 +232,21 @@ test('two soundtracks: the lines are of the one the viewer listens to', async ()
   await expect.poll(text, { timeout: 180_000 }).toMatch(spanish);
   expect(await text()).not.toMatch(english);
   expect((await report()).error).toBeNull();
+});
+
+/** Half a minute of the tour and then that of Sintel, in one playlist. */
+test('a film that goes on in another language: each part is in its own', async () => {
+  await page.evaluate(() =>
+    (window as unknown as Driver).__subbot.mount('hlsjs', 'vendor/subbot/dub/turns.m3u8'),
+  );
+  await page.evaluate(() => (window as unknown as Driver).__subbot.select(0));
+  await expect.poll(text, { timeout: 180_000 }).toMatch(/^WEBVTT/);
+  const all = await text();
+  const change = all.search(/^00:00:[3-9]/m);
+  expect(all.slice(0, change)).toMatch(spanish);
+  expect(all.slice(0, change)).not.toMatch(english);
+  expect(all.slice(change)).toMatch(english);
+  expect(all.slice(change)).not.toMatch(/[áéíóúñ¿¡]/i);
 });
 
 /**

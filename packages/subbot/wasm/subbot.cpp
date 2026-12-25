@@ -31,6 +31,7 @@ bool whisper_subbot_whole(whisper_context *ctx);
 bool whisper_subbot_hear(whisper_context *ctx, const float *samples, int n_samples, int audio_ctx);
 void whisper_subbot_heard(whisper_context *ctx, bool yes);
 void whisper_subbot_stops(whisper_context *ctx, bool (*stop)(void *));
+int whisper_subbot_likely(whisper_context *ctx, float *odds);
 
 // rest.js: true when nobody waits for the window any more
 extern "C" int subbot_rest(void);
@@ -327,7 +328,8 @@ static std::string write_english(const std::vector<float> &pcm, double off) {
 // With words still to come only English is written, and any other language comes back with
 // `wait` and its name. A single segment the limits ended has `cut` next to its lines: the
 // second its last whole line ends at, or it starts at when there is none. What came after
-// that is left out.
+// that is left out. A window that sounds more like another language than `language` has
+// `likely`: which one, and how many times likelier it is.
 static std::string write(const std::vector<float> &pcm, json o) {
   if (o.is_discarded()) o = json::object();
   if (!g_english.empty()) return write_english(pcm, o.value("time_offset", 0.0));
@@ -392,6 +394,9 @@ static std::string write(const std::vector<float> &pcm, json o) {
   }
   int lang_id = whisper_full_lang_id(g_ctx);
   out["lang"] = lang_id >= 0 ? whisper_lang_str(lang_id) : "";
+  float odds = 1;
+  const int likely = whisper_subbot_likely(g_ctx, &odds);
+  if (is_multilingual() && likely != lang_id) out["likely"] = {whisper_lang_str(likely), std::min(odds, 1e6f)};
   // One segment holds the whole window. It is cut into lines here, where the model wrote
   // a timestamp: whisper's own way of cutting drops what comes after the last one, to be
   // heard again in another pass, and words come out twice.
