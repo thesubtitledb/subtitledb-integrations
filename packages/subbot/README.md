@@ -88,10 +88,19 @@ fifteen second pieces, nearest the playhead first and then from the start of the
 file. Its cues replace the live ones. The pool, its download included, starts once the
 live tier is thirty seconds ahead, so it never competes with it for the network or the
 cores, and once that has found out the language: English has a bigger model of its own.
-It is empty on a small machine. The first of its workers downloads the model
-and the others take it from the Cache API; where nothing can be kept there is only the
-first. When the English model cannot be had, or fails for good, the one for all languages
-takes over, and when that one fails the live tier does the whole file.
+The first of its workers downloads the model and the others take it from the Cache API;
+where nothing can be kept there is only the first. When the English model cannot be had, or
+fails for good, the one for all languages takes over, and when that one fails the live tier
+does the whole file.
+
+With under five cores there is no pool, and the bigger model takes the small one's place. One
+worker with it starts when a pool would, and the live one is stopped once it is ready. From
+then on it does what the viewer waits for too, the phrase at the playhead first after a seek.
+The small model comes back for another soundtrack, or when the bigger one fails. It does the
+whole file alone with under 4 GB of memory, on a touch screen that does not say how much there
+is (Safari gives every iPhone four cores), where a window cannot be interrupted, and where the
+bigger one would take over 0.3 s for a second of sound, going by what the small one took
+(`takesTurns` and `ALONE_MS` in `src/schedule.ts`, `MODEL_MS` in `src/asr/models.ts`).
 
 The scheduler (`src/schedule.ts`) is a set of intervals per tier and two functions:
 `nextWindow` answers the next stretch to read, `phrase` where to cut it. The voice
@@ -110,7 +119,8 @@ interrupted, so the model has the next one at once.
 
 A read or a window that fails is tried again, for three minutes in all: a connection drops
 and comes back, and the lines so far stay on screen. Seven seconds when nothing has been
-read yet. A seek tries at once, and does not count as one of the tries.
+read yet, or when it is a bigger model that fails and not the sound. A seek tries at once, and
+does not count as one of the tries.
 
 A window is decoded in one pass, whole, and cut into lines where the model wrote a
 timestamp. It is given two seconds of silence after its last word (`ROOM` in
@@ -127,7 +137,10 @@ after a pause of a second, and too long ones are cut as Whisper's are. It writes
 words, so an English line has those from eleven on put in digits, as subtitles do
 (`src/numbers.ts`). A window it is less than 70% sure of, taken over all its tokens, keeps
 the lines of the live tier. That is how it tells other languages: 70 of 72 windows of a
-German and a Spanish film are such, and 13 of 231 of seven English ones.
+German and a Spanish film are such, and 13 of 231 of seven English ones. When they outweigh
+the others by 45 seconds the film is in another language than its first lines, or sung. The
+model for all languages takes over then, and the language is found out again (`DOUBT` in
+`src/subbot.ts`).
 
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and
@@ -166,9 +179,13 @@ NVIDIA, in the [smaller file](https://huggingface.co/handy-computer/parakeet-tdt
 that Handy Computer made of it. Both are licensed under
 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). It knows English alone. Seven
 films done whole in Chrome have 7.5% of their words wrong with it and 8.9% with base, in
-0.7 of the time, and the tab takes 720 MB at its peak and not 880. Lines begin as near to a
+0.7 of the time, and the tab takes 160 MB less at its peak. Lines begin as near to a
 person's with either, three in four within half a second. A second of talk takes it 0.6 of
 what it takes base, and a sixth of what it takes small, which is no better in English.
+
+On four cores, with one model at a time, the same films have 7.4% of their words wrong and
+take 1.3 times as long as with tiny alone, which has 12.5% wrong. A German and a Spanish film
+have 12.2% wrong with base and 20.8% with tiny alone, and take twice as long.
 
 By default the models come from HuggingFace and are kept in the Cache API. `models` points at
 a directory of your own with the same files in it; without Parakeet's there, base does English.
@@ -183,8 +200,9 @@ are three engines, which differ in how they multiply, and `src/asr/engine.ts` pi
 the binding: load a model, whole or in parts, load the voice detector, transcribe a float
 buffer with the options that matter here (trimmed encoder context, greedy, no fallbacks, a
 limit on what is written). The model is read straight off the JavaScript array, so a cached
-one is in memory in a tenth of a second. The engine's memory is 133 MB with tiny or Parakeet
-in it and 235 MB with base. The built files are committed because CI has no Emscripten.
+one is in memory in a tenth of a second, and the file is let go of once it is stored. The
+engine's memory is 133 MB with tiny or Parakeet in it and 235 MB with base. The built files
+are committed because CI has no Emscripten.
 
 A window rests every 10 ms where the browser has JavaScript Promise Integration (Chrome
 137, Firefox 153, Safari 27; `wasm/rest.js`). The worker sees to its messages then: a model

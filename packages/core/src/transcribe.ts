@@ -29,8 +29,8 @@ export type TranscribeDevice = 'auto' | 'webgpu' | 'wasm';
  * How much of the device to spend.
  *
  *   'fast'      the small model only. Fewest bytes and cores; the first cue soonest.
- *   'balanced'  the small model keeps up with playback and the base model re-does
- *               every window behind it. The default.
+ *   'balanced'  the small model keeps up with playback and a bigger one re-does every
+ *               window behind it, or takes its place where cores are few. The default.
  *   'best'      the base model live and the small (244 MB) model behind it.
  */
 export type TranscribeQuality = 'fast' | 'balanced' | 'best';

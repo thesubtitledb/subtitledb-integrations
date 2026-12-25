@@ -62,10 +62,11 @@ test.beforeAll(async () => {
   context = await chromium.launchPersistentContext(profile, {
     headless: true,
   });
-  // A GitHub runner has four cores. From five on the bigger model takes part.
+  // A GitHub runner has four cores. From five on both models are at work at once.
   await context.addInitScript(() => {
-    const cores = Math.max(5, navigator.hardwareConcurrency);
-    Object.defineProperty(navigator, 'hardwareConcurrency', { value: cores });
+    const { hardwareConcurrency } = navigator;
+    const get = () => (window as { cores?: number }).cores ?? Math.max(5, hardwareConcurrency);
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get });
   });
   // The corpus lookup answers no match unless a test says otherwise, so the runs
   // below transcribe the whole minute whatever the live index holds.
@@ -156,8 +157,15 @@ async function run(player: string, warm: boolean, at?: number, key?: string) {
 }
 
 test('plain video: the first cue within budget, then the whole file', async () => {
-  // Cold: the models are downloaded on this run and cached for the ones after.
+  // Cold: the models are downloaded on this run and cached for the ones after. On four cores,
+  // where the bigger one does the rest of the work alone.
+  const cores = (n?: number) =>
+    page.evaluate((c) => {
+      (window as { cores?: number }).cores = c;
+    }, n);
+  await cores(4);
   await run('native', false);
+  await cores();
   // The small one, and of the bigger ones that for English alone.
   const kept = await page.evaluate(async () =>
     (await (await caches.open('subtitledb-subbot')).keys()).map((r) => r.url.split('/').pop()),

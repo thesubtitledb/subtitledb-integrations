@@ -219,7 +219,8 @@ English. The first line is on screen about a second after the click with the mod
 cached: the phrase at the playhead goes through the small model first, then the engine works
 ahead of the viewer as fast as it can. Once it is half a minute ahead a second tier
 downloads a bigger model and re-does every window with it, nearest the playhead first
-and then from the start of the file, and its lines replace the first ones as they land.
+and then from the start of the file, and its lines replace the first ones as they land. On
+a device with under five cores the small model stops then, so that one is at work at a time.
 When every second is covered the complete WebVTT is handed to the player as the track's
 file, so what the viewer picked is what fills, and what fills is finally a subtitle like
 any other. The page's thread never decodes anything; every window is read, decoded and
@@ -247,9 +248,12 @@ the handed-over file is that file, and `onState` reports `identified`. Nothing i
 looked up while translating. A lookup spends up to five requests of `maxRequests`.
 
 `quality` picks the models. `fast` is Whisper's tiny model alone: fewest bytes (43 MB) and
-cores. `balanced` adds a bigger one behind it, on machines with the cores and memory for
-it: Parakeet (90 MB) when English is spoken, and else Whisper's base model (82 MB). `best`
-runs the base model live, with Parakeet or else Whisper's small model (264 MB) behind.
+cores. `balanced` adds a bigger one behind it: Parakeet (90 MB) when English is spoken, and
+else Whisper's base model (82 MB). `best` runs the base model live, with Parakeet or else
+Whisper's small model (264 MB) behind. Some devices stay with the first one, and download no
+other: those with under 4 GB of memory, and of those with under five cores the slow ones,
+iPhones and other touch screens that do not say how much memory they have, and browsers
+older than Chrome 137, Firefox 153 or Safari 27.
 `model` names one whisper.cpp model to run alone instead, `tiny.en-q8_0` or `base-q8_0`
 say, or a URL to a ggml file. `models` is the directory they come from; the default is HuggingFace, which needs
 a [wider CSP](cdn.md#on-device-transcription-and-auto-sync). A directory of your own holds
@@ -329,8 +333,8 @@ and playback keeps its own URL while the transcription reads the copy.
 In `live`, `covered` is the seconds covered so far, and `heard` is where: a list of
 `[from, to]` pairs in order, and after it one of what the bigger model has gone over as
 well. There is no second list where that model takes no part: with `quality: 'fast'`, with
-a `model` of your own, on a device with under five cores or 4 GB of memory, or from when
-it could not be loaded or went on failing.
+a `model` of your own, on a device that stays with the first one, or from when it could
+not be loaded or went on failing.
 
 `identified` names the file shown: `sub_id`, `imdb_id`, `season`, `episode`, `lang`,
 `shift_ms` (added to its cue times), and `matched_sub_id`, the spoken-language file

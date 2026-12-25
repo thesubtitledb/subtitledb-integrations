@@ -46,6 +46,17 @@ export const MODEL_BYTES: Record<string, number> = {
 };
 
 /**
+ * What a second of sound takes each, in milliseconds on one core of a server from 2021: what
+ * one takes on a device tells what another would take there.
+ */
+export const MODEL_MS: Record<string, number> = {
+  'tiny-q8_0': 43,
+  'base-q8_0': 90,
+  'small-q8_0': 331,
+  [PARAKEET]: 57,
+};
+
+/**
  * Where things are in a model's file, for a first visit to take them in the order a first
  * line needs them: `head`, the end of what tells about the rest, `words`, the rows of its
  * table of words, of `row` bytes each, and `ears`, the half that listens. A file of another

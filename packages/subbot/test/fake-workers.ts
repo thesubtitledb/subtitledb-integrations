@@ -73,7 +73,7 @@ export interface FakeOptions {
   /** Milliseconds the voice detector takes for a window. */
   listenMs?: number;
   /** English, and Spanish on the other soundtracks, when nothing is said here. */
-  lang?: string;
+  lang?: string | ((t0: number) => string);
   /** The language each window in turn comes back in; `lang` after the list. */
   langs?: string[];
 }
@@ -248,7 +248,8 @@ class FakeWorker implements WorkerLike {
         }));
       const ms = len * (this.o.msPerSec?.[this.model] ?? 10);
       const heard = m.pcm[0] === 1000 ? 'en' : 'es';
-      const lang = this.o.langs?.[this.windows++] ?? this.o.lang ?? heard;
+      const { lang: spoken = heard, langs } = this.o;
+      const lang = langs?.[this.windows++] ?? (typeof spoken === 'string' ? spoken : spoken(m.t0));
       const more = { ...(cut ? { cut } : {}), ...(early ? { early } : {}) };
       const answer = setTimeout(() => {
         this.writing = null;

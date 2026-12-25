@@ -189,3 +189,15 @@ export function qualityWorkers(cores: number, memoryGb: number | undefined): num
   if (memoryGb !== undefined && memoryGb < 4) return 0;
   return Math.max(0, Math.min(3, Math.floor((cores - 2) / 3)));
 }
+
+/**
+ * Whether the bigger model may take the small one's place on a machine without a pool. Where
+ * nobody says how much memory there is, a touch screen is taken for a phone: Safari gives
+ * every iPhone four cores.
+ */
+export function takesTurns(memoryGb: number | undefined, touch: boolean): boolean {
+  return memoryGb === undefined ? !touch : memoryGb >= 4;
+}
+
+/** The most milliseconds a second of sound may take a model that does all of the work alone. */
+export const ALONE_MS = 300;

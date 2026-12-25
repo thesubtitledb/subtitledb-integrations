@@ -66,6 +66,8 @@ type Written = {
 };
 /** JavaScript Promise Integration: Chrome 137, Firefox 153, Safari 27. */
 type Suspendable = { promising?: (f: () => void) => () => Promise<void> };
+/** ES2024: Chrome 114, Firefox 122, Safari 17.4. */
+type Freeable = { transfer?: (size: number) => void };
 type Scheduling = { scheduler?: { postTask?: (f: () => void) => Promise<void> } };
 type Progress = (what: 'wasm' | 'model') => (loaded: number, total: number) => void;
 
@@ -230,6 +232,8 @@ export class AsrRole {
     await new Promise((resolve) => setTimeout(resolve, 50));
     await this.run;
     this.post({ type: 'stored', kept: await model.store() });
+    // The engine has a copy of its own. Left to be collected, this one stays for a while.
+    (model.bytes.buffer as Freeable).transfer?.(0);
   }
 
   /** The model as it comes in, in the order of `orderOf`. False when it is not such a file. */

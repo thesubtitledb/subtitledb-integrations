@@ -7,8 +7,10 @@
  * first line is on screen within a second or two of the click and the lead never runs
  * out. The quality tier is a pool with the bigger model and longer windows, started
  * once the live tier has a lead, nearest the playhead first and then from the start of
- * the file; its cues replace the live ones as they land. Everything heavy is in workers,
- * so the page's thread only ever moves cues around.
+ * the file; its cues replace the live ones as they land. A machine too small for both at
+ * once has one worker at a time: the bigger model takes the small one's place, and does
+ * from there on what the viewer waits for too. Everything heavy is in workers, so the
+ * page's thread only ever moves cues around.
  *
  * A window is read, listened to by the voice detector and cut in a pause before the
  * model sees it: silence costs next to nothing, and no word is split between two.
@@ -38,6 +40,7 @@ import {
 import {
   audioCtxFor,
   MODEL_BYTES,
+  MODEL_MS,
   MODELS,
   modelUrl,
   type Quality,
@@ -52,6 +55,7 @@ import { digits } from './numbers.js';
 import { type Plan, planFor, sourceOf } from './players.js';
 import { TrackRenderer } from './render.js';
 import {
+  ALONE_MS,
   FAR,
   finished,
   Intervals,
@@ -64,6 +68,7 @@ import {
   qualityWorkers,
   SEAM,
   type Span,
+  takesTurns,
   type Window,
 } from './schedule.js';
 import { cuesToVtt } from './vtt.js';
@@ -151,6 +156,11 @@ const LOOK_MS = 1000;
  * in two halves: the model got lost in it, and in a shorter one it seldom does.
  */
 const HALVE = { size: 4, speech: 2 };
+/**
+ * Seconds of sound the English model may be unsure of over what it was sure of. In seven
+ * English films it is 10 at the most, in a German and a Spanish one 45 within the first minute.
+ */
+const DOUBT = 45;
 /** Words heard before each corpus lookup; after the last miss the transcription stays. */
 export const IDENTIFY_WORDS = [30, 60, 120];
 /** Lines sent per lookup, the route's cap. */
@@ -265,6 +275,8 @@ export class Subbot {
   /** What is lost on the way is null from there on. */
   private readonly models: TierModels;
   private readonly poolSize: number;
+  /** One model at a time: the bigger one takes the small one's place. */
+  private readonly turns: boolean;
   private language: string | null = null;
   /** The language the last window with speech was heard in, before two agree. */
   private heard: string | null = null;
@@ -279,7 +291,10 @@ export class Subbot {
   private readonly sleepers = new Set<() => void>();
   /** Windows written with the commonest words alone: once more when the others are in. */
   private readonly rough: Span[] = [];
-  /** Milliseconds the live tier takes per second of audio. 0 until its first window is done. */
+  /** Windows the English model got lost in, and how far they outweigh the others, in seconds. */
+  private readonly lost: Span[] = [];
+  private doubt = 0;
+  /** Milliseconds the front tier takes per second of audio. 0 until its first window is done. */
   private rate = 0;
   private firstCueAt: number | null = null;
   private readonly startedAt = performance.now();
@@ -305,12 +320,15 @@ export class Subbot {
     this.models = { ...tiersFor(this.cfg) };
     // Known before it begins to come in, or the share told would fall back when it does.
     this.loaded.model = [0, MODEL_BYTES[this.models.live] ?? 0];
-    // A machine too small for a pool gets the live tier alone, which then covers the file
-    // itself and is what completion waits for.
-    const { hardwareConcurrency, deviceMemory } = navigator as {
+    // Without a bigger model the live tier covers the file itself, and is what completion
+    // waits for.
+    const { hardwareConcurrency, deviceMemory, maxTouchPoints } = navigator as {
       deviceMemory?: number;
     } & Navigator;
-    this.poolSize = qualityWorkers(hardwareConcurrency || 2, deviceMemory);
+    const pool = qualityWorkers(hardwareConcurrency || 2, deviceMemory);
+    // A seek must not wait for the end of a window that takes the bigger model long.
+    this.turns = !pool && interrupts() && takesTurns(deviceMemory, maxTouchPoints > 0);
+    this.poolSize = this.turns ? 1 : pool;
     if (!this.poolSize) this.models.quality = null;
     const lang = this.cfg.language === 'auto' ? 'und' : this.cfg.language;
     this.renderer = new TrackRenderer(
@@ -636,7 +654,9 @@ export class Subbot {
       delete this.ahead[tier];
     }
     for (const w of this.pool.splice(0)) w.terminate();
-    for (const list of [this.covered.spans, this.qualityCovered.spans, this.rough]) list.length = 0;
+    const { covered, qualityCovered, rough, lost } = this;
+    for (const list of [covered.spans, qualityCovered.spans, rough, lost]) list.length = 0;
+    this.doubt = 0;
     this.duration = 0;
     this.language = null;
     this.heard = null;
@@ -644,9 +664,46 @@ export class Subbot {
     this.pending = null;
     this.rejected.clear();
     this.store.clear();
-    if (this.paused || !this.live?.up) return;
-    this.renderer.status('Listening');
-    this.emit({ state: 'listening' });
+    if (!this.paused && this.live?.up) {
+      this.renderer.status('Listening');
+      this.emit({ state: 'listening' });
+    }
+    this.takeBack();
+  }
+
+  /** The tier that does what the viewer waits for. */
+  private get front(): Tier {
+    return this.live?.dead ? 'quality' : 'live';
+  }
+
+  /** The bigger model, which takes so many times as long, takes the small one's place. */
+  private handOver(times: number): void {
+    this.live?.terminate();
+    this.ahead.live?.stop.abort();
+    delete this.ahead.live;
+    this.rate *= times;
+  }
+
+  /** The small model again, where the bigger one had taken its place. */
+  private takeBack(): void {
+    if (this.front === 'live') return;
+    this.rate = 0;
+    this.live = this.spawnAsr(this.models.live, false);
+    this.whenUp(this.live);
+  }
+
+  /** What there is to do once the small model is in. */
+  private whenUp({ ready }: AsrWorker): void {
+    ready.then(
+      () => {
+        for (const [a, b] of this.rough.splice(0)) this.covered.remove(a, b);
+        this.wake();
+        if (this.stopped || this.firstCueAt !== null) return;
+        this.renderer.status('Listening');
+        this.emit({ state: 'listening' });
+      },
+      () => {},
+    );
   }
 
   /**
@@ -723,7 +780,7 @@ export class Subbot {
   }
 
   /**
-   * The seconds of audio the live worker gets through in half the time until the viewer
+   * The seconds of audio the front tier gets through in half the time until the viewer
    * is where the lines end. Next to nothing with the viewer waiting: a phrase, then.
    * Whole windows, which read better, once there is a lead. The first window is a phrase
    * whatever the lead: nobody knows yet how fast this device is.
@@ -738,7 +795,7 @@ export class Subbot {
   /** What a tier does next, for where the viewer is. `but`: were that window not in flight. */
   private pick(tier: Tier, but?: Job): (Window & { afford: number }) | null {
     const plan = tier === 'live' ? LIVE : QUALITY;
-    const afford = tier === 'live' && !but ? this.afford() : plan.size;
+    const afford = tier === this.front && !but ? this.afford() : plan.size;
     const w = nextWindow(
       this.media.currentTime,
       this.taken(tier, but),
@@ -909,7 +966,7 @@ export class Subbot {
         maxChars: Math.ceil(speech * CHARS_PER_SEC) + 40,
       };
       const r = await worker.transcribe(pcm, at, t1, opts, job.drop.signal);
-      if (tier === 'live') {
+      if (tier === this.front) {
         const rate = r.ms / len;
         this.rate = this.rate ? 0.7 * this.rate + 0.3 * rate : rate;
       }
@@ -944,9 +1001,28 @@ export class Subbot {
         this.rough.push([t0, end]);
       }
       this.mark(tier, t0, end);
+      if (tier === 'quality' && this.models.english && this.spoken() === 'en')
+        this.weigh([t0, end], lost);
     } finally {
       this.inflight = this.inflight.filter((x) => x !== job);
     }
+  }
+
+  /**
+   * The English model is not sure of what is said in another language than the first lines
+   * were, or sung. Where that outweighs the rest the model for all languages takes over, the
+   * language is found out again, and what the English one got lost in is heard again.
+   */
+  private weigh([t0, t1]: Span, lost: boolean): void {
+    if (lost) this.lost.push([t0, t1]);
+    this.doubt = Math.max(0, this.doubt + (lost ? t1 - t0 : t0 - t1));
+    if (this.doubt < DOUBT) return;
+    for (const [a, b] of this.lost.splice(0))
+      for (const done of [this.covered, this.qualityCovered]) done.remove(a, b);
+    this.language = null;
+    this.heard = null;
+    const e = new Error('it is not sure of most of what is said');
+    for (const w of [...this.pool]) w.onFail(e);
   }
 
   /** One worker of a tier, window after window until the file is covered. */
@@ -955,7 +1031,12 @@ export class Subbot {
     while (!this.stopped && !this.complete()) {
       const worker = next();
       const { audio } = this;
-      if (tier === 'quality' && worker.dead) return;
+      if (worker.dead) {
+        if (tier === 'quality') return;
+        // The bigger model has its place. It may have to take that back.
+        await this.sleep(400);
+        continue;
+      }
       try {
         // Its window is picked when it can start on it: the viewer moves while it loads.
         if (tier === 'quality') await worker.ready;
@@ -972,7 +1053,10 @@ export class Subbot {
           if (!still || this.stopped) continue;
           e = still;
         }
-        if (++failed > (this.covered.spans.length ? TRIES : FIRST_TRIES)) {
+        // Sound may come back. A bigger model that goes on failing will not, and may be alone.
+        const soon =
+          tier === 'quality' ? e.code !== 'audio_unreadable' : !this.covered.spans.length;
+        if (++failed > (soon ? FIRST_TRIES : TRIES)) {
           if (tier === 'quality') return worker.onFail(e);
           return this.fail(e);
         }
@@ -1013,8 +1097,8 @@ export class Subbot {
 
   /**
    * The quality tier, once the live one has a lead, for it shares the network and the cores,
-   * and has found out the language, which the model depends on. Another soundtrack stops the
-   * workers, and may need another model.
+   * and has found out the language, which the model depends on, and how fast this device is.
+   * Another soundtrack stops the workers, and may need another model.
    */
   private async poolLoop(): Promise<void> {
     const ahead = () => {
@@ -1022,7 +1106,8 @@ export class Subbot {
       // A silent opening is covered before the small model is in, which goes first.
       if (!this.live?.up || this.covered.until(t) < Math.min(t + POOL_LEAD, this.end - 0.5))
         return false;
-      return this.spoken() !== 'auto' || !(this.inflight.length || this.pick('live'));
+      const known = this.rate && this.spoken() !== 'auto';
+      return known || !(this.inflight.length || this.pick('live'));
     };
     while (this.models.quality && !this.stopped && !this.complete()) {
       if (!ahead()) {
@@ -1030,10 +1115,21 @@ export class Subbot {
         continue;
       }
       const model = (this.spoken() === 'en' && this.models.english) || this.models.quality;
+      const times = (MODEL_MS[model] ?? 0) / (MODEL_MS[this.models.live] ?? 1);
+      // Not worth its download: too slow to do it alone, or there is nothing to hear.
+      if (this.turns && !(this.rate && this.rate * times < ALONE_MS)) {
+        this.models.quality = null;
+        return this.wake();
+      }
       const loops: Array<Promise<void>> = [];
       while (!this.stopped && !this.complete() && loops.length < this.poolSize) {
         const w: AsrWorker = this.spawnAsr(model, false, (e) => this.poolLost(w, e, model));
         this.pool.push(w);
+        if (this.turns)
+          w.ready.then(
+            () => this.handOver(times),
+            () => {},
+          );
         loops.push(this.loop('quality', () => w));
         // The next one finds the model on this device, once this one has put it there.
         while (!this.stopped && !w.stored && !w.dead && !this.complete()) await this.sleep(500);
@@ -1053,6 +1149,7 @@ export class Subbot {
     if (this.stopped || this.pool.length) return;
     if (model === this.models.english) this.models.english = null;
     else this.models.quality = null;
+    this.takeBack();
     console.warn(`SubBot goes on without ${model}:`, e.message);
     this.wake();
   }
@@ -1072,22 +1169,12 @@ export class Subbot {
       this.renderer.status('Starting');
       // The model download and the audio open overlap; whichever is slower sets the
       // first cue.
-      const live = this.adoptWarm() ?? this.spawnAsr(this.models.live, true);
-      this.live = live;
+      this.live = this.adoptWarm() ?? this.spawnAsr(this.models.live, true);
       this.media.addEventListener('seeking', this.onSeek);
       await this.openAudio();
       this.throwIfFailed();
       this.looking = setInterval(() => void this.look(), LOOK_MS);
-      live.ready.then(
-        () => {
-          for (const [a, b] of this.rough.splice(0)) this.covered.remove(a, b);
-          this.wake();
-          if (this.stopped || this.firstCueAt !== null) return;
-          this.renderer.status('Listening');
-          this.emit({ state: 'listening' });
-        },
-        () => {},
-      );
+      this.whenUp(this.live);
       await Promise.all([this.loop('live', () => this.live as AsrWorker), this.poolLoop()]);
       // A short file can be covered while its lookup is still out; the answer decides.
       while (this.lookup && !this.swapped) await this.lookup;
