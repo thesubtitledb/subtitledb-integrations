@@ -3,7 +3,7 @@
  *
  * The browser renders a TextTrack in `showing` mode itself, on every element, under
  * every player that leaves native tracks alone. The html5 adapter adds a `<track>`
- * with no src for the transcription row before anything is selected; its TextTrack
+ * with an empty file for the transcription row before anything is selected; its TextTrack
  * is the one used when it exists, so the row the viewer picked is the row that
  * fills, and when the complete file is handed over as its `src` later the browser
  * swaps the cues in place. Without one, a track is added to the element.
@@ -22,6 +22,8 @@ import { Notice } from './notice.js';
 declare const VTTCue: new (start: number, end: number, text: string) => TextTrackCue;
 
 const CHECK_MS = 1000;
+/** How long a player has to show the file it was handed. One that draws it itself never tells. */
+const TAKE_MS = 1000;
 
 export class TrackRenderer {
   private track: TextTrack | null = null;
@@ -113,10 +115,11 @@ export class TrackRenderer {
       this.setOff(true);
       return;
     }
-    // Nothing on screen and the viewer did not choose that: draw it ourselves.
-    this.track.mode = 'hidden';
-    if (!this.overlay) this.showOverlay();
-    else this.overlay.style.display = '';
+    // Nothing on screen and the viewer did not choose that: draw it ourselves. The mode
+    // is set once: a player that turns its tracks off on every change (Vidstack) and
+    // this would answer each other for ever.
+    if (this.overlay) this.overlay.style.display = '';
+    else if (this.showOverlay()) this.track.mode = 'hidden';
   }
 
   private setOff(off: boolean): void {
@@ -175,9 +178,9 @@ export class TrackRenderer {
     return parent;
   }
 
-  private showOverlay(): void {
+  private showOverlay(): boolean {
     const parent = this.container();
-    if (!parent) return;
+    if (!parent) return false;
     const div = document.createElement('div');
     div.setAttribute('data-subtitledb-overlay', '');
     div.style.cssText =
@@ -196,6 +199,7 @@ export class TrackRenderer {
     };
     this.media.addEventListener('timeupdate', tick);
     this.timer = setInterval(tick, 250);
+    return true;
   }
 
   /**
@@ -216,7 +220,8 @@ export class TrackRenderer {
   /**
    * The complete file is now the adapter's to show. A `<track>` that was found gets
    * its `src` set by the adapter and the browser replaces the cues itself; a track
-   * this renderer added is taken away once the adapter's own track is showing.
+   * this renderer added is taken away once the adapter's own track is showing, or
+   * soon after.
    */
   handover(word = 'Ready'): void {
     this.handedOver = true;
@@ -224,13 +229,10 @@ export class TrackRenderer {
     this.media.textTracks?.removeEventListener?.('change', this.onChange);
     this.finish(word);
     if (!this.owned && !this.overlay) return;
-    const started = Date.now();
+    let left = TAKE_MS / 250;
     const poll = () => {
-      if (this.otherShowing() || Date.now() - started > 15_000) {
-        this.dispose();
-        return;
-      }
-      setTimeout(poll, 250);
+      if (this.otherShowing() || !left--) this.dispose();
+      else setTimeout(poll, 250);
     };
     poll();
   }

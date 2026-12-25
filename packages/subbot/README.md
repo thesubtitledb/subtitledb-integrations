@@ -44,6 +44,16 @@ whichever is first, so a film whose sound starts late has it late here too. A pa
 another format, an advert say, gets a decoder of its own, and is a silence when the
 browser has none for it.
 
+`src/players.ts` finds the stream. The object handed in may be the library that plays it, or
+a player with one inside: `LIBRARY` there lists where players keep theirs, and it has to
+drive this very element. Else `ADDRESS` lists where players tell the address they were given.
+So a new player is a line in one of the two lists.
+
+The soundtrack is the one the player says is on, found in the stream by its name or its
+language (`src/audio/soundtrack.ts`). The player is asked again every second. When it is
+another one the run starts over with it; when the run is over, whoever has its file is told
+(`again` in the request) and loads it again if it is on.
+
 When the host refuses the worker, the film or later a part of it, another one is started
 with `ask` and takes its place: it posts each request to the page, and `src/players.ts`
 makes it as the player would. The worker sends no
@@ -182,7 +192,9 @@ by four columns. `wasm/vad.c` is the voice detector, Silero's network (6.2, MIT)
 `npm test` runs the demuxers against the fixtures in `test/media` (Sintel, twenty seconds,
 in every container), the scheduler, the cue rules, the worker client and the orchestrator
 against fake workers. `tears-51.webm` there is ten seconds of the 5.1 sound of Tears of
-Steel ((CC) Blender Foundation, mango.blender.org). `e2e/subbot.spec.ts` selects the row
-on a real element, with the real worker, build and model, under a plain `<video>`, hls.js,
-dash.js and Shaka, and measures the time to the first cue. Each of the three players is
-run again on a host that answers it alone.
+Steel ((CC) Blender Foundation, mango.blender.org). `dub` is the first minute of Sintel
+with a second soundtrack, a minute of NASA's "Frank Rubio Tour of ISS in Spanish".
+`e2e/subbot.spec.ts` selects the row on a real element, with the real worker, build and
+model, under a plain `<video>`, hls.js, dash.js, Shaka and Video.js, and measures the time
+to the first cue. The first three players are run again on a host that answers them alone,
+and hls.js on the film with two soundtracks, changed before, during and after the run.

@@ -264,12 +264,21 @@ The audio comes from wherever the player gets it. A plain element is read from i
 a file, or a URL that answers byte ranges. hls.js, dash.js and Shaka are read from their
 manifest, which is the index the backfill needs. Pass the player object to `attach` where
 you can; for a library this repo has no binding for (dash.js), attach the element and name
-the player as `owner`. A player that has one of them inside (Plyr with hls.js), or an
-engine of its own (Video.js), does not tell what it streams: name the inner one as
+the player as `owner`. A player that has one of them inside, or an engine of its own, is
+read through that one, or from the address it says it was given: Video.js, Vidstack,
+ArtPlayer, DPlayer, Clappr, MediaElement, OpenPlayerJS, xgplayer, Flowplayer, Bitmovin, JW
+Player and THEOplayer do one or the other. Plyr and a plain element know nothing of an
+hls.js, dash.js or Shaka that the page set up itself. It is found as `window.hls` or
+`window.player`, where the guides of hls.js and Shaka leave theirs; else name it as
 `owner`, or give the address of the stream as `source`. Native HLS in Safari is read from
-the playlist the element names. Of several soundtracks the default one is heard, or the
-one in `language` when you set it, and not one the viewer changed to. Of surround sound it
-is mostly the centre channel, where a film has its talk. The containers read are MP4 (flat
+the playlist the element names.
+
+Of several soundtracks the one the viewer listens to is heard, where the player tells which
+that is, and else the default one. When they change to another, the transcription starts
+over with that one; once it is complete, it is made again if it is on at the time. A corpus
+file in the viewer's own language stays. Set `language` and the soundtrack in that language
+is heard, whatever the viewer listens to. Of surround sound it is mostly the centre channel,
+where a film has its talk. The containers read are MP4 (flat
 and fragmented), Matroska and WebM, MPEG-TS, HLS and DASH; the codecs are what the
 browser's own `AudioDecoder` takes, AAC, Opus, FLAC, MP3 and Vorbis among them. HLS
 encrypted with AES-128 is read with the key its playlist names. AC-3, E-AC-3, DTS and

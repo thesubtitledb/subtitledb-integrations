@@ -1026,6 +1026,180 @@ describe('failure', () => {
     expect(log.terminated).toBe(log.spawned);
   });
 
+  describe('on another soundtrack', () => {
+    /** hls.js, which the viewer picks a soundtrack in, on a film with a Spanish one. */
+    function film(fake: Partial<FakeOptions> = {}, over: Partial<TranscribeRequest> = {}) {
+      const hls = {
+        url: 'https://x.test/a.m3u8',
+        levels: [],
+        on: () => {},
+        audioTracks: [{ name: 'Original' }, { name: 'Doblaje' }, { name: 'Descriptive' }],
+        audioTrack: 0,
+      };
+      const dubs = { Doblaje: lines(120).map((l) => ({ ...l, text: `línea a ${l.t0}` })) };
+      const { spawn, log } = fakeSpawn({ truth: lines(120), dubs, duration: 120, ...fake });
+      const again = vi.fn();
+      const media = fakeMedia(0, 120);
+      const bot = new Subbot(
+        { media, player: hls, config: config(), again, ...over },
+        { ...DEPS, spawn },
+      );
+      return { hls, log, again, media, run: bot.run() };
+    }
+
+    it('reads the one the viewer listens to, and starts over when they change it', async () => {
+      const { hls, log, again, run } = film({ msPerSec: { 'tiny-q8_0': 100 } });
+      await until(() => log.windows.length > 3);
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(log.opens.map((o) => o.sound?.name)).toEqual(['Original', 'Doblaje']);
+      expect(text).toContain('línea a 0.5\n');
+      expect(text.match(/línea/g)).toHaveLength(lines(120).length);
+      // Nothing of what was heard of the first one, nor of what was on its way.
+      expect(text).not.toContain('line');
+      expect(again).not.toHaveBeenCalled();
+    });
+
+    it('does so too while a window of the old one is being read', async () => {
+      const { hls, log, run } = film({ readMs: (t0) => (t0 > 20 ? 4000 : 1) });
+      await until(() => log.reads.some(([t0]) => t0 > 20));
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(text.match(/línea/g)).toHaveLength(lines(120).length);
+      expect(text).not.toContain('line');
+    });
+
+    it('goes on when the other one is the same', async () => {
+      const { hls, log, run } = film({ msPerSec: { 'tiny-q8_0': 100 } });
+      await until(() => log.windows.length > 3);
+      // Not in the stream as it is read: its default one is, which it has.
+      hls.audioTrack = 2;
+      await until(() => log.opens.length === 2);
+      await pass(3000);
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(lines(120).length);
+      expect(log.windows.filter((w) => w.t0 < 1)).toHaveLength(1);
+      expect(log.opens).toHaveLength(2);
+      expect(log.terminated).toBe(log.spawned);
+    });
+
+    it('keeps the one it has when the other one cannot be read', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { hls, log, run } = film({ msPerSec: { 'tiny-q8_0': 100 }, badDub: 'Doblaje' });
+      await until(() => log.windows.length > 3);
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(lines(120).length);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(log.opens).toHaveLength(2);
+    });
+
+    it('waits for the answer of a lookup, and then tells whoever has the file', async () => {
+      let answer = () => {};
+      const identify = vi.fn(async () => null);
+      identify.mockReturnValueOnce(new Promise((ok) => (answer = () => ok(null))));
+      const { hls, again, run } = film({}, { identify });
+      await pass(20_000);
+      hls.audioTrack = 1;
+      await pass(5000);
+      answer();
+      expect((await settle(run)).text.match(/line at/g)).toHaveLength(lines(120).length);
+      await pass(5000);
+      expect(again).toHaveBeenCalledTimes(1);
+    });
+
+    it('tells whoever has the file when they change it after the end, once', async () => {
+      stubCue();
+      const { hls, log, again, media, run } = film();
+      await settle(run);
+      // Its own track goes when the player had time to show the file.
+      const track = media.textTracks[0] as unknown as { mode: string; cues: unknown[] };
+      expect([track.mode, track.cues.length]).toEqual(['showing', lines(120).length]);
+      await pass(3000);
+      expect([track.mode, track.cues.length]).toEqual(['disabled', 0]);
+      await pass(5000);
+      expect(again).not.toHaveBeenCalled();
+      hls.audioTrack = 2;
+      await pass(5000);
+      expect(again).not.toHaveBeenCalled();
+      hls.audioTrack = 1;
+      await pass(5000);
+      hls.audioTrack = 0;
+      await pass(5000);
+      expect(again).toHaveBeenCalledTimes(1);
+      expect(log.terminated).toBe(log.spawned);
+      // A page that asked for nothing of the kind keeps its lines.
+      const own = film({}, { again: undefined });
+      await settle(own.run);
+      own.hls.audioTrack = 1;
+      await pass(5000);
+      expect(own.log.opens).toHaveLength(1);
+    });
+
+    it('takes the old lines away at once when they change it right after the end', async () => {
+      stubCue();
+      const { hls, again, media, run } = film();
+      await settle(run);
+      hls.audioTrack = 1;
+      while (!again.mock.calls.length) await pass(100);
+      expect(media.textTracks[0]).toMatchObject({ mode: 'disabled', cues: [] });
+    });
+
+    it("leaves a corpus file in the viewer's own language on for any soundtrack", async () => {
+      const found = (sub_id: number) => ({
+        text: 'WEBVTT\n\n00:00.500 --> 00:01.900\nhallo\n',
+        format: 'vtt' as const,
+        identified: {
+          sub_id,
+          matched_sub_id: 7,
+          imdb_id: 'tt1727587',
+          season: 0,
+          episode: 0,
+          lang: 'de',
+          shift_ms: 0,
+        },
+      });
+      for (const [shown, times] of [
+        [9, 0],
+        [7, 1],
+      ] as const) {
+        const { hls, again, run } = film({}, { identify: async () => found(shown) });
+        expect((await settle(run)).identified?.sub_id).toBe(shown);
+        hls.audioTrack = 1;
+        await pass(5000);
+        expect(again).toHaveBeenCalledTimes(times);
+      }
+    });
+
+    it('takes the one in the language the page names, whatever the viewer listens to', async () => {
+      const { hls, log, run } = film({}, { config: config({ language: 'es' }) });
+      hls.audioTrack = 1;
+      await settle(run);
+      expect(log.opens).toMatchObject([{ sound: { lang: 'es' } }]);
+    });
+  });
+
+  it('draws the lines itself under a player that turns its track off on every change', async () => {
+    stubCue();
+    const el = () => ({ style: {}, textContent: '', append() {}, setAttribute() {}, remove() {} });
+    const overlay = el();
+    vi.stubGlobal('document', { createElement: () => overlay });
+    vi.stubGlobal('getComputedStyle', () => ({ position: 'relative' }));
+    const media = Object.assign(fakeMedia(1, 10), { parentElement: el() });
+    let turned = 0;
+    media.textTracks.addEventListener('change', () => {
+      const t = media.textTracks[0];
+      if (t?.mode !== 'disabled' && turned++ < 50) (t as TextTrack).mode = 'disabled';
+    });
+    const { spawn } = fakeSpawn({ truth: lines(10), duration: 10 });
+    const bot = new Subbot({ media, config: config({ status: false }) }, { ...DEPS, spawn });
+    await settle(bot.run());
+    await pass(500);
+    expect(overlay.textContent).toBe('line at 0.5');
+    // Once when it was shown, once when the lines were drawn: not for ever.
+    expect(turned).toBe(2);
+  });
+
   it('keeps its own track when no adapter takes the file, until it is told to stop', async () => {
     stubCue();
     const ac = new AbortController();

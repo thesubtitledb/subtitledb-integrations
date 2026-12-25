@@ -180,6 +180,11 @@ export interface TranscribeRequest {
    * null. `lang` is the spoken language. On a file the engine stops and returns it.
    */
   identify?: (lang: string, cues: SpeechCue[]) => Promise<IdentifiedText | null>;
+  /**
+   * Called after the file was returned, when the viewer changes to another soundtrack: the
+   * lines are not of that one. While it still runs, the engine sees to that itself.
+   */
+  again?: () => void;
 }
 
 /**
@@ -205,6 +210,8 @@ export interface LoadContext {
   media?: HTMLMediaElement | null;
   /** The player object driving it, when there is one. */
   player?: unknown;
+  /** The transcription is of a soundtrack the viewer has left: load it again. */
+  again?: () => void;
 }
 
 /** `auto` means the models `quality` picks. */

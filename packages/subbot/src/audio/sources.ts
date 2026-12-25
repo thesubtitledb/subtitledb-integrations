@@ -5,7 +5,7 @@
  * for any span of time, and reads the least it can: a window of a flat MP4 is a few Range
  * requests, a window of HLS is one or two segments.
  */
-import type { Wanted } from '../asr/protocol.js';
+import type { Sound, Wanted } from '../asr/protocol.js';
 import { SubbotError } from '../errors.js';
 import { be, concat, type Fetch, fromBlob, fromUrl, Reader, readAll } from './bytes.js';
 import type { AudioCodec, EncodedChunk } from './codec.js';
@@ -19,6 +19,8 @@ export interface Source {
   duration: number;
   codec: AudioCodec;
   container: string;
+  /** Which of its soundtracks this is, to tell one from another. None where it can have one. */
+  sound?: string;
   /**
    * `signal` aborted, no more is asked for and it rejects. `whole`: where the sound comes in
    * segments or clusters, those nearest by, and all that is in them.
@@ -74,6 +76,7 @@ export class Mp4Source implements Source {
   duration = 0;
   codec!: AudioCodec;
   container = 'mp4';
+  sound?: string;
   private track!: mp4.Mp4Track;
   private tracks = new Map<number, mp4.Mp4Track>();
   /** For a fragmented file: every moof's byte extent, in order, with its first time. */
@@ -81,7 +84,7 @@ export class Mp4Source implements Source {
 
   constructor(private readonly r: Reader) {}
 
-  async open(language?: string): Promise<this> {
+  async open(want?: Sound): Promise<this> {
     // Walk the top-level boxes by header alone. The moov may sit after a multi-GB
     // mdat, and only its header has to be read to skip it. Once the moov is read the walk
     // ends where the media starts, and with a sample table at once: a server that names
@@ -102,7 +105,7 @@ export class Mp4Source implements Source {
       if (box.type === 'moov') {
         const bytes = await this.r.read(box.start, box.end);
         movie = mp4.parseMoov(bytes, { ...box, start: 0, end: bytes.length });
-        track = mp4.pickAudio(movie, language);
+        track = mp4.pickAudio(movie, want);
         moovEnd = box.end;
       }
       if (box.type === 'sidx' && !sidx) {
@@ -117,6 +120,7 @@ export class Mp4Source implements Source {
     if (!movie) throw new SubbotError('no moov box in the MP4', 'unsupported_container');
     if (!track) throw new SubbotError('the MP4 has no audio track', 'no_audio_track');
     this.track = track;
+    this.sound = String(track.id);
     this.codec = track.codec as AudioCodec;
     for (const t of movie.tracks) this.tracks.set(t.id, t);
     this.duration = track.duration
@@ -209,6 +213,7 @@ export class MkvSource implements Source {
   duration = 0;
   codec!: AudioCodec;
   container = 'mkv';
+  sound?: string;
   private h!: ebml.MkvHeader;
   /** Clusters read so far, by time: a file without Cues has no other index. */
   private readonly seen = new Map<number, number>();
@@ -216,13 +221,14 @@ export class MkvSource implements Source {
 
   constructor(private readonly r: Reader) {}
 
-  async open(language?: string): Promise<this> {
+  async open(want?: Sound): Promise<this> {
     const h = await ebml.readHeader(this.r);
     if (!h) throw new SubbotError('not a Matroska file', 'unsupported_container');
-    const track = ebml.pickAudio(h, language);
+    const track = ebml.pickAudio(h, want);
     if (!track) throw new SubbotError('the file has no audio track', 'no_audio_track');
     this.h = h;
     this.track = track;
+    this.sound = String(track.number);
     this.codec = track.codec as AudioCodec;
     this.duration = h.duration;
     return this;
@@ -430,6 +436,7 @@ const at = (s: Segment) => s.start + (s.late ?? 0);
 export class SegmentedSource implements Source {
   duration = 0;
   codec!: AudioCodec;
+  sound?: string;
   private segments: Segment[] = [];
   private readonly inits = new Map<string, Promise<Init>>();
   private readonly keys = new Map<string, Promise<CryptoKey>>();
@@ -441,7 +448,7 @@ export class SegmentedSource implements Source {
   constructor(
     readonly container: 'hls' | 'dash',
     private readonly fetchFn: Fetch,
-    private readonly language?: string,
+    private readonly want?: Sound,
   ) {}
 
   /** A playlist or a manifest, and where it was found: what it names is next to that. */
@@ -454,10 +461,11 @@ export class SegmentedSource implements Source {
   async openHls(url: string): Promise<this> {
     let playlist = parseM3u8(...(await this.list(url)));
     if (playlist.kind === 'master') {
-      const audioUrl = pickHlsAudio(playlist, this.language);
-      if (!audioUrl)
+      const audio = pickHlsAudio(playlist, this.want);
+      if (!audio)
         throw new SubbotError('the HLS master names no playable rendition', 'no_audio_track');
-      playlist = parseM3u8(...(await this.list(audioUrl)));
+      this.sound = audio.sound;
+      playlist = parseM3u8(...(await this.list(audio.uri)));
     }
     if (playlist.kind !== 'media')
       throw new SubbotError('the HLS playlist has no segments', 'no_audio_track');
@@ -480,12 +488,13 @@ export class SegmentedSource implements Source {
         'live DASH streams cannot be transcribed ahead',
         'unsupported_container',
       );
-    const periods = parseMpd(text, at, this.language);
+    const periods = parseMpd(text, at, this.want);
     if (!periods.length)
       throw new SubbotError('the MPD has no audio adaptation set', 'no_audio_track');
     // The adverts of a film under DRM are not, and are no use without it.
     if (periods.some((p) => p.locked))
       throw new SubbotError('the audio is encrypted', 'unsupported_codec');
+    this.sound = periods.map((p) => p.sound).join();
     for (const [part, { segments, indexed, init, ahead }] of periods.entries()) {
       this.ahead.set(part, ahead);
       const list = segments ?? (indexed ? await this.indexed(indexed, ahead) : []);
@@ -552,7 +561,7 @@ export class SegmentedSource implements Source {
       const moov = mp4.boxes(bytes).find((b) => b.type === 'moov');
       if (!moov) throw new SubbotError('the init segment has no moov', 'unsupported_container');
       const movie = mp4.parseMoov(bytes, moov);
-      const track = mp4.pickAudio(movie, this.language);
+      const track = mp4.pickAudio(movie, this.want);
       if (!this.codec && track?.codec) this.codec = track.codec;
       return { tracks: new Map(movie.tracks.map((t) => [t.id, t])), track };
     });
@@ -683,12 +692,12 @@ export class SegmentedSource implements Source {
 
 // ---- opening -----------------------------------------------------------------------------
 
-export async function openFile(r: Reader, language: string | undefined): Promise<Source> {
+export async function openFile(r: Reader, want: Sound | undefined): Promise<Source> {
   const kind = sniff(await r.read(0, 1024));
-  if (kind === 'mp4') return new Mp4Source(r).open(language);
+  if (kind === 'mp4') return new Mp4Source(r).open(want);
   if (kind === 'mkv') {
     r.chunk = 1024 * 1024;
-    return new MkvSource(r).open(language);
+    return new MkvSource(r).open(want);
   }
   if (kind === 'ts') return new TsFileSource(r).open();
   if (kind === 'm3u8' || kind === 'mpd') {
@@ -702,7 +711,7 @@ export async function openFile(r: Reader, language: string | undefined): Promise
 
 export async function openUrl(
   url: string,
-  language: string | undefined,
+  want: Sound | undefined,
   fetchFn: Fetch,
 ): Promise<Source> {
   // A blob URL is a file the page chose. The Blob behind it slices without reading, so
@@ -714,20 +723,20 @@ export async function openUrl(
         'a script feeds this video: pass the hls.js, dash.js or Shaka object that does, as `owner` next to the video, or the address of the stream as `source`',
         'audio_unreadable',
       );
-    return openBlob(await res.blob(), language);
+    return openBlob(await res.blob(), want);
   }
   const path = url.split(/[?#]/)[0] ?? url;
-  if (/\.m3u8$/i.test(path)) return new SegmentedSource('hls', fetchFn, language).openHls(url);
-  if (/\.mpd$/i.test(path)) return new SegmentedSource('dash', fetchFn, language).openDash(url);
+  if (/\.m3u8$/i.test(path)) return new SegmentedSource('hls', fetchFn, want).openHls(url);
+  if (/\.mpd$/i.test(path)) return new SegmentedSource('dash', fetchFn, want).openDash(url);
   const r = new Reader(fromUrl(url, fetchFn));
   const kind = sniff(await r.read(0, 1024));
-  if (kind === 'm3u8') return new SegmentedSource('hls', fetchFn, language).openHls(url);
-  if (kind === 'mpd') return new SegmentedSource('dash', fetchFn, language).openDash(url);
-  return openFile(r, language);
+  if (kind === 'm3u8') return new SegmentedSource('hls', fetchFn, want).openHls(url);
+  if (kind === 'mpd') return new SegmentedSource('dash', fetchFn, want).openDash(url);
+  return openFile(r, want);
 }
 
-export function openBlob(blob: Blob, language: string | undefined): Promise<Source> {
-  return openFile(new Reader(fromBlob(blob)), language);
+export function openBlob(blob: Blob, want: Sound | undefined): Promise<Source> {
+  return openFile(new Reader(fromBlob(blob)), want);
 }
 
 export { concat };

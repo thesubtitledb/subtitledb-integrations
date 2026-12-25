@@ -57,10 +57,13 @@ const GETTERS = [
   'getVideoElement',
 ];
 
+/** The video in it. One like `<hls-video>` has its own inside, under an open shadow root. */
 function query(x: unknown): HTMLVideoElement | null {
-  const el = x as { querySelector?: (s: string) => unknown };
+  const el = x as Partial<ParentNode>;
   if (typeof el?.querySelector !== 'function') return null;
-  const found = el.querySelector('video');
+  const inside = () =>
+    Array.from(el.querySelectorAll?.('*') ?? [], (e) => e.shadowRoot?.querySelector('video'));
+  const found = el.querySelector('video') ?? inside().find(Boolean);
   return isVideoElement(found) ? found : null;
 }
 

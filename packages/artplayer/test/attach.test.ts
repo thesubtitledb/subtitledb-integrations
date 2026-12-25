@@ -1,4 +1,4 @@
-import { SubtitleDbClient, syncResult } from '@subtitledb/core';
+import { SubtitleDbClient, syncResult, type TranscribeRequest } from '@subtitledb/core';
 import { describe, expect, it, vi } from 'vitest';
 import { bundleSubtitle, movieBundle, stubFetch } from '../../core/test/fixtures.js';
 import { type ArtplayerLike, attachSubtitleDb, UnknownPlayerError } from '../src/index.js';
@@ -202,6 +202,36 @@ describe('ArtPlayer adapter', () => {
     asked[2]?.('moved again');
     await vi.waitFor(() => expect(onSync).toHaveBeenCalledTimes(3));
     expect(switched).toHaveLength(3);
+    handle.destroy();
+  });
+
+  it('transcribes again when the viewer changes the soundtrack, unless they hid it', async () => {
+    const { art, switched } = fakeArtplayer();
+    const { client } = wire(RESOLVE_TITLE);
+    const transcriber = vi.fn(async (_: TranscribeRequest) => ({
+      text: 'WEBVTT\n',
+      format: 'vtt' as const,
+    }));
+    const transcribe = { when: 'always' as const };
+    const handle = attachSubtitleDb(art, { client, transcribe, transcriber });
+    await handle.refresh();
+    const ai = handle.tracks().find((c) => c.synthetic);
+    if (!ai) throw new Error('expected a synthetic candidate');
+    await handle.select(ai);
+    const change = () => transcriber.mock.lastCall?.[0].again?.();
+    // It knows which soundtrack is on.
+    expect(transcriber.mock.lastCall?.[0].player).toBe(art);
+
+    change();
+    await vi.waitFor(() => expect(switched).toHaveLength(3));
+    // The old lines go without a notice, and the new ones come.
+    expect(switched.map((s) => Boolean(s.opts?.name))).toEqual([true, false, true]);
+    art.subtitle.show = false;
+    change();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(switched).toHaveLength(4);
+    expect(transcriber).toHaveBeenCalledTimes(2);
+    expect(art.subtitle.show).toBe(false);
     handle.destroy();
   });
 

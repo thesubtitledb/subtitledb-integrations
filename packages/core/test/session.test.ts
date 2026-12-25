@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SubtitleDbClient } from '../src/client.js';
 import { createSession } from '../src/session.js';
 import { type OnScreen, type SyncRequest, type SyncResult, syncResult } from '../src/sync.js';
-import { SYNTHETIC_ID } from '../src/transcribe.js';
+import { SYNTHETIC_ID, type TranscribeRequest } from '../src/transcribe.js';
 import { bundleSubtitle, movieBundle, stubFetch } from './fixtures.js';
 
 function session(routes: Parameters<typeof stubFetch>[0], opts: Record<string, unknown> = {}) {
@@ -606,6 +606,23 @@ describe('on-device transcription', () => {
     await s.load(syn, { media: playing as HTMLMediaElement });
     playing.currentSrc = 'https://x.test/b.mp4';
     await s.load(syn, { media: playing as HTMLMediaElement });
+    expect(transcriber).toHaveBeenCalledTimes(2);
+  });
+
+  it('transcribes again once the viewer listens to another soundtrack', async () => {
+    const transcriber = vi.fn(async (_: TranscribeRequest) => vtt());
+    const onError = vi.fn();
+    const { s } = session([EMPTY], { transcribe: true, transcriber, onError });
+    const syn = (await s.resolve({ imdbId: 'tt0133093' })).candidates[0];
+    if (!syn) throw new Error('expected a synthetic candidate');
+    const again = vi.fn(async () => {
+      throw new Error('the player is gone');
+    });
+    await s.load(syn, { media, again });
+    transcriber.mock.calls[0]?.[0].again?.();
+    expect(again).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+    await s.load(syn, { media });
     expect(transcriber).toHaveBeenCalledTimes(2);
   });
 

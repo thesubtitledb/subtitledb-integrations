@@ -1,16 +1,19 @@
 /**
  * Where the bytes come from for a given element and player.
  *
- * Players that fetch segments themselves (hls.js, dash.js, Shaka) know the
+ * Libraries that fetch segments themselves (hls.js, dash.js, Shaka) know the
  * manifest URL, and the manifest is the random-access index the backfill needs,
- * so it is read directly. A plain element is read from its source: a blob, or a URL
- * with Range support.
+ * so it is read directly. Most players have one of them inside, or tell the address
+ * they were given. A plain element is read from its source: a blob, or a URL with Range
+ * support.
+ *
+ * Of several soundtracks it is the one the viewer listens to, as far as the player tells.
  *
  * A host may answer the player and not the worker: the page has the player send a header
  * or a cookie, or the host wants to see the page's address, which a request of a worker
  * does not carry. The page then makes the requests, through the player where it has a way.
  */
-import type { Answer, SourceSpec } from './asr/protocol.js';
+import type { Answer, Sound, SourceSpec } from './asr/protocol.js';
 import { partOnly } from './audio/bytes.js';
 import { SubbotError } from './errors.js';
 import { ASK_MS, type Ask, LOAD_MS } from './workers.js';
@@ -28,7 +31,25 @@ type LoaderClass = new (
   destroy?: () => void;
 };
 
+/** A soundtrack in any of the ways the libraries and the players describe one. */
+interface TrackLike {
+  name?: string;
+  label?: string | null;
+  labels?: Array<{ text?: string }>;
+  lang?: string | null;
+  language?: string;
+  roles?: Array<string | { value?: string }>;
+  audioRoles?: string[] | null;
+  /** That it is on. */
+  enabled?: boolean;
+  selected?: boolean;
+  active?: boolean;
+}
+
 interface HlsLike {
+  media?: HTMLMediaElement | null;
+  audioTracks?: TrackLike[];
+  audioTrack?: number;
   url?: string;
   on: (event: string, fn: (event: string, data: unknown) => void) => void;
   levels?: unknown[];
@@ -44,7 +65,10 @@ interface DashRequest {
 interface DashLike {
   /** The URL, or the parsed manifest that a page may hand it instead. */
   getSource: () => string | { url?: string } | undefined;
+  attachSource: (source: string) => void;
   on: (event: string, fn: (e: unknown) => void) => void;
+  getVideoElement?: () => HTMLMediaElement;
+  getCurrentTrackFor?: (type: string) => TrackLike | null;
   getXHRWithCredentialsForType?: (type: string) => boolean;
   /** From dash.js 5 on. */
   addRequestInterceptor?: (fn: Hear) => void;
@@ -72,6 +96,8 @@ interface ShakaLike {
   getAssetUri: () => string | null;
   /** 'HLS', 'DASH' or 'MSS'. Null when it plays a file. */
   getManifestType?: () => string | null;
+  getMediaElement?: () => HTMLMediaElement | null;
+  getVariantTracks?: () => TrackLike[];
   getNetworkingEngine: () => {
     request: (type: number, request: ShakaRequest) => { promise: Promise<ShakaResponse> };
     registerRequestFilter: (fn: typeof handOver) => void;
@@ -84,9 +110,10 @@ function isHls(p: unknown): p is HlsLike {
   return Boolean(o && typeof o.on === 'function' && Array.isArray(o.levels) && 'url' in o);
 }
 
+/** Bitmovin has a `getSource` too. */
 function isDash(p: unknown): p is DashLike {
   const o = p as Partial<DashLike> | null;
-  return Boolean(o && typeof o.getSource === 'function' && typeof o.on === 'function');
+  return Boolean(o && typeof o.getSource === 'function' && typeof o.attachSource === 'function');
 }
 
 function isShaka(p: unknown): p is ShakaLike {
@@ -315,54 +342,215 @@ const dashAsk =
     return first;
   };
 
-/** What a player plays, and how to ask for it as it does. Null for a player not known here. */
-function streamOf(
-  player: unknown,
-): { url?: string | null; kind?: string | null; ask?: Ask } | null {
-  if (isHls(player))
-    return { url: player.url, kind: 'hls', ask: player.config?.loader && hlsAsk(player) };
-  if (isDash(player)) {
-    const source = player.getSource();
-    const url = typeof source === 'string' ? source : source?.url;
-    return { url, kind: 'dash', ask: dashAsk(player) };
+/** Video.js's own engine. */
+interface VhsLike {
+  options_?: { withCredentials?: boolean };
+  xhr: (options: object, done: (e: Error | null, xhr: XMLHttpRequest) => void) => void;
+}
+
+/** With the requests of Video.js's engine: the hooks that a page gave it are called. */
+const vhsAsk =
+  (vhs: VhsLike): Ask =>
+  (url, range, what) =>
+    new Promise((resolve, reject) => {
+      const list = /\.mpd\b/i.test(url) ? 'dash-manifest' : 'hls-playlist';
+      const options = {
+        uri: url,
+        headers: range ? { Range: rangeOf(range) } : {},
+        responseType: what === 'list' ? 'text' : 'arraybuffer',
+        requestType: { list, key: 'segment-key', media: 'segment' }[what],
+        withCredentials: vhs.options_?.withCredentials,
+        timeout: LOAD_MS,
+      };
+      vhs.xhr(options, (e, { status, responseURL, response }) => {
+        if (status) resolve({ status, url: responseURL, body: response });
+        else reject(e ?? new Error(`${url} could not be reached`));
+      });
+    });
+
+/** What is at `path` in `o`, where a name with () is called. Undefined when it leads nowhere. */
+function look(o: unknown, path: string): unknown {
+  try {
+    return path.split('.').reduce((v, step) => {
+      const name = step.replace('()', '');
+      const of = v as Record<string, () => unknown> | null | undefined;
+      return name === step ? of?.[name] : of?.[name]?.();
+    }, o);
+  } catch {
+    return undefined;
   }
-  if (isShaka(player))
-    return {
-      url: player.getAssetUri(),
-      kind: player.getManifestType?.()?.toLowerCase(),
-      ask: shakaAsk(player),
-    };
-  return null;
+}
+
+/** Where players keep the library that feeds them, and pages the one they set up themselves. */
+const LIBRARY = [
+  'hls',
+  'dash',
+  'shaka',
+  'player',
+  // Video.js with dash.js.
+  'dash.mediaPlayer',
+  // DPlayer.
+  'plugins.hls',
+  'plugins.dash',
+  'plugins.shaka',
+  // Vidstack.
+  'provider.instance',
+  // Clappr.
+  'core.activePlayback._hls',
+  'core.activePlayback._player',
+  // MediaElement.
+  'media.hlsPlayer',
+  'media.dashPlayer',
+  // OpenPlayerJS.
+  'getMedia().instance',
+  // The media elements of Media Chrome and Video.js 10.
+  'api',
+  'engine',
+  // Shaka's own controls.
+  'ui.getControls().getPlayer()',
+];
+
+/** Where players tell the address they were given. */
+const ADDRESS = [
+  // Video.js, Bitmovin, JW Player, THEOplayer.
+  'currentSource()',
+  'getSource()',
+  'getPlaylistItem()',
+  'source',
+  // Vidstack, and the elements of Media Chrome and Video.js 10.
+  'src',
+  // ArtPlayer, xgplayer, DPlayer, Clappr.
+  'url',
+  'config.url',
+  'options.video.url',
+  'options.source',
+];
+
+/** The first address in what one of those has: that, one of a list, or under one of these names. */
+function addressIn(of: unknown, base: string): string | undefined {
+  if (typeof of === 'string') {
+    // Not the page itself, nor what a script made in it.
+    const url = of && !/^(blob|data):/.test(of) && URL.canParse(of, base);
+    return url ? new URL(of, base).href : undefined;
+  }
+  if (typeof of !== 'object') return undefined;
+  const list = Array.isArray(of)
+    ? of
+    : ['src', 'file', 'url', 'hls', 'dash', 'progressive', 'sources'].map((name) => look(of, name));
+  for (const one of list) {
+    const found = addressIn(one, base);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Of a list, the one that is on. */
+const inUse = (list: unknown) =>
+  Array.from((list ?? []) as ArrayLike<TrackLike>).find((t) => t.enabled || t.selected || t.active);
+
+/** The soundtrack a library or a player says is on. */
+function soundOf(p: unknown): Sound | undefined {
+  let t: TrackLike | null | undefined;
+  try {
+    if (isHls(p)) t = p.audioTracks?.[p.audioTrack ?? -1];
+    else if (isDash(p)) t = p.getCurrentTrackFor?.('audio');
+    else if (isShaka(p)) t = inUse(p.getVariantTracks?.());
+    else
+      t =
+        inUse(look(p, 'audioTracks()') ?? look(p, 'audioTracks')) ??
+        // Bitmovin, JW Player.
+        (look(p, 'getAudio()') as TrackLike) ??
+        (look(p, 'getAudioTracks()') as TrackLike[])[look(p, 'getCurrentAudioTrack()') as number];
+  } catch {
+    // It has no film yet.
+  }
+  if (!t) return undefined;
+  const role = t.audioRoles?.[0] ?? t.roles?.[0];
+  return {
+    name: t.name || t.label || t.labels?.[0]?.text,
+    lang: t.lang || t.language,
+    role: typeof role === 'string' ? role : role?.value,
+  };
+}
+
+interface Stream {
+  url?: string | null | undefined;
+  kind?: string | null | undefined;
+  ask?: Ask | undefined;
+  sound?: Sound | undefined;
+}
+
+/** What a library plays, and how to ask for it as it does. Null for what is none. */
+function libraryOf(p: unknown): Stream | null {
+  if (!isHls(p) && !isDash(p) && !isShaka(p)) return null;
+  const sound = soundOf(p);
+  if (isHls(p)) return { url: p.url, kind: 'hls', ask: p.config?.loader && hlsAsk(p), sound };
+  if (isDash(p)) {
+    const source = p.getSource();
+    const url = typeof source === 'string' ? source : source?.url;
+    return { url, kind: 'dash', ask: dashAsk(p), sound };
+  }
+  const kind = p.getManifestType?.()?.toLowerCase();
+  return { url: p.getAssetUri(), kind, ask: shakaAsk(p), sound };
+}
+
+/** The custom element that `el` is inside of. */
+const hostOf = (el: Element | null | undefined) => (el?.getRootNode?.() as ShadowRoot | null)?.host;
+
+/** What feeds `media`, from the player or from the element. */
+function streamOf(media: HTMLMediaElement, player: unknown): Stream {
+  const given = libraryOf(player);
+  if (given) return given;
+  const { baseURI } = media;
+  const places = [player, media, hostOf(media)].filter(Boolean);
+  const sound = places.map(soundOf).find(Boolean);
+  const url = [media.currentSrc, media.src].find((src) => src && !src.startsWith('blob:'));
+  if (url) return { url, sound };
+  // Last the page's own: the guides of hls.js and Shaka leave it as `hls` and `player` there.
+  for (const place of [...places, globalThis])
+    for (const path of LIBRARY) {
+      const p = look(place, path);
+      const el = look(p, 'media') ?? look(p, 'getVideoElement()') ?? look(p, 'getMediaElement()');
+      // A player may have another one, for a preview say.
+      if (el !== media && hostOf(el as Element) !== media) continue;
+      const found = libraryOf(p);
+      if (found?.url) return found;
+    }
+  for (const place of places)
+    for (const path of ADDRESS) {
+      const url = addressIn(look(place, path), baseURI);
+      const vhs = look(place, 'tech_.vhs') as VhsLike | undefined;
+      if (url) return { url, ask: vhs && vhsAsk(vhs), sound };
+    }
+  return { sound };
 }
 
 /** `base`: the address of the page. A worker has none that another could start from. */
-function specOf(from: string, base: string, kind?: string | null): SourceSpec {
+function specOf(from: string, base: string, { kind, sound }: Stream): SourceSpec {
   const url = new URL(from, base).href;
   const path = url.split(/[?#]/)[0] ?? url;
-  if (kind === 'dash' || /\.mpd$/i.test(path)) return { kind: 'dash', url };
-  if (kind === 'hls' || /\.m3u8$/i.test(path)) return { kind: 'hls', url };
-  return { kind: 'url', url };
+  if (kind === 'dash' || /\.mpd$/i.test(path)) return { kind: 'dash', url, sound };
+  if (kind === 'hls' || /\.m3u8$/i.test(path)) return { kind: 'hls', url, sound };
+  return { kind: 'url', url, sound };
 }
 
 /** What is playing, to tell a new film from the same one attached again. */
 export function sourceOf(media: HTMLMediaElement, player: unknown): string {
-  return streamOf(player)?.url || media.currentSrc || media.src;
+  return streamOf(media, player).url || media.currentSrc || media.src;
 }
 
 /** Work out how to read the audio of `media` played by `player`. */
 export function planFor(media: HTMLMediaElement, player: unknown, override?: string): Plan {
   const credentials = media.crossOrigin === 'use-credentials' ? 'include' : 'same-origin';
   const { baseURI } = media;
-  const plain = (url: string): Plan => ({
-    spec: specOf(url, baseURI),
-    ask: (u, range) => pageAsk(u, range, { credentials }),
-  });
-  if (override) return plain(override);
-  const stream = streamOf(player);
-  if (stream?.url) return { spec: specOf(stream.url, baseURI, stream.kind), ask: stream.ask };
+  const page: Ask = (url, range) => pageAsk(url, range, { credentials });
+  const stream = streamOf(media, player);
+  const { url, sound, ask = page } = stream;
+  if (override) return { spec: specOf(override, baseURI, { sound }), ask: page };
+  if (url) return { spec: specOf(url, baseURI, stream), ask };
   const src = media.currentSrc || media.src;
   if (!src)
     throw new SubbotError('the media element has no source to read audio from', 'no_source');
-  // A blob URL is either a File the page chose (readable) or a MediaSource (not).
-  return src.startsWith('blob:') ? { spec: specOf(src, baseURI) } : plain(src);
+  // A File the page chose (readable) or a MediaSource (not).
+  return { spec: specOf(src, baseURI, stream) };
 }

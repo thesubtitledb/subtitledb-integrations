@@ -174,13 +174,32 @@ export function attachSubtitleDb(
     else art.setting.add(item);
   };
 
+  /**
+   * What a transcription or a sync reads the sound through. The element is read live:
+   * ArtPlayer replaces template.$video on a source switch.
+   */
+  const context = () => ({
+    media: videoEl(),
+    player: art,
+    again: async () => {
+      if (!chosen?.synthetic || !shown || !isOn(shown)) return;
+      // Its lines are of another soundtrack: none, while the new ones are written.
+      await publish({ ...shown.now, text: 'WEBVTT\n\n', format: 'vtt' });
+      if (art.subtitle.show) await selectCandidate(chosen);
+    },
+  });
+
+  /** Not when the page has given ArtPlayer another subtitle since. */
+  function isOn(on: OnScreen): boolean {
+    const { option } = art.subtitle;
+    return on === shown && (!option || option.url === objectUrls.at(-1));
+  }
+
   async function selectCandidate(c: Candidate): Promise<void> {
     const mine = ++selection;
     const before = chosen;
     chosen = c;
-    // Read the element live for a synthetic candidate: transcription reads its audio,
-    // and ArtPlayer replaces template.$video on a source switch.
-    const loaded = await session.load(c, { media: videoEl() });
+    const loaded = await session.load(c, context());
     if (destroyed || mine !== selection) return;
     if (!loaded) {
       chosen = before;
@@ -188,9 +207,7 @@ export function attachSubtitleDb(
     }
     const on: OnScreen = session.onScreen(loaded, {
       put: async () => {
-        // Not when the page has given ArtPlayer another subtitle since.
-        const { option } = art.subtitle;
-        if (on === shown && (!option || option.url === objectUrls.at(-1))) await publish(on.now);
+        if (isOn(on)) await publish(on.now);
       },
       changed: () => {
         if (on === shown) options.onSelected?.(on.now);
@@ -210,7 +227,7 @@ export function attachSubtitleDb(
     await art.subtitle.switch(url, { ...(name && { name }), type: artType(format) });
   }
 
-  const sync = (): Promise<SyncResult> => session.sync(shown, { media: videoEl() });
+  const sync = (): Promise<SyncResult> => session.sync(shown, context());
 
   function buildMenu(result: ResolveResult): void {
     const selector = offered.map((c, i) => ({

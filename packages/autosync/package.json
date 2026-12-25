@@ -22,7 +22,7 @@
     "typecheck": "tsc -b tsconfig.json --force"
   },
   "dependencies": {
-    "@subtitledb/core": "0.5.12",
+    "@subtitledb/core": "0.5.13",
     "@subtitledb/subbot": "0.1.0"
   }
 }

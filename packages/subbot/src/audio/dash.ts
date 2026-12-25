@@ -5,6 +5,8 @@
  *
  * Static manifests only. A live MPD has no end and no fixed segment list to read.
  */
+import type { Sound } from '../asr/protocol.js';
+import { pickSound } from './soundtrack.js';
 import { find, findAll, parseXml, type XmlNode } from './xml.js';
 
 export interface DashSegment {
@@ -15,6 +17,8 @@ export interface DashSegment {
 }
 
 export interface DashAudio {
+  /** Which of the period's audio sets it is. */
+  sound: number;
   language: string | null;
   codecs: string | null;
   init: { uri: string; byteRange: [number, number] | null } | null;
@@ -87,7 +91,7 @@ function baseUrlOf(node: XmlNode, parent: string): string {
 }
 
 /** The audio of every period that has some, in order. */
-export function parseMpd(text: string, mpdUrl: string, language?: string): DashAudio[] {
+export function parseMpd(text: string, mpdUrl: string, want?: Sound): DashAudio[] {
   const mpd = find(parseXml(text), 'MPD');
   if (!mpd) return [];
   const base = baseUrlOf(mpd, mpdUrl);
@@ -100,7 +104,7 @@ export function parseMpd(text: string, mpdUrl: string, language?: string): DashA
     const next = isoDuration(periods[i + 1]?.attrs.start) || total;
     const duration = isoDuration(p.attrs.duration) || next - start;
     end = start + duration;
-    const audio = periodAudio(p, baseUrlOf(p, base), start, duration, language);
+    const audio = periodAudio(p, baseUrlOf(p, base), start, duration, want);
     if (audio) out.push(audio);
   });
   return out;
@@ -111,20 +115,21 @@ function periodAudio(
   periodBase: string,
   periodStart: number,
   periodDuration: number,
-  language?: string,
+  want?: Sound,
 ): DashAudio | null {
   const sets = findAll(period, 'AdaptationSet').filter((s) => {
     const mime = s.attrs.mimeType ?? find(s, 'Representation')?.attrs.mimeType ?? '';
     return s.attrs.contentType === 'audio' || mime.startsWith('audio/');
   });
-  if (sets.length === 0) return null;
-  let set = sets[0] as XmlNode;
-  if (language) {
-    const want = sets.find((s) =>
-      (s.attrs.lang ?? '').toLowerCase().startsWith(language.slice(0, 2)),
-    );
-    if (want) set = want;
-  }
+  const set =
+    pickSound(sets, want, (s) => {
+      const { lang, label } = s.attrs;
+      const role = find(s, 'Role')?.attrs.value;
+      // The last is what Video.js calls one that has no label.
+      const names = [...findAll(s, 'Label').map((l) => l.text.trim()), label, `${lang} (${role})`];
+      return { names, lang, role };
+    }) ?? sets[0];
+  if (!set) return null;
   const reps = findAll(set, 'Representation').sort(
     (a, b) => Number(a.attrs.bandwidth ?? 0) - Number(b.attrs.bandwidth ?? 0),
   );
@@ -138,6 +143,7 @@ function periodAudio(
   const lang = set.attrs.lang ?? null;
 
   const out: DashAudio = {
+    sound: sets.indexOf(set),
     language: lang,
     codecs,
     init: null,
@@ -231,9 +237,9 @@ function periodAudio(
     const d = Number(list.attrs.duration ?? 0) / timescale;
     clock(list.attrs, timescale);
     const init = find(list, 'Initialization');
-    if (init?.attrs.sourceURL)
+    if (init)
       out.init = {
-        uri: resolve(init.attrs.sourceURL, repBase),
+        uri: resolve(init.attrs.sourceURL ?? '', repBase),
         byteRange: range(init.attrs.range),
       };
     out.segments = findAll(list, 'SegmentURL').map((s, i) => ({

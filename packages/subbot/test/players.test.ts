@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { planFor } from '../src/players.js';
+import { planFor, sourceOf } from '../src/players.js';
 import { pass, steppedClock } from './clock.js';
 
 const media = (src: string) =>
@@ -28,7 +28,7 @@ describe('planFor', () => {
   it('makes an address full, since a worker has no page to start from', () => {
     const url = 'https://x.test/w/a.mpd';
     expect(planFor(blob, null, 'a.mpd').spec).toEqual({ kind: 'dash', url });
-    const dash = { getSource: () => 'a.mpd', on: () => {} };
+    const dash = { getSource: () => 'a.mpd', attachSource: () => {} };
     expect(planFor(blob, dash).spec).toEqual({ kind: 'dash', url });
   });
 
@@ -39,7 +39,10 @@ describe('planFor', () => {
     expect(planFor(blob, hls).spec).toEqual({ kind: 'hls', url });
     // dash.js may have been given the parsed manifest.
     for (const source of [url, { url }])
-      expect(planFor(blob, { getSource: () => source, on }).spec).toEqual({ kind: 'dash', url });
+      expect(planFor(blob, { getSource: () => source, attachSource: on }).spec).toEqual({
+        kind: 'dash',
+        url,
+      });
     const shaka = (type: string | null) => ({
       getAssetUri: () => url,
       getManifestType: () => type,
@@ -49,6 +52,154 @@ describe('planFor', () => {
     expect(planFor(blob, shaka('DASH')).spec.kind).toBe('dash');
     expect(planFor(blob, shaka(null)).spec.kind).toBe('url');
   });
+});
+
+describe('a player with a stream library inside', () => {
+  const url = 'https://x.test/play?id=7';
+  const nothing = () => {};
+  const hls = {
+    url,
+    levels: [],
+    on: nothing,
+    media: blob,
+    audioTracks: [
+      { name: 'Original', lang: 'en' },
+      { name: 'Doblaje', lang: 'es' },
+    ],
+    audioTrack: 1,
+  };
+
+  it.each<[string, object]>([
+    ['ArtPlayer', { hls }],
+    ['DPlayer', { plugins: { hls } }],
+    ['Vidstack', { provider: { instance: hls } }],
+    ['Clappr', { core: { activePlayback: { _hls: hls } } }],
+    ['MediaElement', { media: { hlsPlayer: hls } }],
+    ['OpenPlayerJS', { getMedia: () => ({ instance: hls }) }],
+    ['a media element of Media Chrome', { api: hls }],
+  ])('is read through that: %s', (_, player) => {
+    const sound = { name: 'Doblaje', lang: 'es' };
+    expect(planFor(blob, player).spec).toEqual({ kind: 'hls', url, sound });
+    expect(sourceOf(blob, player)).toBe(url);
+  });
+
+  it('is found from the element too, and from the one that is wrapped round it', () => {
+    const video = { ...blob } as HTMLMediaElement & { hls?: object };
+    video.hls = { ...hls, media: video };
+    expect(planFor(video, null).spec).toMatchObject({ kind: 'hls', url });
+    const inner = { ...blob, getRootNode: () => ({ host: { src: 'film.m3u8' } }) };
+    expect(planFor(inner as unknown as HTMLMediaElement, null).spec).toMatchObject({
+      kind: 'hls',
+      url: 'https://x.test/w/film.m3u8',
+    });
+  });
+
+  it('is found in the page, for an element or a player that knows nothing of it', () => {
+    for (const name of ['hls', 'player']) {
+      vi.stubGlobal(name, { ...hls, media: blob });
+      expect(planFor(blob, { source: blob.src }).spec).toMatchObject({ kind: 'hls', url });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('is not read through one that plays in another element, a preview say', () => {
+    const other = { ...hls, media: media('blob:https://x.test/2') };
+    expect(planFor(blob, { hls: other }).spec).toMatchObject({ kind: 'url', url: blob.src });
+    // Nor when the element has an address of its own.
+    const plain = media('https://x.test/a.mp4');
+    expect(planFor(plain, { hls: { ...hls, media: plain } }).spec.kind).toBe('url');
+  });
+});
+
+describe('a player that only tells the address it was given', () => {
+  const src = '/film/master.m3u8';
+  const on = () => {};
+  const list = [
+    { label: 'Original', language: 'en', enabled: false },
+    { label: 'Doblaje', language: 'es', enabled: true },
+  ];
+
+  it.each<[string, object]>([
+    ['Video.js', { currentSource: () => ({ src, type: 'x' }), audioTracks: () => list }],
+    [
+      'Bitmovin',
+      { on, getSource: () => ({ hls: src }), getAudio: () => ({ lang: 'es', label: 'Doblaje' }) },
+    ],
+    [
+      'JW Player',
+      {
+        getPlaylistItem: () => ({ sources: [{ file: src }] }),
+        getAudioTracks: () => list,
+        getCurrentAudioTrack: () => 1,
+      },
+    ],
+    ['THEOplayer', { source: { sources: [{ src }] }, audioTracks: list }],
+    ['Vidstack', { src: [{ src }], audioTracks: [{ ...list[1], selected: true }] }],
+    ['xgplayer', { config: { url: src }, audioTracks: list }],
+    ['DPlayer', { options: { video: { url: src } }, audioTracks: list }],
+    ['Clappr', { options: { source: src }, audioTracks: list }],
+  ])('is read from there, with the soundtrack that is on: %s', (_, player) => {
+    expect(planFor(blob, player)).toEqual({
+      spec: {
+        kind: 'hls',
+        url: 'https://x.test/film/master.m3u8',
+        sound: { name: 'Doblaje', lang: 'es' },
+      },
+      ask: expect.any(Function),
+    });
+  });
+
+  it('is left alone when all it has is what the script made', () => {
+    // Plyr answers with the element's own address.
+    expect(planFor(blob, { source: blob.src }).spec).toMatchObject({ kind: 'url', url: blob.src });
+  });
+
+  it('has the requests of Video.js made by its own engine, with the hooks of the page', async () => {
+    const asked: object[] = [];
+    const xhr = (options: { uri: string }, done: (e: Error | null, r: object) => void) => {
+      asked.push(options);
+      const status = options.uri.endsWith('gone.ts') ? 0 : 206;
+      done(null, { status, responseURL: options.uri, response: bytes(4) });
+    };
+    const vhs = { xhr, options_: { withCredentials: true } };
+    const { ask } = planFor(blob, { currentSource: () => ({ src }), tech_: { vhs } });
+    const url = 'https://x.test/1.ts';
+    expect(await ask?.(url, [0, 4], 'media')).toMatchObject({ status: 206, url });
+    await ask?.('https://x.test/film.mpd', null, 'list');
+    expect(asked).toMatchObject([
+      { uri: url, headers: { Range: 'bytes=0-3' }, requestType: 'segment', withCredentials: true },
+      { requestType: 'dash-manifest', responseType: 'text' },
+    ]);
+    await expect(ask?.('https://x.test/gone.ts', null, 'media')).rejects.toThrow('not be reached');
+  });
+});
+
+it('tells the soundtrack that is on, as dash.js and Shaka do', () => {
+  const dash = {
+    getSource: () => 'a.mpd',
+    attachSource: () => {},
+    getCurrentTrackFor: () => ({
+      lang: 'en',
+      labels: [{ text: 'Critics' }],
+      roles: [{ value: 'commentary' }],
+    }),
+  };
+  const critics = { name: 'Critics', lang: 'en', role: 'commentary' };
+  expect(planFor(blob, dash).spec.sound).toEqual(critics);
+  const shaka = {
+    getAssetUri: () => 'a.mpd',
+    getNetworkingEngine: () => null,
+    getVariantTracks: () => [
+      { active: false, language: 'es' },
+      { active: true, language: 'en', label: 'Critics', audioRoles: ['commentary'] },
+    ],
+  };
+  expect(planFor(blob, shaka).spec.sound).toEqual(critics);
+  // Before it is given a film dash.js throws.
+  const early = () => {
+    throw new Error('not initialised');
+  };
+  expect(planFor(blob, { ...dash, getCurrentTrackFor: early }).spec.sound).toBeUndefined();
 });
 
 describe('asking for a plain file', () => {
@@ -226,7 +377,7 @@ describe('asking as dash.js does', () => {
     });
     const player = {
       getSource: () => 'https://x.test/a.mpd',
-      on: () => {},
+      attachSource: () => {},
       addRequestInterceptor: (fn: (r: Request) => unknown) => sees.add(fn),
       removeRequestInterceptor: (fn: (r: Request) => unknown) => sees.delete(fn),
       reset: () => sees.clear(),

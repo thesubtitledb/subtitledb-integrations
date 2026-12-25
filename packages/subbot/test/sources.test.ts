@@ -137,6 +137,27 @@ describe('a stream', () => {
     expect(short.at(-1)?.ts).toBeLessThan(7);
   });
 
+  it('with two soundtracks is read in the one that is asked for, from either manifest', async () => {
+    const { fetchFn } = server();
+    const read = async (name: string, lang: string) => {
+      const src = await openUrl(`https://x.test/dub/${name}`, { lang }, fetchFn);
+      const chunks = await src.chunks(20, 40);
+      return { sound: src.sound, chunks: chunks.map((c) => [c.ts.toFixed(2), c.data.length]) };
+    };
+    const [hls, dash] = [await read('master.m3u8', 'es'), await read('manifest.mpd', 'es')];
+    expect(dash.chunks).toEqual(hls.chunks);
+    expect(hls.chunks.length).toBeGreaterThan(900);
+    const [other, too] = [await read('master.m3u8', 'en'), await read('manifest.mpd', 'eng')];
+    expect(too.chunks).toEqual(other.chunks);
+    expect(other.chunks).not.toEqual(hls.chunks);
+    expect([hls.sound, other.sound, dash.sound, too.sound]).toEqual([
+      'Doblaje',
+      'Original',
+      '1',
+      '0',
+    ]);
+  });
+
   it('refused says so, and does not read the page it was sent instead', async () => {
     // What a script feeds the element cannot be fetched at all, and that alone says nothing.
     const fed = openUrl('blob:https://x.test/1', undefined, () => Promise.reject(new TypeError()));

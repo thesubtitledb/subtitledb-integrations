@@ -296,6 +296,7 @@ export interface Opened {
   duration: number;
   codec: AudioCodec;
   container: string;
+  sound: string;
 }
 
 /** A request made in the page: `[start, end)` of `url`, or all of it. */
@@ -330,7 +331,7 @@ export class AudioWorker {
     });
   }
 
-  open(source: SourceSpec, language?: string): Promise<Opened> {
+  open(source: SourceSpec): Promise<Opened> {
     return new Promise<Opened>((resolve, reject) => {
       this.onOpened = resolve;
       // Stopped before it opened, by a failure elsewhere: the run must not wait forever.
@@ -341,7 +342,7 @@ export class AudioWorker {
           reject(new SubbotError(m.message, (m.code as SubbotError['code']) ?? 'audio_unreadable'));
         }
       });
-      this.client.post({ type: 'init', role: 'audio', source, language, ask: Boolean(this.ask) });
+      this.client.post({ type: 'init', role: 'audio', source, ask: Boolean(this.ask) });
     });
   }
 

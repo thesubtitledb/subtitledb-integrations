@@ -67,6 +67,14 @@ export type FromAsr =
   | { type: 'spans'; id: number; spans: Array<[number, number]> }
   | { type: 'error'; id?: number; message: string; code?: string };
 
+/** A soundtrack, by what a player or a stream says of it. */
+export interface Sound {
+  name?: string | undefined;
+  lang?: string | undefined;
+  /** What it is for, `commentary` say. */
+  role?: string | undefined;
+}
+
 /** How the audio worker is told where the bytes are. */
 export type SourceSpec = (
   | { kind: 'blob'; blob: Blob }
@@ -76,6 +84,8 @@ export type SourceSpec = (
 ) & {
   /** Only some of it is wanted: a host that can only send all of a film is an error. */
   parts?: boolean;
+  /** Which soundtrack, where it has several. Its default one when none is like this. */
+  sound?: Sound | undefined;
 };
 
 /** What a request is for: a playlist or a manifest, a key it names, or the media. */
@@ -92,7 +102,7 @@ export interface Answer {
 
 export type ToAudio =
   /** With `ask` the page makes the requests: `fetch` below, answered by `fetched`. */
-  | { type: 'init'; role: 'audio'; source: SourceSpec; language?: string; ask?: boolean }
+  | { type: 'init'; role: 'audio'; source: SourceSpec; ask?: boolean }
   /** `whole`: about that much from about there, in the pieces the film is fetched in. */
   | { type: 'read'; id: number; t0: number; t1: number; whole?: boolean }
   /** Nobody waits for that read any more. */
@@ -102,7 +112,8 @@ export type ToAudio =
   | { type: 'trim'; keep: Array<[number, number]> };
 
 export type FromAudio =
-  | { type: 'opened'; duration: number; codec: AudioCodec; container: string }
+  /** `sound`: which soundtrack it reads, to tell one from another. */
+  | { type: 'opened'; duration: number; codec: AudioCodec; container: string; sound: string }
   /** `duration`: of the film, as far as is known by now. */
   | { type: 'pcm'; id: number; t0: number; pcm: Int16Array; duration: number }
   /** `[start, end)` of `url`, or all of it. */

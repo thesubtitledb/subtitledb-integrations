@@ -125,7 +125,7 @@ describe('auto sync', () => {
     const getSource = () => {
       throw new Error('no source yet');
     };
-    const empty = await setup().run(text, { player: { getSource, on() {} } });
+    const empty = await setup().run(text, { player: { getSource, attachSource() {} } });
     expect(empty).toMatchObject({ status: 'failed', error: { message: 'no source yet' } });
     const { run, log } = setup({ truth: [] });
     expect(await run(text)).toMatchObject({ status: 'unsure', text, offsetMs: 0 });
@@ -254,7 +254,7 @@ describe('a file of the page', () => {
     const getSource = () => {
       throw new Error('no source yet');
     };
-    for (const player of [undefined, { getSource, on() {} }]) {
+    for (const player of [undefined, { getSource, attachSource() {} }]) {
       const deaf = await ask(late(4), player);
       expect(deaf).toMatchObject({ status: 'failed', format: 'vtt' });
       expect(deaf.text).toMatch(/^WEBVTT/);

@@ -1,6 +1,6 @@
 {
   "name": "@subtitledb/loader",
-  "version": "0.9.18",
+  "version": "0.9.19",
   "description": "The script tag. Loads whichever SubtitleDB integration the page turns out to need, and nothing else.",
   "license": "UNLICENSED",
   "type": "module",
@@ -24,10 +24,10 @@
   },
   "dependencies": {
     "@subtitledb/autosync": "0.1.0",
-    "@subtitledb/core": "0.5.12",
+    "@subtitledb/core": "0.5.13",
     "@subtitledb/debug": "0.1.0",
-    "@subtitledb/html5": "0.2.2",
-    "@subtitledb/players": "0.2.2",
+    "@subtitledb/html5": "0.2.3",
+    "@subtitledb/players": "0.2.3",
     "@subtitledb/subbot": "0.1.0"
   }
 }

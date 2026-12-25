@@ -1,6 +1,6 @@
 {
   "name": "@subtitledb/artplayer",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "SubtitleDB subtitles for ArtPlayer. Resolves eagerly on player ready and on every source change.",
   "license": "UNLICENSED",
   "type": "module",
@@ -22,7 +22,7 @@
     "typecheck": "tsc -b tsconfig.json --force"
   },
   "dependencies": {
-    "@subtitledb/core": "0.5.12"
+    "@subtitledb/core": "0.5.13"
   },
   "peerDependencies": {
     "artplayer": ">=5"

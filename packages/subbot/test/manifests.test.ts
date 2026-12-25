@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Sound } from '../src/asr/protocol.js';
 import { fillTemplate, isoDuration, parseMpd } from '../src/audio/dash.js';
 import { parseM3u8, pickHlsAudio } from '../src/audio/hls.js';
 import { find, parseXml } from '../src/audio/xml.js';
@@ -30,7 +31,7 @@ describe('m3u8', () => {
     if (p.kind !== 'master') throw new Error('expected master');
     expect(p.variants).toHaveLength(1);
     expect(p.audio[0]).toMatchObject({ groupId: 'aud', language: 'en', isDefault: true });
-    expect(pickHlsAudio(p)).toBe(`${BASE}hls-alt/audio/index.m3u8`);
+    expect(pickHlsAudio(p)?.uri).toBe(`${BASE}hls-alt/audio/index.m3u8`);
   });
 
   it('falls back to the variant when its audio is muxed in', () => {
@@ -41,7 +42,7 @@ describe('m3u8', () => {
       `${BASE}master.m3u8`,
     );
     if (p.kind !== 'master') throw new Error('expected master');
-    expect(pickHlsAudio(p)).toBe(`${BASE}v/index.m3u8`);
+    expect(pickHlsAudio(p)?.uri).toBe(`${BASE}v/index.m3u8`);
   });
 
   it('takes the default soundtrack when that is inside the variant, or the one asked for', () => {
@@ -50,14 +51,21 @@ describe('m3u8', () => {
         '#EXTM3U',
         '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",LANGUAGE="en",DEFAULT=YES',
         '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Spanish",LANGUAGE="es",URI="es.m3u8"',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Latin",LANGUAGE="es-419",URI="la.m3u8"',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Critics",LANGUAGE="en",URI="critics.m3u8"',
         '#EXT-X-STREAM-INF:BANDWIDTH=800000,AUDIO="a"',
         'v/index.m3u8',
       ].join('\n'),
       `${BASE}master.m3u8`,
     );
     if (p.kind !== 'master') throw new Error('expected master');
-    expect(pickHlsAudio(p)).toBe(`${BASE}v/index.m3u8`);
-    expect(pickHlsAudio(p, 'es')).toBe(`${BASE}es.m3u8`);
+    const uri = (want?: Sound) => pickHlsAudio(p, want)?.uri.slice(BASE.length);
+    expect(uri()).toBe('v/index.m3u8');
+    expect(uri({ lang: 'spa' })).toBe('es.m3u8');
+    expect(uri({ lang: 'es-419' })).toBe('la.m3u8');
+    // Its name says more than its language, and one that is not here is the default one.
+    expect(uri({ lang: 'en', name: 'Critics' })).toBe('critics.m3u8');
+    expect(uri({ lang: 'fr', name: 'French' })).toBe('v/index.m3u8');
   });
 
   it('reads byte ranges, with an omitted offset continuing the last one', () => {
@@ -162,10 +170,23 @@ describe('mpd', () => {
         <Representation id="de" bandwidth="100"/></AdaptationSet>
       </Period></MPD>`;
     expect(parseMpd(mpd, `${BASE}m.mpd`)[0]?.segments?.[0]?.uri).toBe(`${BASE}lo-1.m4s`);
-    expect(parseMpd(mpd, `${BASE}m.mpd`, 'de')[0]?.segments?.map((s) => s.uri)).toEqual([
-      `${BASE}de-1.m4s`,
-      `${BASE}de-2.m4s`,
-    ]);
+    const german = parseMpd(mpd, `${BASE}m.mpd`, { lang: 'de' })[0];
+    expect(german?.segments?.map((s) => s.uri)).toEqual([`${BASE}de-1.m4s`, `${BASE}de-2.m4s`]);
+  });
+
+  it('tells two soundtracks in one language apart, however the player names them', () => {
+    const set = (name: string, inside: string) =>
+      `<AdaptationSet contentType="audio" lang="eng">${inside}<SegmentTemplate media="${name}-$Number$" duration="4"/><Representation id="${name}"/></AdaptationSet>`;
+    const mpd = `<MPD mediaPresentationDuration="PT4S"><Period>${set('film', '')}${set('critics', '<Role value="commentary"/>')}${set('blind', '<Label>Described</Label>')}</Period></MPD>`;
+    const name = (want: Sound) => {
+      const [a] = parseMpd(mpd, `${BASE}m.mpd`, want);
+      return [a?.sound, a?.segments?.[0]?.uri.slice(BASE.length)];
+    };
+    expect(name({ lang: 'en' })).toEqual([0, 'film-1']);
+    // As dash.js and Shaka tell it, and Video.js.
+    expect(name({ lang: 'en', role: 'commentary' })).toEqual([1, 'critics-1']);
+    expect(name({ lang: 'eng', name: 'eng (commentary)' })).toEqual([1, 'critics-1']);
+    expect(name({ lang: 'en', name: 'Described' })).toEqual([2, 'blind-1']);
   });
 
   it('fills templates', () => {

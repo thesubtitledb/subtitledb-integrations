@@ -128,7 +128,7 @@ async function run(player: string, warm: boolean, at?: number, key?: string) {
 
   // The cue is on the element's own track, where the browser renders it.
   const onTrack = await page.evaluate(() => {
-    const v = document.getElementById('player') as HTMLVideoElement;
+    const v = document.querySelector('#stage video') as HTMLVideoElement;
     return [...v.textTracks].some((t) => t.mode === 'showing' && (t.cues?.length ?? 0) > 0);
   });
   expect(onTrack).toBe(true);
@@ -183,6 +183,38 @@ test('hls.js, reading the playlist', async () => {
   await run('hlsjs', true, 17);
 });
 
+test('Video.js, whose own engine plays the stream and tells nobody but by its source', async () => {
+  await run('videojs', true, 17);
+});
+
+/** The minute of Sintel again, with a second soundtrack: a tour of the ISS in Spanish. */
+test('two soundtracks: the lines are of the one the viewer listens to', async () => {
+  const listenTo = (n: number) =>
+    page.evaluate((n) => (window as unknown as Driver).__subbot.sound(n), n);
+  const text = async () => (await report()).vtt ?? '';
+  const heard = async () => (await report()).lines.join(' ');
+  const spanish = /espacio|compartim|caminata|izquierda|módulo/i;
+  const english = /dragon|scales|sintel|gatekeeper|strange/i;
+
+  await page.evaluate(() =>
+    (window as unknown as Driver).__subbot.mount('hlsjs', 'vendor/subbot/dub/master.m3u8'),
+  );
+  // Before that hls.js has no soundtracks to choose from.
+  await page.waitForFunction(() => document.querySelector('video')?.readyState);
+  await listenTo(1);
+  await page.evaluate(() => (window as unknown as Driver).__subbot.select(17));
+  await expect.poll(heard, { timeout: 60_000 }).toMatch(/[áéíóú¿¡]/i);
+  // Another one during the run: it starts over, and nothing of the first is in the file.
+  await listenTo(0);
+  await expect.poll(text, { timeout: 180_000 }).toMatch(english);
+  expect(await text()).not.toMatch(spanish);
+  // And after its end, when the player has the file.
+  await listenTo(1);
+  await expect.poll(text, { timeout: 180_000 }).toMatch(spanish);
+  expect(await text()).not.toMatch(english);
+  expect((await report()).error).toBeNull();
+});
+
 /**
  * The page has its player send a key with every request, and the host answers nobody
  * without it, for hls.js nobody who wants a segment. The worker is refused, so the page
@@ -214,6 +246,7 @@ type Driver = {
   __subbot: {
     mount: (p: string, src?: string) => Promise<void>;
     select: (at?: number) => Promise<void>;
+    sound: (n: number) => void;
     setNotice: (on: boolean) => void;
   };
 };

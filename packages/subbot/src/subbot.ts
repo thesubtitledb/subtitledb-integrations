@@ -72,6 +72,7 @@ import {
   type AsrAssets,
   AsrWorker,
   AudioWorker,
+  type Opened,
   type Spawn,
   spawnFrom,
 } from './workers.js';
@@ -142,6 +143,8 @@ const CHARS_PER_SEC = 35;
  */
 const TRIES = 10;
 const FIRST_TRIES = 3;
+/** How often to look whether the viewer listens to another soundtrack. */
+const LOOK_MS = 1000;
 /**
  * A window of this many seconds, with this much speech, that came to nothing is heard again
  * in two halves: the model got lost in it, and in a shorter one it seldom does.
@@ -189,12 +192,14 @@ interface Job {
   t1: number;
   /** What the model hears of it, and where that starts. Null when nobody speaks. */
   heard: { pcm: Int16Array; at: number; spans: Span[] } | null;
+  /** The soundtrack it is of. */
+  track: string;
   /** Aborted when the viewer goes where another stretch comes first. */
   drop: AbortController;
 }
 
 /** A window in two, cut in the pause nearest its middle, or where it is quietest there. */
-function halves({ tier, t0, t1, heard, drop }: Job): Job[] {
+function halves({ tier, t0, t1, heard, track, drop }: Job): Job[] {
   if (!heard) return [];
   const { at, pcm, spans } = heard;
   const len = pcm.length / RATE;
@@ -209,6 +214,7 @@ function halves({ tier, t0, t1, heard, drop }: Job): Job[] {
     tier,
     t0: from,
     t1: to,
+    track,
     drop,
     heard: {
       pcm: pcm.slice(Math.round((a - at) * RATE), Math.round((b - at) * RATE)),
@@ -242,8 +248,14 @@ export class Subbot {
   };
   private plan: Plan | null = null;
   private audio: AudioWorker | null = null;
-  /** The one that is being opened. */
-  private opening: AudioWorker | null = null;
+  /** Those that are being opened. */
+  private readonly opening = new Set<AudioWorker>();
+  /** The soundtrack that is read, and what the player said of the one that is on. */
+  private track = '';
+  private told: string | undefined;
+  private looking: ReturnType<typeof setInterval> | undefined;
+  /** Set once the file is handed over: leaves the element alone from there on. */
+  private leave: (() => void) | null = null;
   /** Whether the page makes the requests for it, as the player does. */
   private through = false;
   private switching: Promise<void> | null = null;
@@ -342,6 +354,7 @@ export class Subbot {
     const lang = this.language ?? (this.cfg.language === 'auto' ? null : this.cfg.language);
     if (!lang || wordCount(this.store.cues) < need) return;
     this.asked++;
+    const { track } = this;
     const cues = this.store.cues.slice(0, IDENTIFY_CUES).map((c) => ({
       start_ms: Math.round(c.start * 1000),
       text: c.text.slice(0, 500),
@@ -350,7 +363,7 @@ export class Subbot {
     // transcription carries on.
     this.lookup = ask(lang, cues)
       .then((r) => {
-        if (!r || this.stopped) return;
+        if (!r || this.stopped || track !== this.track) return;
         const id = r.identified;
         const key = `${id.imdb_id}:${id.season}:${id.episode}`;
         if (this.rejected.has(key)) return;
@@ -409,21 +422,23 @@ export class Subbot {
 
   /** The run is over: an adapter shows the file from here, or the run's track does. */
   private finish(word: string, source: string): void {
-    if (!this.deps.keepTrack) {
-      this.renderer.handover(word);
-      return;
-    }
-    this.renderer.finish(word);
-    const end = () => {
+    if (this.deps.keepTrack) this.renderer.finish(word);
+    else this.renderer.handover(word);
+    const leave = () => {
+      clearInterval(this.looking);
+      for (const w of this.opening) w.terminate();
       this.renderer.dispose();
-      this.signal?.removeEventListener('abort', end);
+      this.signal?.removeEventListener('abort', leave);
       this.media.removeEventListener('loadstart', onSource);
     };
     const onSource = () => {
-      if (sourceOf(this.media, this.req.player) !== source) end();
+      if (sourceOf(this.media, this.req.player) !== source) leave();
     };
-    this.signal?.addEventListener('abort', end, { once: true });
+    this.signal?.addEventListener('abort', leave, { once: true });
     this.media.addEventListener('loadstart', onSource);
+    this.leave = leave;
+    // Nobody to tell of another soundtrack, or a player that tells of none.
+    if (!this.req.again || this.told === undefined) clearInterval(this.looking);
   }
 
   private finishSwap(
@@ -432,6 +447,8 @@ export class Subbot {
   ): { text: string; format: 'vtt'; identified: Identified } {
     this.emit({ state: 'identified', identified: r.identified });
     this.finish('Matched', source);
+    // One in the viewer's own language goes with any soundtrack.
+    if (r.identified.sub_id !== r.identified.matched_sub_id) clearInterval(this.looking);
     return { text: r.text, format: 'vtt', identified: r.identified };
   }
 
@@ -485,7 +502,7 @@ export class Subbot {
     this.live?.terminate();
     for (const w of this.pool) w.terminate();
     this.pool = [];
-    this.opening?.terminate();
+    for (const w of this.opening) w.terminate();
     this.audio?.terminate();
     this.media.removeEventListener('seeking', this.onSeek);
   }
@@ -529,23 +546,107 @@ export class Subbot {
     this.wake();
   };
 
-  private async openAudio(): Promise<void> {
-    this.plan = planFor(this.media, this.req.player, this.cfg.source);
-    this.emit({ state: 'loading', step: 'audio', loaded: 0, total: 1 });
-    await this.open().catch((e: SubbotError) => this.byPlayer(e));
+  /** Where the sound is now, and which of the soundtracks: the page's word goes first. */
+  private where(): Plan {
+    const { language, source } = this.cfg;
+    const plan = planFor(this.media, this.req.player, source);
+    if (language !== 'auto') plan.spec.sound = { lang: language };
+    return plan;
   }
 
-  /** Opens the audio, asked for `by` the page or by the worker itself, in place of what was open. */
-  private async open(by?: Ask): Promise<void> {
-    const lang = this.cfg.language === 'auto' ? undefined : this.cfg.language;
+  private async openAudio(): Promise<void> {
+    const plan = this.where();
+    this.plan = plan;
+    this.told = JSON.stringify(plan.spec.sound);
+    this.emit({ state: 'loading', step: 'audio', loaded: 0, total: 1 });
+    await this.open(plan).then(
+      (audio) => this.use(audio),
+      (e: SubbotError) => this.byPlayer(e),
+    );
+  }
+
+  /** Opens the audio, asked for `by` the page or by the worker itself. */
+  private async open({ spec }: Plan, by?: Ask): Promise<AudioWorker> {
     const audio = new AudioWorker(this.spawn, (e) => this.fail(e), by);
-    this.opening = audio;
-    const { duration } = await audio.open((this.plan as Plan).spec, lang);
-    this.opening = null;
+    this.opening.add(audio);
+    try {
+      await audio.open(spec);
+      return audio;
+    } finally {
+      this.opening.delete(audio);
+    }
+  }
+
+  /** Reads `audio` from here on. */
+  private use(audio: AudioWorker): void {
+    const { duration, sound } = audio.opened as Opened;
     this.audio?.terminate();
     this.audio = audio;
+    this.track = sound;
     const d = duration || this.media.duration;
     this.duration ||= Number.isFinite(d) && d > 0 ? d : 0;
+  }
+
+  /**
+   * Has the viewer changed to another soundtrack? A run starts over with that one. One that
+   * is over tells whoever asked for it.
+   */
+  private async look(): Promise<void> {
+    let plan: Plan;
+    try {
+      plan = this.where();
+    } catch {
+      // Between two films.
+      return;
+    }
+    const was = this.told;
+    const told = JSON.stringify(plan.spec.sound);
+    if (told === was || this.opening.size) return;
+    this.told = told;
+    try {
+      const audio = await this.open(plan, this.through ? plan.ask : undefined);
+      // The same one by another name, or one that is not in the stream.
+      if (audio.opened?.sound === this.track) audio.terminate();
+      else if (this.leave) {
+        audio.terminate();
+        this.leave();
+        this.req.again?.();
+      } else if (this.swapped || this.complete()) {
+        // In its last moments, with nobody to tell yet: looked at again.
+        audio.terminate();
+        this.told = was;
+      } else {
+        this.plan = plan;
+        this.startOver();
+        this.use(audio);
+        this.wake();
+      }
+    } catch (e) {
+      // The run ended meanwhile: looked at again, for whoever has its file.
+      if ((e as SubbotError).code === 'aborted') this.told = was;
+      else console.warn('SubBot stays with the soundtrack it has:', (e as Error).message);
+    }
+  }
+
+  /** What was heard so far is of another soundtrack. */
+  private startOver(): void {
+    for (const { drop } of this.inflight) drop.abort();
+    this.inflight = [];
+    for (const tier of ['live', 'quality'] as const) {
+      this.ahead[tier]?.stop.abort();
+      delete this.ahead[tier];
+    }
+    for (const list of [this.covered.spans, this.qualityCovered.spans, this.rough]) list.length = 0;
+    this.duration = 0;
+    this.language = null;
+    this.heard = null;
+    this.asked = 0;
+    this.pending = null;
+    this.rejected.clear();
+    this.store.clear();
+    if (this.paused || !this.live?.up) return;
+    this.renderer.status('Listening');
+    this.emit({ state: 'listening' });
   }
 
   /**
@@ -554,12 +655,15 @@ export class Subbot {
    * the player's way after `e`, or throws what went wrong.
    */
   private async byPlayer(e: SubbotError): Promise<void> {
-    const { ask } = this.plan as Plan;
+    const plan = this.plan as Plan;
+    const { ask } = plan;
     if (!ask || this.through || this.stopped || UNPLAYABLE.includes(e.code)) throw e;
     // Both tiers may have been refused.
-    this.switching ??= this.open(ask).finally(() => {
-      this.switching = null;
-    });
+    this.switching ??= this.open(plan, ask)
+      .then((audio) => (plan === this.plan ? this.use(audio) : audio.terminate()))
+      .finally(() => {
+        this.switching = null;
+      });
     await this.switching.catch((again: SubbotError) => {
       if (again.message === e.message) throw e;
       throw new SubbotError(`${e.message}; through the player: ${again.message}`, again.code);
@@ -673,6 +777,7 @@ export class Subbot {
     const w = this.pick(tier);
     if (!w || this.stopped) return null;
     const audio = this.audio as AudioWorker;
+    const { track } = this;
     const next = this.ahead[tier];
     delete this.ahead[tier];
     const had = next?.t0 === w.t0 && next.t1 >= w.t1 ? next : null;
@@ -680,6 +785,7 @@ export class Subbot {
     const unwanted = had?.stop ?? new AbortController();
     /** Whether the viewer has gone where something else comes first, whatever this one waits for. */
     const gone = async (): Promise<boolean> => {
+      if (track !== this.track) return true;
       if (seeks === this.seeks) return false;
       await this.settled();
       seeks = this.seeks;
@@ -762,9 +868,9 @@ export class Subbot {
     return this.language ?? (language === 'auto' ? language : languageFamily(language));
   }
 
-  private take(worker: AsrWorker, job: Omit<Job, 'drop'>): Job {
+  private take(worker: AsrWorker, job: Omit<Job, 'drop' | 'track'>): Job {
     const drop = new AbortController();
-    const taken = { ...job, drop };
+    const taken = { ...job, track: this.track, drop };
     this.inflight.push(taken);
     const next = job.heard && this.pick(job.tier);
     if (next) {
@@ -806,7 +912,7 @@ export class Subbot {
         const rate = r.ms / len;
         this.rate = this.rate ? 0.7 * this.rate + 0.3 * rate : rate;
       }
-      if (this.stopped) return;
+      if (this.stopped || job.track !== this.track) return;
       // It broke off: what comes after its last whole line is another window.
       const lost = r.cut !== undefined && r.cut - at < SEAM;
       const end = r.cut === undefined || lost ? t1 : Math.min(r.cut, t1);
@@ -955,6 +1061,7 @@ export class Subbot {
       this.media.addEventListener('seeking', this.onSeek);
       await this.openAudio();
       this.throwIfFailed();
+      this.looking = setInterval(() => void this.look(), LOOK_MS);
       live.ready.then(
         () => {
           for (const [a, b] of this.rough.splice(0)) this.covered.remove(a, b);
@@ -981,6 +1088,7 @@ export class Subbot {
     } catch (e) {
       const err =
         this.failure ?? (e instanceof Error ? e : new SubbotError(String(e), 'worker_failed'));
+      clearInterval(this.looking);
       this.renderer.dispose();
       this.emit({ state: 'error', error: err });
       throw err;

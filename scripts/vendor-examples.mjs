@@ -61,6 +61,8 @@ const COPIES = [
   ['packages/subbot/test/media/hls-fmp4', 'subbot/hls-fmp4', true],
   ['packages/subbot/test/media/hls-opus', 'subbot/hls-opus', true],
   ['packages/subbot/test/media/dash-opus', 'subbot/dash-opus', true],
+  // The same with a second soundtrack, in Spanish.
+  ['packages/subbot/test/media/dub', 'subbot/dub', true],
 
   // Commercial players. Their libraries load and construct without a licence, which
   // is enough to check the binding against the real API surface; playback and

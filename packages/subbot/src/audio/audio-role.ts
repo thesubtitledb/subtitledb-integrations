@@ -79,11 +79,7 @@ export class AudioRole {
     }
   }
 
-  private async init({
-    source: spec,
-    language,
-    ask,
-  }: Extract<ToAudio, { type: 'init' }>): Promise<void> {
+  private async init({ source: spec, ask }: Extract<ToAudio, { type: 'init' }>): Promise<void> {
     // fetch is a method of the global: handed over bare and called as a property of
     // a source it throws "Illegal invocation". A wrapper keeps the receiver.
     const fetchFn: Fetch = async (url, init, what) => {
@@ -91,14 +87,14 @@ export class AudioRole {
       if (spec.parts && new Headers(init?.headers).has('range')) await partOnly(res);
       return res;
     };
-    if (spec.kind === 'blob') this.source = await openBlob(spec.blob, language);
-    else if (spec.kind === 'url') this.source = await openUrl(spec.url, language, fetchFn);
+    if (spec.kind === 'blob') this.source = await openBlob(spec.blob, spec.sound);
+    else if (spec.kind === 'url') this.source = await openUrl(spec.url, spec.sound, fetchFn);
     else if (spec.kind === 'hls')
-      this.source = await new SegmentedSource('hls', fetchFn, language).openHls(spec.url);
-    else this.source = await new SegmentedSource('dash', fetchFn, language).openDash(spec.url);
-    const { duration, codec, container } = this.source;
+      this.source = await new SegmentedSource('hls', fetchFn, spec.sound).openHls(spec.url);
+    else this.source = await new SegmentedSource('dash', fetchFn, spec.sound).openDash(spec.url);
+    const { duration, codec, container, sound = '' } = this.source;
     await this.check(codec);
-    this.post({ type: 'opened', duration, codec, container });
+    this.post({ type: 'opened', duration, codec, container, sound });
   }
 
   /** `fetch`, made by the page. */
