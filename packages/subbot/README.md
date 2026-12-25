@@ -122,7 +122,7 @@ download of the film.
 ## Models
 
 q8_0 on purpose: on single-thread WebAssembly it is the fastest quantisation measured
-(a second of talk takes tiny 0.05 s and base 0.09 s on one core of a PC without AVX, and a
+(a second of talk takes tiny 0.05 s and base 0.1 s on one core of a PC without AVX, and a
 quarter of that on a new one) and within a point of f16 on accuracy. By default the models
 come from the whisper.cpp mirror on HuggingFace and are kept in the Cache API; `models`
 points at a self-hosted copy.
