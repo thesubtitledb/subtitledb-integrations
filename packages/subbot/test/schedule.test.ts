@@ -86,6 +86,10 @@ describe('nextWindow', () => {
     expect(nextWindow(100, done, 600, QUALITY, true)).toEqual({ t0: 0, t1: QUALITY.size });
     expect(nextWindow(100, taken([100, 130]), 600, QUALITY, true)?.t0).toBe(130);
     expect(nextWindow(100, taken([0, 600]), 600, QUALITY, true)).toBeNull();
+    // What goes first does wherever it is.
+    const first: Span[] = [[20, 60]];
+    expect(nextWindow(100, taken([50, 130]), 600, LIVE, false, first)).toEqual({ t0: 20, t1: 35 });
+    expect(nextWindow(100, taken([20, 130]), 600, LIVE, false, first)?.t0).toBe(130);
     // Half a second on either side of the playhead is no work, but both are.
     const rest = { t0: 99.7, t1: 100.4, last: true };
     expect(nextWindow(100, taken([0, 99.7], [100.4, 600]), 600, QUALITY, true)).toEqual(rest);

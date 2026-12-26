@@ -238,11 +238,13 @@ describe('the first cue', () => {
         { truth: lines(30), duration: 30, earlyMs: 2000, loadMs: { 'tiny-q8_0': 3000 } },
         { language },
       );
-    const { log, media, run } = go('en');
+    const { log, media, states, run } = go('en');
     const shown = () => [...(media.textTracks[0]?.cues ?? [])].map((c) => (c as VTTCue).text);
     await until(() => shown().length > 0);
     expect(performance.now() - from).toBeLessThan(2100);
     expect(shown()[0]).toBe('line at 0.5 or so');
+    // What is told is the download, until it is all in.
+    expect(states.map((s) => s.state)).not.toContain('live');
     const { text } = await settle(run);
     expect(text).not.toContain('or so');
     expect(log.windows.filter((w) => w.t0 < 1)).toHaveLength(2);
@@ -863,6 +865,39 @@ describe('the whole file', () => {
       expect(log.models).toEqual([tiny, parakeet, tiny, base]);
     });
 
+    it('does not think again whether this device is quick enough once it has changed models', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      // By the English one's time the next one takes 270, and by the small one's 330. That is in
+      // late, and does what was given up after the change.
+      const msPerSec = { [tiny]: 160, parakeet: 172, [base]: 330 };
+      const loadMs = { ...film.loadMs, [tiny]: 6000 };
+      const lang = (t: number) => (t > 200 && t < 290 ? 'es' : 'en');
+      const suffix = { parakeet: ' better', [base]: ' better' };
+      const { run } = start({ ...film, lang, msPerSec, loadMs, suffix }, { quality: 'balanced' });
+      const { text } = await settle(run);
+      expect(text.match(/ better/g)?.length).toBeGreaterThan(190);
+    });
+
+    it('has the small one leave again after a look further on', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const fake: FakeOptions = {
+        truth: lines(3600),
+        duration: 3600,
+        msPerSec: { [tiny]: 60, parakeet: 80 },
+        bad: (model, t0) =>
+          model === parakeet && ((t0 > 100 && t0 < 140) || (t0 > 3025 && t0 < 3040)) && 'lost',
+      };
+      const { run, log, media } = start(fake, { quality: 'balanced' });
+      await until(() => log.windows.some((w) => w.model === parakeet));
+      media.seek(3000);
+      await until(() => log.windows.some((w) => w.model === parakeet && w.t0 > 3050));
+      media.seek(0);
+      await settle(run);
+      // Not all that lies between, only what the English one got lost in.
+      const small = log.windows.filter((w) => w.model === tiny && w.t0 > 200 && w.t0 < 2990);
+      expect(small.length).toBeLessThan(20);
+    });
+
     it('has the small one do a scene to the end that the viewer went back from', async () => {
       vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
       const lang = (t: number) => (t > 330 && t < 370 ? 'es' : 'en');
@@ -1104,7 +1139,10 @@ describe('the whole file', () => {
       const lang = (t: number) => (t > 150 && t < 250 ? 'es' : 'en');
       const odds = (t: number, model: string) =>
         model !== 'tiny-q8_0' && lang(t) === 'es' ? 1 : 30;
-      const fake = { truth: lines(900), duration: 900, lang, odds };
+      // The small one has more to do than that.
+      const bad = (model: string, t0: number) =>
+        model === 'parakeet' && ((t0 > 50 && t0 < 65) || (t0 > 700 && t0 < 715)) && 'lost';
+      const fake = { truth: lines(900), duration: 900, lang, odds, bad };
       const { run, log } = start(fake, { quality: 'balanced' }, at);
       const { text } = await settle(run);
       expect(text).not.toContain(' in ');

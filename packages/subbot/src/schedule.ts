@@ -117,7 +117,7 @@ export function finished(done: Intervals, to: number, from = 0): boolean {
 
 /**
  * The next window of a tier: the first gap at or after the playhead, within the lead,
- * and with `behind` the first in the file after that.
+ * and with `behind` the first in the file after that. One in what goes `first` before any.
  */
 export function nextWindow(
   playhead: number,
@@ -125,12 +125,15 @@ export function nextWindow(
   duration: number,
   plan: WindowPlan,
   behind = false,
+  first: readonly Span[] = [],
 ): Window | null {
   const end = duration || Number.POSITIVE_INFINITY;
   const until = Math.min(end, playhead + plan.lead);
   // The second time with the playhead's own: it may cut that into two that are no work.
   const gap =
-    done.gaps(playhead, until).find(work) ?? (behind ? done.gaps(0, until).find(work) : undefined);
+    first.flatMap(([a, b]) => done.gaps(a, b)).find(work) ??
+    done.gaps(playhead, until).find(work) ??
+    (behind ? done.gaps(0, until).find(work) : undefined);
   if (!gap) return null;
   const t0 = gap[0] === playhead ? Math.max(done.since(playhead), playhead - BACK) : gap[0];
   const full = gap[0] + plan.size;
