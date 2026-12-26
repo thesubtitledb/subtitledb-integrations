@@ -10,6 +10,8 @@ export const LIMITS = {
   length: 10,
   /** Stretches asked for together at first. After that each depends on what was heard before. */
   first: 2,
+  /** Stretches before which nothing is sure. Until then they are asked for together too. */
+  least: 0,
   /** Stretches after which it gives up, not counting those that look for a cut. */
   most: 20,
   /** As sure as this, and it stops asking where the file belongs. */
@@ -40,7 +42,7 @@ export async function search(
   lines: readonly Span[],
   sound: Sound,
   early?: (p: Placed) => void,
-  { length, first, most, sure, enough, agree, closer } = LIMITS,
+  { length, first, least, most, sure, enough, agree, closer } = LIMITS,
 ): Promise<Placed> {
   const { known = [] } = sound;
   const aligner = new Aligner(lines);
@@ -65,8 +67,9 @@ export async function search(
       asked++;
     }
     const now = had.size ? aligner.place() : null;
-    if (now && now.strange >= sure) return now;
-    if (now && now.sure >= sure && !now.open.length) return last(now);
+    const few = asked < Math.min(least, most);
+    if (now && !few && now.strange >= sure) return now;
+    if (now && !few && now.sure >= sure && !now.open.length) return last(now);
     if (now && !said && now.sure >= sure && now.parts.length === 1 && now.agree >= agree) {
       said = now;
       early?.(now);
@@ -74,9 +77,9 @@ export async function search(
     end ||= await sound.duration();
     const plan = new Plan(now ? moved(lines, now) : lines, end, length);
     const next: number[] = [];
-    while (next.length < (now ? 1 : first)) {
+    while (next.length < (now && !few ? 1 : first)) {
       let from: number | null = null;
-      if (!now || now.sure < sure) {
+      if (!now || few || now.sure < sure) {
         if (asked < most) from = plan.stretch(asked++, taken);
       } else if (close++ < closer) {
         for (const at of now.open) from ??= plan.pick(at, taken);

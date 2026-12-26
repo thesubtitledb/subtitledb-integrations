@@ -7,8 +7,20 @@ import { type Deps, HERE, start } from './engine.js';
 import { open, read } from './media.js';
 import type { Synced, SyncOptions } from './types.js';
 
-/** Nobody waits for each second of sound here: it goes on for longer than on a page. */
-const PATIENT = { ...LIMITS, most: 60 };
+/**
+ * Sound costs next to nothing here, and nobody looks at the file before it is written: more of
+ * it is heard than on a page, and it has to be surer. Of 613 files with a known answer it was
+ * sure of the wrong one for four, and for twelve with the limits of a page.
+ */
+const PATIENT = {
+  ...LIMITS,
+  first: 4,
+  least: 16,
+  most: 80,
+  closer: 30,
+  sure: 0.99,
+  enough: 0.98,
+};
 
 /**
  * A file's text. One that is not in UTF-8 or UTF-16 keeps its bytes, each as a character: only
@@ -64,7 +76,7 @@ export async function sync(
       undefined,
       PATIENT,
     );
-    const { by: _, ...result } = answer(file, found, { heard: Math.round(heard) });
+    const { by: _, ...result } = answer(file, found, { heard: Math.round(heard) }, PATIENT);
     return { ...result, encoding };
   } catch (e) {
     signal?.throwIfAborted();

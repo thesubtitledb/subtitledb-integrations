@@ -1,3 +1,4 @@
+import { rename } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Truth } from '../../subbot/test/fake-workers.js';
 import { transcribe } from '../src/transcribe.js';
@@ -101,6 +102,12 @@ describe('transcribe', () => {
     const killed = engine({ truth: lines(120), duration: 120, killed: 'base-q8_0' });
     expect(await transcribe(film, base, killed)).toMatchObject({ status: 'failed' });
     expect(killed.log.terminated).toBe(killed.log.spawned);
+  });
+
+  it('has let go of the film once it answers', async () => {
+    const copy = await makeFilm('copy.mka', 120, 'eng');
+    await transcribe(copy, base, engine({ truth: lines(120), duration: 120, killed: 'base-q8_0' }));
+    await rename(copy, `${dir}/renamed.mka`);
   });
 
   it('stops when it is told to', async () => {
