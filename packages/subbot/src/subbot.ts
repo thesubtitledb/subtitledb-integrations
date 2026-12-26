@@ -7,10 +7,10 @@
  * first line is on screen within a second or two of the click and the lead never runs
  * out. The quality tier is a pool with the bigger model and longer windows, started
  * once the live tier has a lead, nearest the playhead first and then from the start of
- * the file; its cues replace the live ones as they land. A machine too small for both at
- * once has one worker at a time: the bigger model takes the small one's place, and does
- * from there on what the viewer waits for too. Everything heavy is in workers, so the
- * page's thread only ever moves cues around.
+ * the file; its cues replace the live ones as they land. On a machine too small for both
+ * at once the bigger model takes the small one's place, and does from there on what the
+ * viewer waits for too; the small one is beside it where that gets lost. Everything heavy
+ * is in workers, so the page's thread only ever moves cues around.
  *
  * A window is read, listened to by the voice detector and cut in a pause before the
  * model sees it: silence costs next to nothing, and no word is split between two.
@@ -299,7 +299,7 @@ export class Subbot {
   /** What is lost on the way is null from there on. */
   private readonly models: TierModels;
   private readonly poolSize: number;
-  /** One model at a time: the bigger one takes the small one's place. */
+  /** The bigger model takes the small one's place, and has it beside it where it gets lost. */
   private readonly turns: boolean;
   /** The language most of the film is in, once two windows agree on one. */
   private language: string | null = null;
@@ -329,6 +329,8 @@ export class Subbot {
   private sure = 0;
   /** How far what is not for the model they have outweighs what is, in seconds. */
   private doubt = 0;
+  /** The stretch that the English model gave up. */
+  private left: Span[] = [];
   /** Whether the small model could not be had again. */
   private gone = false;
   /**
@@ -702,6 +704,7 @@ export class Subbot {
     this.sure = 0;
     this.swaps = 0;
     this.gone = false;
+    this.left = [];
     this.duration = 0;
     this.language = null;
     this.tongues = [];
@@ -886,10 +889,11 @@ export class Subbot {
       this.duration,
       { ...plan, size: Math.min(plan.size, 2 * afford + 2) },
       // With no quality tier the live worker fills the rest of the file itself, and what that
-      // one got lost in once it is through. It waits for the language, which may take more than
-      // there is from the playhead on.
+      // one got lost in once it is through, or gives up. It waits for the language, which may take
+      // more than there is from the playhead on.
       tier === 'quality' ||
         !this.models.quality ||
+        this.left.length > 0 ||
         this.spoken() === 'auto' ||
         finished(this.qualityCovered, this.duration),
     );
@@ -1014,7 +1018,7 @@ export class Subbot {
     return this.language ?? (language === 'auto' ? language : languageFamily(language));
   }
 
-  /** How many windows that gave lines are in a language. */
+  /** How many windows that gave lines are in a language: two for one to be written again in it. */
   private written(lang: string | null): number {
     return this.tongues.filter(([, x]) => x === lang).length;
   }
@@ -1114,8 +1118,10 @@ export class Subbot {
         singleSegment: true,
         maxChars: Math.ceil(speech * CHARS_PER_SEC) + 40,
       };
+      // Beside another one it takes longer than it would alone.
+      const two = this.turns && tier === 'live' && this.pool.some((w) => w.up);
       const r = await worker.transcribe(pcm, at, t1, opts, job.drop.signal);
-      if (tier === this.front) {
+      if (tier === this.front && !two) {
         const rate = r.ms / len / (tier === 'live' ? 1 : this.times());
         this.rate = this.rate ? 0.7 * this.rate + 0.3 * rate : rate;
       }
@@ -1130,7 +1136,8 @@ export class Subbot {
         return await this.work(worker, { ...job, lang });
       const cues = trimToSpeech(segmentsToCues(r.segments, tier, at, end, spans), spans);
       if (r.lang === 'en') for (const c of cues) c.text = digits(c.text);
-      // Lost for that long it is another language, or a song, in the halves as well.
+      // Lost for that long it is another language, or a song, in the halves as well. The window
+      // that this ends in is left to the small one.
       const again = !english || this.doubt < LIVE.size;
       if (again && (lost || !cues.length) && len >= HALVE.size && speech >= HALVE.speech) {
         if (whole) this.weigh([t0, end], lost, lang);
@@ -1179,12 +1186,16 @@ export class Subbot {
     if (itself && !lost) this.sure += len;
     // The one before is among the last of as many as there are workers.
     if (!this.doubt) this.doubted.splice(0, this.doubted.length - this.pool.length);
-    const slow = itself && this.turns && !this.alone(quality) && !this.gone;
-    // Until then the small one does what this one is lost in, for a viewer may be near.
+    const beside = itself && this.turns;
+    const slow = beside && !this.alone(quality);
+    // Until then the small one does what this one is lost in, for a viewer may be near, and what
+    // that one sees next. It stays where it would have to be downloaded again.
     const t = this.media.currentTime;
-    const caughtUp = finished(this.covered, this.qualityCovered.until(t), t);
-    if (slow && this.doubt >= LIVE.size) this.takeBack();
-    if (slow && !this.doubt && caughtUp) this.handOver();
+    const next: Span = [t, Math.min(t + POOL_LEAD, this.end)];
+    const heard = [...this.qualityCovered.spans, next, ...(lost ? [[t0, t1] as Span] : [])];
+    const caughtUp = heard.every(([a, b]) => finished(this.covered, b, Math.max(a, t)));
+    if (beside && !this.gone && !caughtUp && this.doubt >= LIVE.size) this.takeBack();
+    if (beside && !this.doubt && caughtUp && this.live?.stored) this.handOver();
     if (this.doubt < (itself && !slow ? DOUBT : GOES_ON)) return;
     const kept = this.pool.some((w) => w.stored);
     if (!itself && (this.swaps > 1 || !kept)) return;
@@ -1194,7 +1205,8 @@ export class Subbot {
     this.sure = 0;
     this.doubt = 0;
     if (itself && !kept) this.models.english = null;
-    for (const [a, b] of this.doubted.splice(0)) {
+    this.left = this.doubted.splice(0);
+    for (const [a, b] of this.left) {
       this.qualityCovered.remove(a, b);
       // Where it is for the small one now, whose lines do not replace those.
       if (!slow || !this.store.has(a, b, 'quality')) continue;
@@ -1240,9 +1252,12 @@ export class Subbot {
           if (!still || this.stopped) continue;
           e = still;
         }
-        // Sound may come back. A bigger model that goes on failing will not, and may be alone.
-        const soon =
-          tier === 'quality' ? e.code !== 'audio_unreadable' : !this.covered.spans.length;
+        // Nobody waits for a window that this one fails on.
+        if (tier === 'live') this.left = [];
+        // Sound may come back, if any of it was heard or written. A bigger model that goes on
+        // failing will not, and may be alone.
+        const none = !this.covered.spans.length && !this.rate;
+        const soon = tier === 'quality' ? e.code !== 'audio_unreadable' : none;
         if (++failed > (soon ? FIRST_TRIES : TRIES)) {
           // No other model hears more of what cannot be read.
           if (tier === this.front && e.code === 'audio_unreadable') return this.fail(e);
@@ -1271,8 +1286,8 @@ export class Subbot {
       this.audio?.trim(left.spans);
     }
     // A window that was in flight when captions went off is kept, but not reported. Nor is
-    // the silence found while the model comes in: what is shown then is the download.
-    if (this.paused || !this.live?.up) return;
+    // the silence found while the first model comes in: what is shown then is the download.
+    if (this.paused || (!this.live?.up && this.firstCueAt === null)) return;
     // How far to the complete file: over it once, and again with the larger model.
     if (this.duration) {
       const done = by.reduce((n, one) => n + one.total(), 0) / by.length;
@@ -1299,8 +1314,13 @@ export class Subbot {
       // A silent opening is covered before the small model is in, which goes first.
       if (!this.live?.up || this.covered.until(t) < Math.min(t + POOL_LEAD, this.end - 0.5))
         return false;
+      const next = this.pick('live');
+      // The small one goes first over what the English model gave up. Two are less likely to miss
+      // another language there than one, and this one is told what that hears.
+      if (next && this.left.some(([a, b]) => next.t0 < b && next.t1 > a)) return false;
+      this.left = [];
       const known = this.rate && this.spoken() !== 'auto';
-      return known || !(this.inflight.length || this.pick('live'));
+      return known || !(this.inflight.length || next);
     };
     while (this.models.quality && !this.stopped && !this.complete()) {
       if (!ahead()) {
