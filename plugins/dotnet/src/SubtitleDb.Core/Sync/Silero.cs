@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
+using Span = (double From, double To);
 
 namespace SubtitleDb.Core.Sync
 {
@@ -36,6 +38,52 @@ namespace SubtitleDb.Core.Sync
         private readonly float[] _gates = new float[4 * Hidden];
         private readonly float[] _h = new float[Hidden];
         private readonly float[] _c = new float[Hidden];
+
+        /// <summary>
+        /// Where somebody speaks in <paramref name="pcm"/>, in seconds from its start, cut out of
+        /// the chances by whisper.cpp's rules, which the browser's auto sync was fitted on.
+        /// </summary>
+        public static IReadOnlyList<Span> Speech(float[] pcm) => Spans(Probabilities(pcm), (double)pcm.Length / SampleRate);
+
+        internal static IReadOnlyList<Span> Spans(float[] probabilities, double length)
+        {
+            const double threshold = 0.35, silence = 0.2, shortest = 0.25, pad = 0.06;
+            var spans = new List<Span>();
+            void Add(double from, double to)
+            {
+                if (to - from > shortest)
+                {
+                    spans.Add((Math.Max(0, from - pad), Math.Min(length, to + pad)));
+                }
+            }
+
+            double? start = null, end = null;
+            for (var i = 0; i < probabilities.Length; i++)
+            {
+                var at = (double)i * Chunk / SampleRate;
+                if (probabilities[i] >= threshold)
+                {
+                    start ??= at;
+                    end = null;
+                }
+                else if (start != null && probabilities[i] < threshold - 0.15)
+                {
+                    end ??= at;
+                    if (at - end >= silence)
+                    {
+                        Add(start.Value, end.Value);
+                        start = end = null;
+                    }
+                }
+            }
+
+            if (start != null)
+            {
+                Add(start.Value, (double)probabilities.Length * Chunk / SampleRate);
+            }
+
+            return spans;
+        }
 
         /// <summary>
         /// The chance of speech in each <see cref="Chunk"/> of <paramref name="pcm"/>,

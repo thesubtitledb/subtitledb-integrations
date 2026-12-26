@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Span = (double From, double To);
 
 namespace SubtitleDb.Core.Sync
 {
@@ -31,23 +32,29 @@ namespace SubtitleDb.Core.Sync
     }
 
     /// <summary>
-    /// SRT, WebVTT and ASS/SSA, as in subtitledb-sync's subtitle.ts. Keeps the original
-    /// lines so a re-timed file differs only in its timestamps; the BOM and line endings
-    /// are kept too.
+    /// SRT, WebVTT and ASS/SSA. Keeps the original lines so a re-timed file differs only in
+    /// its timestamps; the BOM and line endings are kept too.
     /// </summary>
     public sealed class SubtitleDoc
     {
-        private static readonly Regex SrtTs = new Regex(@"(\d+):(\d\d):(\d\d)[,.](\d{1,3})", RegexOptions.CultureInvariant);
-        private static readonly Regex VttTs = new Regex(@"(?:(\d+):)?(\d\d):(\d\d)\.(\d{3})", RegexOptions.CultureInvariant);
-        private static readonly Regex AssTs = new Regex(@"(\d+):(\d\d):(\d\d)\.(\d\d)", RegexOptions.CultureInvariant);
+        private static readonly Regex SrtTs = new Regex(@"([0-9]+):([0-9]{1,2}):([0-9]{1,2})[,.]([0-9]{1,3})", RegexOptions.CultureInvariant);
+        private static readonly Regex VttTs = new Regex(@"(?:([0-9]+):)?([0-9][0-9]):([0-9][0-9])\.([0-9]{3})", RegexOptions.CultureInvariant);
+        private static readonly Regex AssTs = new Regex(@"([0-9]+):([0-9][0-9]):([0-9][0-9])\.([0-9][0-9])", RegexOptions.CultureInvariant);
 
-        private readonly string[] _lines;
+        /// <summary>Styling, and how ASS writes a new line and a space.</summary>
+        private static readonly Regex Style = new Regex(@"\{[^{}]*\}|<[^<>]*>|\\[Nnh]|\s", RegexOptions.CultureInvariant);
+
+        /// <summary>What is heard and not said: "[door slams]", "(sighs)", a song after its note.</summary>
+        private static readonly Regex Noise = new Regex(@"\[[^\[\]]*\]|\([^()]*\)|（[^（）]*）|[♪♫#].*", RegexOptions.CultureInvariant);
+
+        /// <summary>The file's rows, null for one that was taken out.</summary>
+        private readonly string?[] _lines;
         private readonly int[] _timingLines;
         private readonly int _assStart;
         private readonly int _assEnd;
         private readonly int _assText;
 
-        private SubtitleDoc(SubtitleFormat format, Cue[] cues, string[] lines, int[] timingLines, string newline, bool bom, int assStart = 1, int assEnd = 2, int assText = 9)
+        private SubtitleDoc(SubtitleFormat format, Cue[] cues, string?[] lines, int[] timingLines, string newline, bool bom, int assStart = 1, int assEnd = 2, int assText = 9)
         {
             Format = format;
             Cues = cues;
@@ -106,23 +113,84 @@ namespace SubtitleDb.Core.Sync
             return format == SubtitleFormat.Ass ? ParseAss(lines, newline, bom) : ParseSrtOrVtt(lines, format, newline, bom);
         }
 
-        /// <summary>A copy with every cue time mapped through <paramref name="map"/>, text untouched.</summary>
-        public SubtitleDoc Retime(Func<double, double> map) =>
-            new SubtitleDoc(
-                Format,
-                Cues.Select(c => new Cue(map(c.Start), map(c.End), c.Text)).ToArray(),
-                _lines,
-                _timingLines,
-                Newline,
-                Bom,
-                _assStart,
-                _assEnd,
-                _assText);
+        /// <summary>
+        /// Start and end of the lines somebody speaks, in order. A line on screen for half a
+        /// minute is a logo or a wrong end, and a file with mostly noises is told by them.
+        /// </summary>
+        public IReadOnlyList<Span> Spoken()
+        {
+            var cues = Cues
+                .Select(c => (c.Start, c.End, Text: Style.Replace(c.Text, " ").Trim()))
+                .Where(c => c.Text.Length > 0 && c.End > c.Start && c.End - c.Start < 30)
+                .OrderBy(c => c.Start)
+                .ToList();
+            var said = cues.Where(c => Noise.Replace(c.Text, string.Empty).Any(x => x != '-' && !char.IsWhiteSpace(x))).ToList();
+            return OneAtATime((said.Count * 2 > cues.Count ? said : cues).Select(c => (c.Start, c.End)));
+        }
+
+        /// <summary>
+        /// Lines in order, of which one is on at a time: signs and songs are drawn in layers, by
+        /// the syllable or picture by picture, which makes hundreds of cues of one line, and
+        /// captions that roll stay on under the next.
+        /// </summary>
+        internal static IReadOnlyList<Span> OneAtATime(IEnumerable<Span> cues)
+        {
+            var lines = new List<Span>();
+            var before = 0d;
+            foreach (var (from, to) in cues)
+            {
+                var k = lines.Count - 1;
+
+                // Less than a second after the one before: a part of the same line.
+                if (k >= 0 && from - before < 0.9995)
+                {
+                    lines[k] = (lines[k].From, Math.Max(lines[k].To, to));
+                }
+                else
+                {
+                    if (k >= 0)
+                    {
+                        lines[k] = (lines[k].From, Math.Min(lines[k].To, from));
+                    }
+
+                    lines.Add((from, to));
+                }
+
+                before = from;
+            }
+
+            return lines;
+        }
+
+        /// <summary>
+        /// A copy with every cue where <paramref name="put"/> says, text untouched, and without
+        /// those it answers null for.
+        /// </summary>
+        public SubtitleDoc Retime(Func<Span, Span?> put)
+        {
+            var lines = (string?[])_lines.Clone();
+            var cues = new List<Cue>();
+            var timing = new List<int>();
+            for (var i = 0; i < Cues.Count; i++)
+            {
+                if (put((Cues[i].Start, Cues[i].End)) is { } at)
+                {
+                    cues.Add(new Cue(at.From, at.To, Cues[i].Text));
+                    timing.Add(_timingLines[i]);
+                }
+                else
+                {
+                    TakeOut(lines, _timingLines[i], i + 1 < _timingLines.Length ? _timingLines[i + 1] : lines.Length);
+                }
+            }
+
+            return new SubtitleDoc(Format, cues.ToArray(), lines, timing.ToArray(), Newline, Bom, _assStart, _assEnd, _assText);
+        }
 
         /// <summary>A copy with <paramref name="prefix"/> at the start of every cue's text.</summary>
         public SubtitleDoc Prefix(string prefix)
         {
-            var lines = (string[])_lines.Clone();
+            var lines = (string?[])_lines.Clone();
             var cues = new Cue[Cues.Count];
             for (var i = 0; i < cues.Length; i++)
             {
@@ -136,17 +204,17 @@ namespace SubtitleDb.Core.Sync
                         var at = 9;
                         for (var f = 0; f < _assText && at >= 0; f++)
                         {
-                            at = lines[li].IndexOf(',', at);
+                            at = lines[li]!.IndexOf(',', at);
                             at = at < 0 ? -1 : at + 1;
                         }
 
                         if (at >= 0)
                         {
-                            lines[li] = lines[li].Substring(0, at) + prefix + lines[li].Substring(at);
+                            lines[li] = lines[li]!.Insert(at, prefix);
                         }
                     }
                 }
-                else if (li + 1 < lines.Length && lines[li + 1].Trim().Length > 0)
+                else if (li + 1 < lines.Length && !string.IsNullOrWhiteSpace(lines[li + 1]))
                 {
                     lines[li + 1] = prefix + lines[li + 1];
                 }
@@ -160,12 +228,12 @@ namespace SubtitleDb.Core.Sync
         /// <summary>Back into the document's own format, rewriting only timing lines.</summary>
         public string Stringify()
         {
-            var lines = (string[])_lines.Clone();
+            var lines = (string?[])_lines.Clone();
             for (var i = 0; i < Cues.Count; i++)
             {
                 var li = _timingLines[i];
                 var c = Cues[i];
-                var old = lines[li];
+                var old = lines[li]!;
                 if (Format == SubtitleFormat.Ass)
                 {
                     var parts = old.Substring(9).Split(',');
@@ -185,7 +253,7 @@ namespace SubtitleDb.Core.Sync
                 }
             }
 
-            return (Bom ? "﻿" : string.Empty) + string.Join(Newline, lines);
+            return (Bom ? "﻿" : string.Empty) + string.Join(Newline, lines.Where(l => l != null));
         }
 
         public static string FormatSrtTime(double t)
@@ -202,7 +270,7 @@ namespace SubtitleDb.Core.Sync
 
         public static string FormatAssTime(double t)
         {
-            var total = Math.Max(0, Signals.RoundLong(t * 100));
+            var total = Math.Max(0, Round(t * 100));
             return string.Format(
                 CultureInfo.InvariantCulture,
                 "{0}:{1:00}:{2:00}.{3:00}",
@@ -214,8 +282,39 @@ namespace SubtitleDb.Core.Sync
 
         private static (long H, long M, long S, long Ms) Split(double t)
         {
-            var total = Math.Max(0, Signals.RoundLong(t * 1000));
+            var total = Math.Max(0, Round(t * 1000));
             return (total / 3600000, total % 3600000 / 60000, total % 60000 / 1000, total % 1000);
+        }
+
+        private static long Round(double x) => (long)Math.Floor(x + 0.5);
+
+        /// <summary>
+        /// Takes the cue out whose times are in row <paramref name="at"/>, before those of the
+        /// next one: in ASS that row, else also its text up to the blank row after it, and its
+        /// number or name before it.
+        /// </summary>
+        private void TakeOut(string?[] lines, int at, int next)
+        {
+            var from = at;
+            var to = at;
+            if (Format != SubtitleFormat.Ass)
+            {
+                bool Blank(int i) => i < 0 || string.IsNullOrWhiteSpace(lines[i]);
+                if (!Blank(at - 1) && (lines[at - 1]!.Trim().All(char.IsDigit) || (Blank(at - 2) && !lines[at - 1]!.StartsWith("WEBVTT", StringComparison.Ordinal))))
+                {
+                    from--;
+                }
+
+                while (to < next - 1 && !Blank(to))
+                {
+                    to++;
+                }
+            }
+
+            for (var i = from; i <= to; i++)
+            {
+                lines[i] = null;
+            }
         }
 
         private static double? SrtTime(string s)
@@ -277,8 +376,9 @@ namespace SubtitleDb.Core.Sync
                     continue;
                 }
 
+                // Some files have no blank rows.
                 var text = new List<string>();
-                for (var j = i + 1; j < lines.Length && lines[j].Trim().Length > 0; j++)
+                for (var j = i + 1; j < lines.Length && lines[j].Trim().Length > 0 && !lines[j].Contains("-->"); j++)
                 {
                     text.Add(lines[j]);
                 }

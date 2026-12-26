@@ -8,6 +8,7 @@
     "sourceMap": false,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "paths": {
+      "@subtitledb/autosync/beside": ["../autosync/src/beside.ts"],
       "@subtitledb/core": ["../core/src/index.ts"],
       "@subtitledb/subbot": ["../subbot/src/index.ts"]
     },

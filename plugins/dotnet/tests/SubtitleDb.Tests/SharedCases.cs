@@ -12,7 +12,7 @@ namespace SubtitleDb.Tests
     /// </summary>
     public static class SharedCases
     {
-        public static JsonElement Root { get; } = Load();
+        public static JsonElement Root { get; } = Load("match-cases.json");
 
         public static IEnumerable<object[]> Section(string name)
         {
@@ -22,12 +22,13 @@ namespace SubtitleDb.Tests
             }
         }
 
-        private static JsonElement Load()
+        /// <summary>A file of plugins/shared, found from where the tests run.</summary>
+        internal static JsonElement Load(string name)
         {
             var directory = new DirectoryInfo(AppContext.BaseDirectory);
             while (directory != null)
             {
-                var path = Path.Combine(directory.FullName, "plugins", "shared", "match-cases.json");
+                var path = Path.Combine(directory.FullName, "plugins", "shared", name);
                 if (File.Exists(path))
                 {
                     return JsonDocument.Parse(File.ReadAllText(path)).RootElement.Clone();
@@ -36,7 +37,7 @@ namespace SubtitleDb.Tests
                 directory = directory.Parent;
             }
 
-            throw new FileNotFoundException("plugins/shared/match-cases.json is not above " + AppContext.BaseDirectory);
+            throw new FileNotFoundException("plugins/shared/" + name + " is not above " + AppContext.BaseDirectory);
         }
     }
 

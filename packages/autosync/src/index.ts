@@ -15,17 +15,16 @@ import {
   syncResult,
   toVtt,
 } from '@subtitledb/core';
-import { type Placed, place, type Span } from './align.js';
+import type { Placed } from './align.js';
+import { beside } from './beside.js';
 import { type EarsDeps, withEars } from './ears.js';
 import { linesOf, readFile, retime } from './file.js';
-import { LIMITS, moved, type Sound, search } from './search.js';
+import { LIMITS, moved, put, type Sound, search } from './search.js';
 
 export type { EarsDeps as RunDeps } from './ears.js';
 
 /** A file no line of which is off by as much as this, in seconds, is on time. */
 const LEAVE = 0.3;
-/** A subtitle that is known to be on time costs nothing to look at: more of it, and longer. */
-const WRITTEN = { ...LIMITS, length: 30, first: 12, most: 30 };
 
 export async function runSync(req: SyncRequest, deps: EarsDeps): Promise<SyncResult> {
   try {
@@ -35,8 +34,9 @@ export async function runSync(req: SyncRequest, deps: EarsDeps): Promise<SyncRes
       const { reference } = req.config;
       const right = reference ? linesOf(await readFile(reference)) : film.right;
       if (right) {
-        const found = await search(lines, asSound(right), undefined, WRITTEN);
-        if (reference || isSure(found)) return answer(req, found, { by: 'reference' });
+        const found = await beside(lines, right);
+        if (reference || found.sure >= LIMITS.enough)
+          return answer(req, found, { by: 'reference' });
       }
       let seconds = 0;
       const sound: Sound = {
@@ -54,7 +54,7 @@ export async function runSync(req: SyncRequest, deps: EarsDeps): Promise<SyncRes
         if (now.status === 'moved') req.early?.(now.text);
       });
       // For the next file: lines in time say more than the speech they were put in time by.
-      if (isSure(found)) film.right = moved(lines, found);
+      if (found.sure >= LIMITS.enough) film.right = moved(lines, found);
       return answer(req, found, { by: 'speech', heard: Math.round(seconds) });
     });
   } catch (e) {
@@ -62,21 +62,6 @@ export async function runSync(req: SyncRequest, deps: EarsDeps): Promise<SyncRes
     return syncFailed(req, e);
   }
 }
-
-const isSure = (p: Placed) => p.sure >= LIMITS.enough && p.strange < LIMITS.sure;
-
-/** A subtitle that is on time, as if its lines were what is said in the film. */
-const asSound = (lines: readonly Span[]): Sound => ({
-  duration: async () => lines[lines.length - 1]?.[1] ?? 0,
-  hear: async (from, to) => {
-    // The page gets a turn between two stretches.
-    await new Promise((r) => setTimeout(r));
-    const speech = lines.flatMap(([a, b]): Span[] =>
-      b > from && a < to ? [[Math.max(a, from), Math.min(b, to)]] : [],
-    );
-    return { from, to, speech };
-  },
-});
 
 const ms = (seconds: number) => Math.round(seconds * 1000);
 
@@ -88,11 +73,9 @@ function answer(req: SyncRequest, p: Placed, how: Partial<SyncResult>): SyncResu
   let off = 0;
   let removed = 0;
   const text = retime(req, (start, end) => {
-    const at = place(p, start / 1000);
-    off = Math.max(off, at === null ? LEAVE : Math.abs(at - start / 1000));
-    const over = (at ?? 0) * 1000 + p.rate * (end - start);
-    // In a scene that this film does not have, or over before the film starts.
-    if (at !== null && over > 0) return [at * 1000, over];
+    const at = put(p, [start / 1000, end / 1000]);
+    off = Math.max(off, at ? Math.abs(at[0] - start / 1000) : LEAVE);
+    if (at) return [at[0] * 1000, at[1] * 1000];
     removed++;
     return null;
   });

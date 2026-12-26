@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { linesOf, readFile, retime } from '../src/file.js';
+import { linesOf, readFile, retime, spoken } from '../src/file.js';
 
 const SRT = '1\n00:00:01,000 --> 00:00:02,000\nHello\n';
 
@@ -54,6 +54,18 @@ describe('a subtitle file as a page has it', () => {
     expect(linesOf({ text, format: 'srt' })).toEqual([
       [3, 4],
       [5, 6],
+    ]);
+  });
+
+  it('has one line on at a time, however many cues draw it', () => {
+    const cue = (start: number, end: number) => ({ start, end, text: 'x' });
+    const sign = Array.from({ length: 100 }, (_, i) => cue(1000 + 40 * i, 1040 + 40 * i));
+    const glow = [cue(1000, 5000), cue(1100, 5000)];
+    const rolls = [cue(8000, 12_000), cue(10_000, 14_000)];
+    expect(spoken([...sign, ...glow, ...rolls])).toEqual([
+      [1, 5],
+      [8, 10],
+      [10, 14],
     ]);
   });
 });

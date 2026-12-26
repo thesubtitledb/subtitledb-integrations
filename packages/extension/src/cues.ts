@@ -51,6 +51,44 @@ export function stacked(upper: readonly Cue[], lower: readonly Cue[]): Cue[] {
   return out;
 }
 
+/** The value of `a`, which is sorted, nearest to `t`, less `t`. */
+function gap(a: readonly number[], t: number): number {
+  let lo = 0;
+  let hi = a.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((a[mid] as number) < t) lo = mid + 1;
+    else hi = mid;
+  }
+  const after = (a[lo] ?? Number.POSITIVE_INFINITY) - t;
+  const before = (a[lo - 1] ?? Number.NEGATIVE_INFINITY) - t;
+  return after < -before ? after : before;
+}
+
+/** Edges this close are made one edge, in milliseconds. */
+const SNAP = 500;
+
+/** `second` with the edges that nearly meet an edge of `first` made to meet it. */
+export function together(first: readonly Cue[], second: readonly Cue[]): Cue[] {
+  const starts = first.map((c) => c.start);
+  const ends = first.map((c) => c.end).sort((x, y) => x - y);
+  const sorted = [...second].sort((x, y) => x.start - y.start || x.end - y.end);
+  const out: Cue[] = [];
+  sorted.forEach((c, i) => {
+    const ds = gap(starts, c.start);
+    const de = gap(ends, c.end);
+    let start = Math.abs(ds) <= SNAP ? c.start + ds : c.start;
+    let end = Math.abs(de) <= SNAP ? c.end + de : c.end;
+    // Two lines that followed each other still do, where the first has one long line.
+    const before = sorted[i - 1];
+    const after = sorted[i + 1];
+    if (before && before.end <= c.start) start = Math.max(start, out[i - 1]?.end ?? start);
+    if (after && c.end <= after.start) end = Math.min(end, after.start);
+    out.push(end > start ? { ...c, start, end } : c);
+  });
+  return out;
+}
+
 /**
  * The start of the line to go back to: the one being said, or the one before when it has
  * only begun. Null before the first line.

@@ -1,23 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Heard, type Placed, place, type Span } from '../src/align.js';
-import { LIMITS, type Sound, search } from '../src/search.js';
-import { film, linesFor } from './film.js';
-
-/** Hears what is said in `speech`, and keeps count. */
-function sound(speech: readonly Span[], duration: number): Sound & { heard: number } {
-  const s = {
-    heard: 0,
-    duration: async () => duration,
-    hear: async (from: number, to: number): Promise<Heard> => {
-      s.heard += to - from;
-      const said = speech.flatMap(([a, b]): Span[] =>
-        b > from && a < to ? [[Math.max(a, from), Math.min(b, to)]] : [],
-      );
-      return { from, to, speech: said };
-    },
-  };
-  return s;
-}
+import { LIMITS, search } from '../src/search.js';
+import { film, linesFor, sound } from './film.js';
 
 const { speech, duration } = film(60);
 const lines = linesFor(speech);
@@ -67,6 +51,22 @@ describe('where a file belongs on the film', () => {
     const silent = await search(lines, sound([], duration));
     expect(silent.sure).toBeLessThan(LIMITS.sure);
     expect(silent.strange).toBeLessThan(LIMITS.sure);
+  });
+
+  it('does not take luck for a match in a file of a few lines', async () => {
+    let wrong = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const signs = linesFor(film(60, seed + 10).speech).filter((_, i) => i % (20 + seed) === 0);
+      if ((await search(signs, sound(speech, duration))).sure > LIMITS.enough) wrong++;
+    }
+    expect(wrong).toBeLessThan(2);
+    // And finds the place of one that belongs to the film, whether it is early or late.
+    for (const by of [-9, 9]) {
+      const some = lines.filter((_, i) => i % 25 === 0);
+      const given = some.map(([a, b]): Span => [a + by, b + by]);
+      const p = await search(given, sound(speech, duration), undefined, { ...LIMITS, length: 30 });
+      expect(off(p, given, some)).toBeLessThan(0.3);
+    }
   });
 
   it('gives the place early, once, and looks for cuts after that', async () => {

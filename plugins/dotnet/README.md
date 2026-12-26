@@ -45,25 +45,46 @@ With either sync setting on, every TSDb download also writes
 the start of every cue, and refreshes the video so it is listed. One job at a time then
 lines it up with Jellyfin's own ffmpeg:
 
-- Other subtitle tracks: against the first 50 cues of a text subtitle inside the video
-  (not forced, the same language first), read from the start and never past its first
-  15 minutes, so a large file costs no more than a small one. At least 20 cues are
-  needed. A track titled "Forced" counts as forced, and when the first track has too
-  few cues the next one is read.
-- Audio: against the speech in four 2-minute samples of the default audio track, found
-  with Silero VAD v5 run in C# (no ONNX Runtime). From 5 channels up only the centre
-  channel is read.
+- Other subtitle tracks: against a text subtitle inside the video (not forced, the same
+  language first), in twelve pieces of 30 seconds spread over the film. ffprobe reads those
+  pieces and nothing between them. A track titled "Forced" counts as forced, and one with no
+  line in more than four of the twelve is left for the next.
+- Audio: against the speech in 16 pieces of 10 seconds of the default audio track, found with
+  Silero VAD v5 run in C# (no ONNX Runtime). From 5 channels up only the centre channel is
+  read, unless there is nothing in it.
 
-The match is a shift and a speed (framerate) correction, as in
-[subtitledb-sync](https://github.com/thesubtitledb/subtitledb-sync). At confidence 0.5 and
-over the file is rewritten with the new times and without the mark; otherwise, or after
-15 minutes, it is deleted. Each outcome is one Information line in Jellyfin's log. A
-file already synced is not done again when the same subtitle is downloaded again. Nothing
-is sent anywhere: it all runs in Jellyfin.
+Where a scene was cut there may be more, so it looks at 40 pieces then. It also takes more when
+the first ones do not settle it: up to 40 of a track and 80 of the audio, and 30 for the places
+of the cuts.
 
-Checked on a home Jellyfin 12.2: a 103-minute film synced against its audio in 8 s
-(confidence 0.79, already in sync); a film whose TSDb subtitle ran 24.2 s early was
-lined up against its own English track (confidence 1.00, 0.1 s from that track).
+How the file is found its place is the browser's [auto sync](../../packages/autosync/README.md)
+in C#, held to the same answers by `plugins/shared/sync-cases.json`: a shift of up to five
+minutes, another speed (framerate), and scenes that were cut or added. Each part of the
+film gets its own shift, and lines of a scene that the video does not have are taken out.
+
+From 98% sure the file is rewritten with the new times and without the mark, or as it came
+when it was on time. Otherwise, or after 15 minutes, it is deleted. Each outcome is one
+Information line in Jellyfin's log, with the reason. A file already synced is not done
+again when the same subtitle is downloaded again. Nothing is sent anywhere: it all runs in
+Jellyfin.
+
+Tested on 515 files for 20 films and episodes. Right means 9 lines in 10 are within half a
+second:
+
+| The file                  | Right before | Against a track | Against the audio |
+| ------------------------- | ------------ | --------------- | ----------------- |
+| as found                  | 93%          | 98%             | 97%               |
+| seconds or minutes off    | 0%           | 98%             | 99%               |
+| at another speed          | 0%           | 100%            | 100%              |
+| with a scene cut or added | 0%           | 97%             | 96%               |
+
+Nearly all of the others were deleted. Kept with a part still in the wrong place were 1
+against a track and 2 against the audio. Of 98 files for another film none was kept.
+
+A film of 100 minutes on a local disk takes 1 second against a track and 6 against the audio
+on one processor core. With three cuts it is 5 and 14, and 17 when nobody speaks in it. It
+needs up to 150 MB of memory, and ffmpeg another 26.
+
 Jellyfin lists the result as "SYNCED - TSDb - English - SUBRIP - External".
 
 ## Search
@@ -146,10 +167,10 @@ dotnet test SubtitleDb.sln
 python3 -m pytest              # the packaging rules, no compiler needed
 ```
 
-`tests/SubtitleDb.Tests` runs the shared cases in `plugins/shared/match-cases.json`. The
-Jellyfin and Emby test projects check each host's translation and are separate because
-one process cannot load both hosts' assemblies. [plugins/hosts](../hosts/README.md)
-tests the plugins inside the real servers.
+`tests/SubtitleDb.Tests` runs the shared cases in `plugins/shared`: which subtitle is the
+right one, and where a file belongs on a film. The Jellyfin and Emby test projects check
+each host's translation and are separate because one process cannot load both hosts'
+assemblies. [plugins/hosts](../hosts/README.md) tests the plugins inside the real servers.
 
 ## License
 
