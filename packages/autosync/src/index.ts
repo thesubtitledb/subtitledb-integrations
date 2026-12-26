@@ -85,11 +85,11 @@ export function answer(
   req: Pick<SyncRequest, 'text' | 'format'>,
   p: Placed,
   how: Partial<SyncResult>,
+  { sure, enough } = LIMITS,
 ): SyncResult {
-  if (p.strange >= LIMITS.sure)
-    return syncResult('other-film', req, { ...how, confidence: p.strange });
+  if (p.strange >= sure) return syncResult('other-film', req, { ...how, confidence: p.strange });
   const known = { ...how, confidence: p.sure };
-  if (p.sure < LIMITS.enough) return syncResult('unsure', req, known);
+  if (p.sure < enough) return syncResult('unsure', req, known);
   let off = 0;
   let removed = 0;
   const text = retime(req, (start, end) => {
