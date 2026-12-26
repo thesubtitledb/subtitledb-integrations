@@ -64,6 +64,24 @@ jobs:
           path: playwright-report/
           retention-days: 7
 
+  # Every other job has a newer Node than the oldest one the server package says it runs on.
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - run: npm ci
+
+      - name: ffmpeg
+        run: command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+
+      - name: The server package on Node 22
+        run: npx vitest run packages/server
+
   # The ranking rules are written out four times over, in TypeScript, Python, C# and
   # Lua, because each host will only load its own language. plugins/shared/match-cases.json
   # is the one file all four test suites read, so a rule changed in one language and
@@ -269,7 +287,7 @@ jobs:
       - name: Build the packages
         run: npm run build
 
-      - name: Check the npm package
+      - name: Check the npm packages
         run: scripts/npm-publish.sh check
 
       - name: Build the release files
@@ -287,7 +305,7 @@ jobs:
   # already released is left alone: releases cannot be changed once published.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, python, dotnet, lua, go, live, build]
+    needs: [check, server, python, dotnet, lua, go, live, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -323,7 +341,7 @@ jobs:
           TAGS: ${{ steps.plan.outputs.tags }}
         run: scripts/release.sh publish
 
-      # @subtitledb/core is published to npm by hand; CI holds no npm credential.
+      # Core and the server package are published to npm by hand; CI holds no npm credential.
       # This step only warns when main carries a version npm does not have yet.
-      - name: Is @subtitledb/core on npm
+      - name: Are the packages on npm
         run: scripts/npm-publish.sh status

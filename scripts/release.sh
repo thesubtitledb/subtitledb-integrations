@@ -103,7 +103,7 @@ build() {
 # The paths each release is built from, to say when one changed with no new version.
 sources() {
   case $1 in
-    loader) echo packages ':(exclude,glob)packages/*/test/**' ;;
+    loader) echo packages ':(exclude)packages/server' ':(exclude,glob)packages/*/test/**' ;;
     jellyfin | emby) echo plugins/dotnet/src plugins/dotnet/tools/build-plugins.py ;;
     kodi) echo plugins/kodi/service.subtitles.subtitledb plugins/kodi/build.py plugins/python/subtitledb ;;
     vlc) echo plugins/vlc/subtitledb.lua ;;
