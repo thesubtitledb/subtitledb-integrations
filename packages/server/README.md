@@ -61,8 +61,8 @@ if (status === 'done') await writeFile('film.srt', text);
 | `parakeet` | [NVIDIA Parakeet 110M](https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf) | English   | 90 MB  |
 
 A model is downloaded from Hugging Face the first time it is used, checked, and kept in
-`~/.cache/subtitledb`, or in the folder that `models` or `SUBTITLEDB_MODELS` names. A file that is
-in that folder already is used as it is.
+`~/.cache/subtitledb` (`%LOCALAPPDATA%\subtitledb` on Windows), or in the folder that `models` or
+`SUBTITLEDB_MODELS` names. A file that is in that folder already is used as it is.
 
 ## Command line
 

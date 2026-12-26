@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { access, mkdir, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { type Transferable, Worker } from 'node:worker_threads';
@@ -78,6 +78,15 @@ const FILES: Record<Model, { name: string; size: number; sha256: string }> = {
 
 const TRIES = 3;
 
+/** Models that are on their way, by the file each will be: who needs the same one waits for it. */
+const coming = new Map<string, Promise<void>>();
+
+const exists = (file: string): Promise<boolean> =>
+  access(file).then(
+    () => true,
+    () => false,
+  );
+
 /** This user's folder for what can be downloaded again. */
 function cacheFolder(): string {
   const { SUBTITLEDB_MODELS, XDG_CACHE_HOME, LOCALAPPDATA } = process.env;
@@ -97,12 +106,27 @@ export async function modelFile({
   if (!known) throw new Error(`no model ${model}: there are ${Object.keys(FILES).join(', ')}`);
   const url = modelUrl(known.name);
   const file = join(models, basename(new URL(url).pathname));
-  const there = await access(file).then(
-    () => true,
-    () => false,
-  );
-  if (there) return file;
-  await mkdir(models, { recursive: true });
+  while (!(await exists(file))) {
+    signal?.throwIfAborted();
+    const others = coming.get(file);
+    // Theirs may be stopped, and then it is up to this one.
+    if (others) await others.catch(() => {});
+    else {
+      const mine = download(url, known, file, { onDownload, signal });
+      coming.set(file, mine);
+      await mine.finally(() => coming.delete(file));
+    }
+  }
+  return file;
+}
+
+async function download(
+  url: string,
+  known: { size: number; sha256: string },
+  file: string,
+  { onDownload, signal }: Pick<ModelOptions, 'onDownload' | 'signal'>,
+): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
   // Under another name until it is whole: another process may be at the same.
   const part = `${file}.${process.pid}.part`;
   for (let tries = 1; ; tries++) {
@@ -122,8 +146,7 @@ export async function modelFile({
       await pipeline(res.body, count, createWriteStream(part));
       if (hash.digest('hex') !== known.sha256)
         throw new Error(`${url} did not come as the file that was tested`);
-      await rename(part, file);
-      return file;
+      return await rename(part, file);
     } catch (e) {
       await rm(part, { force: true });
       if (signal?.aborted || tries === TRIES) throw e;

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { modelFile } from '../src/engine.js';
@@ -12,6 +12,30 @@ describe('modelFile', () => {
       throw new Error('nobody asked');
     });
     expect(await modelFile({ models: dir })).toBe(join(dir, 'ggml-base-q8_0.bin'));
+  });
+
+  it('has one caller download a model, and the others wait for the file', async () => {
+    const models = await mkdtemp(join(dir, 'models-'));
+    const file = join(models, 'ggml-tiny-q8_0.bin');
+    const stop = new AbortController();
+    let go = () => {};
+    const held = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const asked = vi.fn(async () => {
+      await held;
+      await writeFile(file, '');
+      throw new Error('cut off');
+    });
+    vi.stubGlobal('fetch', asked);
+    const first = modelFile({ model: 'tiny', models, signal: stop.signal });
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    const second = modelFile({ model: 'tiny', models });
+    stop.abort();
+    go();
+    await expect(first).rejects.toThrow('cut off');
+    expect(await second).toBe(file);
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 
   it('keeps nothing that is not the file that was tested', async () => {

@@ -52,6 +52,15 @@ describe('transcribe', () => {
     expect(said(r.text)[0]).toBe('ya estuvimos 0.');
   });
 
+  it('knows a language by any code there is for it', async () => {
+    for (const [language, code] of Object.entries({ eng: 'en', 'pt-BR': 'pt', es_419: 'es' })) {
+      const deps = engine({ truth: lines(120), duration: 120 });
+      const r = await transcribe(film, { ...base, language }, deps);
+      expect(r.lang).toBe(code);
+      expect(new Set(deps.log.windows.map((w) => w.opts.language))).toEqual(new Set([code]));
+    }
+  });
+
   it('writes a scene in another language in that language', async () => {
     // The third quarter is in German: thirty times likelier than English, window after window.
     const german = (t: number) => t > 58 && t < 88;
@@ -99,6 +108,13 @@ describe('transcribe', () => {
     expect(gone.error?.message).toMatch(/nowhere\.mkv: No such file/);
     const none = await transcribe(film, { ...base, model: 'huge' as 'base' }, deps);
     expect(none.error?.message).toMatch(/no model huge/);
+    const wrong = [
+      [{ language: '?' }, /no language \?/],
+      [{ language: 'de', model: 'parakeet' }, /English alone/],
+      [{ workers: Number.NaN }, /workers is NaN/],
+    ] as const;
+    for (const [options, why] of wrong)
+      expect((await transcribe(film, { ...base, ...options }, deps)).error?.message).toMatch(why);
     const killed = engine({ truth: lines(120), duration: 120, killed: 'base-q8_0' });
     expect(await transcribe(film, base, killed)).toMatchObject({ status: 'failed' });
     expect(killed.log.terminated).toBe(killed.log.spawned);
