@@ -27,16 +27,11 @@ import type {
   Identified,
   IdentifiedText,
   ResolvedTranscribe,
+  SpeechCue,
   TranscribeRequest,
   TranscribeState,
 } from '@subtitledb/core';
-import {
-  agreement,
-  candidateLabel,
-  languageFamily,
-  parseVtt,
-  syntheticCandidate,
-} from '@subtitledb/core';
+import { candidateLabel, languageFamily, parseVtt, syntheticCandidate } from '@subtitledb/core';
 import {
   audioCtxFor,
   MODEL_BYTES,
@@ -46,12 +41,10 @@ import {
   type Quality,
   type TierModels,
 } from './asr/models.js';
-import type { AsrOptions } from './asr/protocol.js';
-import { quietestAt } from './audio/pcm.js';
 import { RATE } from './audio/resample.js';
-import { CueStore, held, segmentsToCues, type Tier, trimToSpeech } from './cues.js';
+import { CueStore, held, type Tier } from './cues.js';
 import { SubbotError, UNPLAYABLE } from './errors.js';
-import { digits } from './numbers.js';
+import { goesOn, IDENTIFY_WORDS, toAsk, wordCount } from './match.js';
 import { type Plan, planFor, sourceOf } from './players.js';
 import { TrackRenderer } from './render.js';
 import {
@@ -63,7 +56,6 @@ import {
   LIVE,
   nextWindow,
   POOL_LEAD,
-  phrase,
   QUALITY,
   qualityWorkers,
   SEAM,
@@ -73,6 +65,19 @@ import {
 } from './schedule.js';
 import { cuesToVtt } from './vtt.js';
 import { running, takeWarm, warmUp } from './warm.js';
+import {
+  cutWindow,
+  divides,
+  halves,
+  lengthOf,
+  linesFrom,
+  OTHER,
+  oddsOf,
+  optionsFor,
+  type Stretch,
+  speechIn,
+  together,
+} from './window.js';
 import {
   type Ask,
   type AsrAssets,
@@ -136,13 +141,6 @@ const interrupts = () => 'promising' in WebAssembly;
 /** A seek this soon after the last one is the bar being dragged: where it rests counts. */
 const REST_MS = 200;
 /**
- * The most characters written per second of speech: a decoder in a loop writes more. In
- * windows of real subtitles in fifteen languages the fastest one in a hundred has 9
- * (Japanese) to 28 (Malayalam). Not tokens: of those Malayalam takes seven times what
- * English does.
- */
-const CHARS_PER_SEC = 35;
-/**
  * Failures in a row before the run gives up, each wait twice the last up to half a minute:
  * three minutes in all, as a connection comes back and the viewer's player goes on with it.
  * Seven seconds while nothing has been read yet.
@@ -152,22 +150,10 @@ const FIRST_TRIES = 3;
 /** How often to look whether the viewer listens to another soundtrack. */
 const LOOK_MS = 1000;
 /**
- * A window of this many seconds, with this much speech, that came to nothing is heard again
- * in two halves: the model got lost in it, and in a shorter one it seldom does.
- */
-const HALVE = { size: 4, speech: 2 };
-/**
  * Seconds of sound the English model may be unsure of over what it was sure of. In seven
  * English films it is 10 at the most, in a German and a Spanish one 45 within the first minute.
  */
 const DOUBT = 45;
-/**
- * Windows in a row are written again in another language when all in all that is so many times
- * likelier than the one they were written in. One with less speech than this counts for less.
- * A language that the film is known to have takes less: two windows are in it, or those that
- * sound like it, each so sure by itself, are so many times likelier over the whole film.
- */
-const OTHER = { speech: 3, odds: 500, known: 20, film: 1e6 };
 /**
  * Seconds in English over those in another language before its own model is fetched after all.
  * And how long that one may be lost where the small model would have to go on alone. It comes in
@@ -179,30 +165,6 @@ const GOES_ON = 120;
  * the credits is not worth that.
  */
 const WORTH = 300;
-/** Words heard before each corpus lookup; after the last miss the transcription stays. */
-export const IDENTIFY_WORDS = [30, 60, 120];
-/** Lines sent per lookup, the route's cap. */
-const IDENTIFY_CUES = 80;
-/**
- * A match is shown once the words heard from 30 s past the lookup's first line agree
- * with the file: a show's theme or intro matches another episode, its dialogue after
- * does not. Bench (2026-10-27, TehTranScriber transcripts against whole files): right
- * matches agreed on 50-100% of those trigrams, a wrong episode on 0-31%.
- */
-export const VERIFY_AFTER_MS = 30_000;
-/** Trigrams heard before deciding, and the most before giving up on a match. */
-export const VERIFY_MIN = 12;
-export const VERIFY_MAX = 30;
-export const VERIFY_SHARE = 0.35;
-/** One word per character where a script has no spaces, as the corpus index counts them. */
-const WORDS = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]|[\p{L}\p{N}]+/gu;
-
-export function wordCount(cues: ReadonlyArray<{ text: string }>): number {
-  let n = 0;
-  for (const c of cues) n += c.text.match(WORDS)?.length ?? 0;
-  return n;
-}
-
 type Read = ReturnType<AudioWorker['read']>;
 /** A stretch of the file as it was read, and where somebody speaks in it, in file time. */
 interface Sound {
@@ -214,13 +176,8 @@ interface Sound {
 }
 
 /** A stretch of the file cut for one tier. */
-interface Job {
+interface Job extends Stretch {
   tier: Tier;
-  /** What it covers, in file time. */
-  t0: number;
-  t1: number;
-  /** What the model hears of it, and where that starts. Null when nobody speaks. */
-  heard: { pcm: Int16Array; at: number; spans: Span[] } | null;
   /** The soundtrack it is of. */
   track: string;
   /** What it is written in, where nothing said in it will change that. */
@@ -229,35 +186,6 @@ interface Job {
   half?: boolean;
   /** Aborted when the viewer goes where another stretch comes first. */
   drop: AbortController;
-}
-
-/** A window in two, cut in the pause nearest its middle, or where it is quietest there. */
-function halves({ tier, t0, t1, heard, track, drop }: Job): Job[] {
-  if (!heard) return [];
-  const { at, pcm, spans } = heard;
-  const len = pcm.length / RATE;
-  const off = (t: number) => Math.abs(t - at - len / 2);
-  const pauses = spans
-    .slice(1)
-    .map(([b], i) => ((spans[i] as Span)[1] + b) / 2)
-    .filter((t) => off(t) < len / 4)
-    .sort((x, y) => off(x) - off(y));
-  const cut = pauses[0] ?? at + quietestAt(pcm, 0.35 * len, 0.65 * len);
-  const half = (from: number, to: number, a: number, b: number): Job => ({
-    tier,
-    t0: from,
-    t1: to,
-    track,
-    drop,
-    heard: {
-      pcm: pcm.slice(Math.round((a - at) * RATE), Math.round((b - at) * RATE)),
-      at: a,
-      spans: spans
-        .filter(([x, y]) => y > a && x < b)
-        .map(([x, y]) => [Math.max(x, a), Math.min(y, b)]),
-    },
-  });
-  return [half(t0, cut, at, cut), half(cut, t1, cut, at + len)];
 }
 
 export class Subbot {
@@ -349,7 +277,7 @@ export class Subbot {
   private lookup: Promise<void> | null = null;
   private swapped: IdentifiedText | null = null;
   /** A match waiting for the words after it to agree. */
-  private pending: { r: IdentifiedText; key: string; after: number; from: number } | null = null;
+  private pending: { r: IdentifiedText; key: string; asked: SpeechCue[] } | null = null;
   /** Title, season and episode of matches the words after did not bear out. */
   private readonly rejected = new Set<string>();
 
@@ -418,10 +346,7 @@ export class Subbot {
     if (!lang || wordCount(this.store.cues) < need) return;
     this.asked++;
     const { track } = this;
-    const cues = this.store.cues.slice(0, IDENTIFY_CUES).map((c) => ({
-      start_ms: Math.round(c.start * 1000),
-      text: c.text.slice(0, 500),
-    }));
+    const cues = toAsk(this.store.cues);
     // The session reports a failed lookup and answers null; either way the
     // transcription carries on.
     this.lookup = ask(lang, cues)
@@ -434,9 +359,7 @@ export class Subbot {
           this.swapIn(r);
           return;
         }
-        const first = cues[0]?.start_ms ?? 0;
-        const after = cues[cues.length - 1]?.start_ms ?? 0;
-        this.pending = { r, key, after, from: first + VERIFY_AFTER_MS };
+        this.pending = { r, key, asked: cues };
         this.verify(false);
       })
       .catch(() => {})
@@ -453,16 +376,11 @@ export class Subbot {
   private verify(final: boolean): void {
     const p = this.pending;
     if (!p || this.swapped || this.stopped) return;
-    const heard: Array<{ start_ms: number; text: string }> = [];
-    for (const c of this.store.cues) {
-      const ms = Math.round(c.start * 1000);
-      if (ms > p.after && ms >= p.from) heard.push({ start_ms: ms, text: c.text });
-    }
-    const { hits, total } = agreement(p.r.reference ?? [], heard);
-    if (total >= VERIFY_MIN && hits >= total * VERIFY_SHARE) {
+    const right = goesOn(p.r.reference ?? [], p.asked, this.store.cues);
+    if (right) {
       this.pending = null;
       this.swapIn(p.r);
-    } else if (total >= VERIFY_MAX || final) {
+    } else if (right === false || final) {
       this.pending = null;
       this.rejected.add(p.key);
       if (!final) this.maybeIdentify();
@@ -986,42 +904,22 @@ export class Subbot {
       this.duration = Math.max(SEAM, w.t0);
       return null;
     }
-    const len = pcm.length / RATE;
-    const spans = said
-      .filter(([a]) => a < t0 + len)
-      .map(([a, b]): Span => [a, Math.min(b, t0 + len)]);
-    const from = w.at ?? w.t0;
-    const c = phrase(
-      spans.map(([a, b]) => [a - t0, b - t0]),
-      len,
-      {
-        at: from - t0,
-        last: w.last === true,
-        ...(w.afford < LIVE.size / 2 ? { soon: w.afford } : {}),
-      },
-    );
-    if (!c) return this.take(worker, { tier, t0: from, t1: w.t1, heard: null });
-    const at = t0 + c.from;
-    if (c.to === c.from) return this.take(worker, { tier, t0: from, t1: at, heard: null });
-    // Nobody paused: the quietest point near the end.
-    const to = c.paused ? c.to : quietestAt(pcm, Math.max(c.from + LEAST / 2, len - 1.5), len);
-    // What comes back may be a codec frame short of what was asked for.
-    const t1 = to < len ? t0 + to : w.t1;
-    const heard = {
-      pcm: pcm.slice(Math.round(c.from * RATE), Math.round(to * RATE)),
-      at,
-      spans: spans.filter(([a, b]) => b > at && a < t1).map(([a, b]): Span => [a, Math.min(b, t1)]),
-    };
-    if (!worker.up) {
+    const cut = cutWindow(pcm, t0, w.t1, said, {
+      at: w.at ?? w.t0,
+      last: w.last === true,
+      ...(w.afford < LIVE.size / 2 ? { soon: w.afford } : {}),
+    });
+    const { heard, t1 } = cut;
+    if (heard && !worker.up) {
       // The half of the model that listens comes first and is given the window, and English is
       // written before the last words are in. Watched on past it meanwhile, it is the next one.
-      worker.hear(heard.pcm, at, audioCtxFor(heard.pcm.length / RATE));
+      worker.hear(heard.pcm, heard.at, audioCtxFor(lengthOf(heard)));
       const passed = () =>
         now() > Math.max(was, t1 - LEAST) + LEAST / 2 && now() < this.end - LEAST;
       const enough = ['en', 'auto'].includes(this.spoken()) ? worker.early : worker.ready;
       if (!(await still(enough, passed)) || passed()) return this.cutNext(tier, worker);
     }
-    return this.take(worker, { tier, t0: Math.min(from, at), t1, heard });
+    return this.take(worker, { tier, ...cut });
   }
 
   /** The language windows are written in: `auto` until it is known. */
@@ -1050,7 +948,7 @@ export class Subbot {
    */
   private other(tier: Tier, span: Span, lang: string, odds: number, speech: number): boolean {
     const few = speech < OTHER.speech;
-    const it = { span, lang, few, odds: few ? odds ** (speech / OTHER.speech) : odds };
+    const it = { span, lang, few, odds: oddsOf(odds, speech) };
     const before = this.sounds[tier].filter((w) => w.span[1] <= span[0]);
     const after = this.sounds[tier].filter((w) => w.span[0] >= span[1]);
     this.sounds[tier] = [...before, it, ...after];
@@ -1061,7 +959,7 @@ export class Subbot {
         // A few words end the run of others as short, and not where they are in a third language.
         else if (!w.few || (few && w.odds === 1)) break;
       }
-    const times = (l: Array<{ odds: number }>) => l.reduce((n, w) => n * w.odds, 1);
+    const times = (l: Array<{ odds: number }>) => together(l.map((w) => w.odds));
     const sure = this.sounds[tier].filter((w) => w.lang === lang && w.odds >= OTHER.known);
     const known = this.written(lang) > 1 || times(sure) >= OTHER.film;
     if (times(run) < (known ? OTHER.known : OTHER.odds) && this.around(span) !== lang) return false;
@@ -1108,9 +1006,8 @@ export class Subbot {
         this.mark(tier, t0, t1);
         return;
       }
-      const { at, pcm, spans } = heard;
-      const len = pcm.length / RATE;
-      const speech = spans.reduce((n, [a, b]) => n + b - Math.max(a, at), 0);
+      const len = lengthOf(heard);
+      const speech = speechIn(heard);
       const told = job.lang ?? this.around([t0, t1]);
       const english = tier === 'quality' && this.bigger === this.models.english;
       const whole = tier === 'quality' && !job.half;
@@ -1121,37 +1018,25 @@ export class Subbot {
         if (whole) this.weigh([t0, t1], true, told);
         return;
       }
-      const opts: AsrOptions = {
-        language: told,
-        translate: this.cfg.task === 'translate',
-        audioCtx: audioCtxFor(len),
-        tokenTimestamps: true,
-        maxLen: 0,
-        singleSegment: true,
-        maxChars: Math.ceil(speech * CHARS_PER_SEC) + 40,
-      };
+      const opts = optionsFor(heard, told, this.cfg.task === 'translate');
       // Beside another one it takes longer than it would alone.
       const two = this.turns && tier === 'live' && this.pool.some((w) => w.up);
-      const r = await worker.transcribe(pcm, at, t1, opts, job.drop.signal);
+      const r = await worker.transcribe(heard.pcm, heard.at, t1, opts, job.drop.signal);
       if (tier === this.front && !two) {
         const rate = r.ms / len / (tier === 'live' ? 1 : this.times());
         this.rate = this.rate ? 0.7 * this.rate + 0.3 * rate : rate;
       }
       if (this.stopped || job.track !== this.track) return;
-      // It broke off: what comes after its last whole line is another window.
-      const lost = r.cut !== undefined && r.cut - at < SEAM;
-      const end = r.cut === undefined || lost ? t1 : Math.min(r.cut, t1);
+      const { cues, end, lost } = linesFrom(r, heard, t1, tier);
       const [lang, odds] = r.likely ?? [r.lang, 1];
       const auto = this.cfg.language === 'auto';
       const free = auto && !job.lang && !r.early;
       if (free && this.other(tier, [t0, end], lang, odds, speech))
         return await this.work(worker, { ...job, lang });
-      const cues = trimToSpeech(segmentsToCues(r.segments, tier, at, end, spans), spans);
-      if (r.lang === 'en') for (const c of cues) c.text = digits(c.text);
       // Lost for that long it is another language, or a song, in the halves as well. The window
       // that this ends in is left to the small one.
       const again = !english || this.doubt < LIVE.size;
-      if (again && (lost || !cues.length) && len >= HALVE.size && speech >= HALVE.speech) {
+      if (again && (lost || !cues.length) && divides(heard)) {
         if (whole) this.weigh([t0, end], lost, lang);
         for (const half of halves(job))
           if (!worker.dead) await this.work(worker, { ...half, lang: told, half: true });

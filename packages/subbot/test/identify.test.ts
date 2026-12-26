@@ -1,12 +1,7 @@
 import type { IdentifiedText, ResolvedTranscribe, TranscribeRequest } from '@subtitledb/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  IDENTIFY_WORDS,
-  Subbot,
-  type SubbotState,
-  VERIFY_AFTER_MS,
-  wordCount,
-} from '../src/subbot.js';
+import { IDENTIFY_WORDS, VERIFY_AFTER_MS, wordCount } from '../src/match.js';
+import { Subbot, type SubbotState } from '../src/subbot.js';
 import { dropWarm } from '../src/warm.js';
 import { settle, steppedClock, until } from './clock.js';
 import { type FakeOptions, fakeMedia, fakeSpawn, type Truth } from './fake-workers.js';
