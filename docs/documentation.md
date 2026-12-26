@@ -18,6 +18,7 @@ a page can load a player.
 - [Failure modes](#failure-modes)
 - [Playback debugger](#playback-debugger)
 - [Limits](#limits)
+- [Server SDK](#server-sdk)
 
 ## Words used here
 
@@ -40,8 +41,8 @@ If the page has no build step, there is nothing to install: one script tag from
 `cdn.thesubtitledb.org` does the whole thing, and [cdn.md](cdn.md) is the shorter
 guide. Everything below is for a page that does have one.
 
-`@subtitledb/core`, the API client, is on npm as `npm i @subtitledb/core`. The player
-bindings are not on npm yet. Until they are, use the built files.
+`@subtitledb/core`, the API client, is on npm as `npm i @subtitledb/core`, and so is what a
+[server of your own](#server-sdk) needs. The player bindings are not on npm yet. Until they are, use the built files.
 
 ```bash
 git clone https://github.com/thesubtitledb/subtitledb-integrations
@@ -1190,3 +1191,60 @@ is. Watching an element twice returns the first watch.
 - **Shaka keeps the track after destroy.** It has no public removal for a
   side-loaded track and drops them when the manifest unloads, so `destroy()` takes
   back what it can everywhere else and leaves Shaka's in place.
+
+## Server SDK
+
+[`@subtitledb/server`](../packages/server/README.md) is [auto sync](#auto-sync) and
+[transcription](#transcription) without a browser, and it tells which film or episode a file is.
+It runs on the processor, and needs Node 22 or newer and [ffmpeg](https://ffmpeg.org). Its
+README has the calls, the options, the models and the command line.
+
+A film is a path, or an address that ffmpeg can open, in any format that ffmpeg reads. Of several
+soundtracks the one in `language` is heard, and else the default one. None of the calls rejects
+over a film or a file: `status` says what became of it, and `error` why it failed. Only a
+`signal` that is aborted makes one reject.
+
+### Auto sync on a server
+
+`sync` gives the [result](#auto-sync) that a page gets, without `by`, and needs no model. Sound
+costs little here, so it hears more of it before it answers: 160 s for most files, and about 300 s
+for one with a cut. A film of two hours takes 2 to 4 s and 200 MB of memory. On the 613 files that
+the page was measured on:
+
+| The file                  | Right before | Right after | Wrong, though it was sure |
+| ------------------------- | ------------ | ----------- | ------------------------- |
+| as found                  | 93%          | 96%         | 0%                        |
+| seconds or minutes off    | 0%           | 98%         | 0%                        |
+| at another speed          | 0%           | 99%         | 0%                        |
+| with a scene cut or added | 0%           | 93%         | 4%                        |
+
+Of 98 files of another film none was moved. Write `text` with `encoding`: a file that is in
+neither UTF-8 nor UTF-16 then keeps every byte but its times.
+
+### Which film it is
+
+`identify` writes down what is said from the start of the film on, and asks SubtitleDB which of its
+files begins like that, after 30 words and again after 60, 120 and 240. The file it gets has to go
+on as the film does, so an episode is not taken for another one with the same opening. It gives up
+after 15 minutes. The words are sent, and the sound is not.
+
+Tried on 20 films and 5 episodes that it knew nothing about, 24 of them in English: `tiny` found
+21, `base` 23, `small` and `parakeet` 24. None was taken for another title. About two minutes of
+most were enough, and six of any. A film that opens with a song may not be found.
+
+### Transcription on a server
+
+`transcribe` goes over the whole film once with the model it is given, in windows of up to half a
+minute that begin and end where nobody speaks. What is said in another language for a while is
+written in that one, by every model but `parakeet`, which knows English alone.
+
+| `model`    | Wrong words: English | German | Spanish | A minute of sound | Memory |
+| ---------- | -------------------- | ------ | ------- | ----------------- | ------ |
+| `tiny`     | 12%                  | 25%    | 20%     | 2.6 s             | 0.6 GB |
+| `base`     | 10%                  | 15%    | 11%     | 5.4 s             | 0.8 GB |
+| `small`    | 8%                   | 8%     | 7%      | 20 s              | 1.7 GB |
+| `parakeet` | 7%                   |        |         | 3.4 s             | 0.7 GB |
+
+The words are those of seven English films, a German one and a Spanish one, compared with their own
+subtitles. The seconds are of one core of a server processor of 2021; `workers` share them out, and
+the memory is with three.

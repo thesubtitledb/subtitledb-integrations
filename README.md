@@ -144,8 +144,8 @@ attach({ player, videoElement }); // shaka-player-react
 
 ## Packages
 
-The script tag is built from these packages. `@subtitledb/core` is on npm; build the
-rest from this repo.
+The script tag is built from these packages. `@subtitledb/core` is on npm, and so is
+`@subtitledb/server`, for a server of your own; build the rest from this repo.
 
 ### @subtitledb/core
 
@@ -251,6 +251,24 @@ from a pinned whisper.cpp and the C next to it, and committed.
 The engine behind `sync`: `runSync`, the contract core calls for a file it loaded, and
 `syncFile` for a file of the page's own. It hears where somebody speaks with SubBot's
 workers. [packages/autosync](packages/autosync/README.md) says how it works.
+
+### @subtitledb/server
+
+```bash
+npm i @subtitledb/server
+```
+
+```js
+import { identify, sync, transcribe } from '@subtitledb/server';
+
+await sync('film.mkv', 'film.srt'); // the file, in time with the film
+await identify('film.mkv', { model: 'base' }); // which film or episode it is
+await transcribe('film.mkv', { model: 'base' }); // a subtitle from the sound
+```
+
+The same engines without a browser: Node 22 or newer, with ffmpeg.
+[packages/server](packages/server/README.md) has the options, the models and the command
+line, and the [guide](docs/documentation.md#server-sdk) says how well it does.
 
 ### @subtitledb/debug
 
