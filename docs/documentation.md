@@ -275,7 +275,7 @@ interface SyncResult {
 - Shaka's menu lists a moved file again for each move; the last is right. THEOplayer shows the file only after it is compared.
 
 Tested on 613 files. Right means 9 lines in 10 are within half a second. Of 98 files for
-another film, 1 was moved, and none with a `reference`.
+another film, 2 were moved, and none with a `reference`.
 
 | The file                         | Right before | Right after | Sure but wrong |
 | -------------------------------- | ------------ | ----------- | -------------- |
