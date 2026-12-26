@@ -7,6 +7,7 @@
  * Nothing persists here but settings: what is on screen lives in the tab's content
  * script, so closing the popup changes nothing and reopening it reads it back.
  */
+import { LIMITS } from '@subtitledb/autosync/beside';
 import {
   type Cue,
   corpusLanguage,
@@ -20,7 +21,6 @@ import {
   type SubtitleDbError,
   toVtt,
 } from '@subtitledb/core';
-import { MATCHED } from './align.js';
 import { apiFetch, CLIENT, tagRequests } from './api.js';
 import { formatOffset, sortCues } from './cues.js';
 import { byFit, type Fit, fit } from './fit.js';
@@ -1034,7 +1034,7 @@ async function autoSecond(asked: boolean): Promise<void> {
       ]);
       const score = res?.result ?? 0;
       if (!best || score > best.score) best = { score, row, cues };
-      if (score >= MATCHED) break;
+      if (score >= LIMITS.enough) break;
     }
     if (stale()) return;
     if (!best) {

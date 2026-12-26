@@ -1,558 +1,560 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Span = (double From, double To);
 
 namespace SubtitleDb.Core.Sync
 {
-    /// <summary>Settings for <see cref="Aligner.Align"/>. The defaults are subtitledb-sync's, from its bench.</summary>
-    public sealed class AlignOptions
+    /// <summary>A stretch of the film, and where somebody speaks in it. All times are in seconds.</summary>
+    public sealed class Heard
     {
-        /// <summary>Common framerate conversions: 1, 25/23.976, 24/25 and their kin.</summary>
-        public static readonly double[] FpsScales =
+        public Heard(double from, double to, IReadOnlyList<Span> speech)
         {
-            1, 25 / 23.976, 23.976 / 25, 24 / 25.0, 25 / 24.0, 24 / 23.976, 23.976 / 24, 25 / 29.97, 29.97 / 25,
-        };
+            From = from;
+            To = to;
+            Speech = speech;
+        }
 
-        /// <summary>What a short window can tell apart.</summary>
-        public static readonly double[] ShortScales = { 1, 25 / 23.976, 23.976 / 25 };
+        public double From { get; }
 
-        /// <summary>Corpus median of how far cues lead the speech they caption, in seconds.</summary>
-        public const double DefaultLead = 0.09;
+        public double To { get; }
 
-        public double[] Scales { get; set; } = FpsScales;
-
-        public double[] ShortWindowScales { get; set; } = ShortScales;
-
-        /// <summary>Seconds below which a window counts as short.</summary>
-        public double ShortWindow { get; set; } = 150;
-
-        /// <summary>Decimation for the coarse search: 5 is 20 Hz.</summary>
-        public int Coarse { get; set; } = 5;
-
-        /// <summary>Fraction of the window that must overlap the subtitle span.</summary>
-        public double MinCover { get; set; } = 0.5;
-
-        /// <summary>Seconds around the peak left out when looking for the runner-up.</summary>
-        public double Exclusion { get; set; } = 3;
-
-        /// <summary>Bound on |shift| in seconds; none when null.</summary>
-        public double? MaxShift { get; set; }
-
-        /// <summary>Windows shorter than this, in seconds, are ignored.</summary>
-        public double MinWindow { get; set; } = 8;
-
-        /// <summary>Seconds per chunk of the drift fit.</summary>
-        public double DriftChunk { get; set; } = 180;
-
-        /// <summary>
-        /// Taken off the shift so cues lead speech as people time them. Zero when the
-        /// reference is another subtitle track, which is timed the same way.
-        /// </summary>
-        public double Lead { get; set; } = DefaultLead;
-    }
-
-    /// <summary>One window's answer.</summary>
-    public sealed class WindowResult
-    {
-        public double Start { get; set; }
-
-        public double Duration { get; set; }
-
-        public double Scale { get; set; }
-
-        public double Shift { get; set; }
-
-        public double Score { get; set; }
-
-        public double RunnerUp { get; set; }
-
-        public double Z { get; set; }
-
-        public int Onsets { get; set; }
-
-        public double Confidence { get; set; }
-    }
-
-    /// <summary>media = Scale * subtitle + Shift, and how sure.</summary>
-    public sealed class AlignResult
-    {
-        public double Scale { get; set; }
-
-        public double Shift { get; set; }
-
-        /// <summary>0 to 1; 0.5 and over is worth applying.</summary>
-        public double Confidence { get; set; }
-
-        public double Score { get; set; }
-
-        public IReadOnlyList<WindowResult> Windows { get; set; } = Array.Empty<WindowResult>();
-
-        /// <summary>True when the drift fit set <see cref="Scale"/>.</summary>
-        public bool DriftFitted { get; set; }
-
-        public double Map(double t) => (Scale * t) + Shift;
+        public IReadOnlyList<Span> Speech { get; }
     }
 
     /// <summary>
-    /// Lines cues up with an activity signal, ported from subtitledb-sync's align.ts
-    /// with its constants. Each window is matched against the whole subtitle
-    /// timeline by normalised cross-correlation over every lag, coarse by FFT then at
-    /// the full rate; chunks of every window then go through a robust line fit that
-    /// turns a slope into a speed correction. docs/algorithm.md there has the bench.
+    /// Where a file belongs: film time = rate * file time + shift, each shift in force from
+    /// a time of the film on.
     /// </summary>
-    public static class Aligner
+    public sealed class Placed
     {
-        private const int Rate = Signals.Rate;
-
-        /// <summary>The best mapping, or null when no window could be matched at all.</summary>
-        public static AlignResult? Align(IReadOnlyList<Window> windows, IReadOnlyList<Cue> cues, AlignOptions? options = null)
+        public Placed(double rate, IReadOnlyList<(double From, double Shift)> parts, double sure, double strange, IReadOnlyList<Span> open)
         {
-            var o = options ?? new AlignOptions();
-            if (cues.Count == 0)
+            Rate = rate;
+            Parts = parts;
+            Sure = sure;
+            Strange = strange;
+            Open = open;
+        }
+
+        public double Rate { get; }
+
+        public IReadOnlyList<(double From, double Shift)> Parts { get; }
+
+        /// <summary>The chance that a line is right, to 0.3 s.</summary>
+        public double Sure { get; }
+
+        /// <summary>The chance that no shift at any speed is right: another film, or another cut of it.</summary>
+        public double Strange { get; }
+
+        /// <summary>Where to listen next, the best window first. Empty when nothing is left open.</summary>
+        public IReadOnlyList<Span> Open { get; }
+
+        /// <summary>
+        /// A line of the file where it is on the film. Null in a scene that this film does
+        /// not have, or when it is over before the film starts.
+        /// </summary>
+        public Span? Put(Span line)
+        {
+            for (var k = Parts.Count - 1; k >= 0; k--)
             {
-                return null;
+                var at = (Rate * line.From) + Parts[k].Shift;
+                if (k > 0 && at < Parts[k].From)
+                {
+                    continue;
+                }
+
+                var over = at + (Rate * (line.To - line.From));
+                return (k + 1 < Parts.Count && at >= Parts[k + 1].From) || over <= 0 ? null : (at, over);
             }
 
-            var usable = windows.Where(w => (double)w.Activity.Length / Rate >= o.MinWindow).ToList();
-            var results = new List<WindowResult>();
-            foreach (var w in usable)
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Finds where a subtitle file belongs on a film from a few stretches of it. The same as
+    /// packages/autosync/src/align.ts, which says why it is done this way: a change to one
+    /// goes into both, and plugins/shared/sync-cases.json holds them to the same answers.
+    /// </summary>
+    public sealed class Aligner
+    {
+        /// <summary>How far a file is looked for, either way.</summary>
+        private const int Reach = 300;
+
+        /// <summary>Between two shifts that are looked at.</summary>
+        private const double Step = 0.1;
+        private const int Half = 3000;
+        private const int Size = (2 * Half) + 1;
+
+        /// <summary>Shifts closer than this are the same one.</summary>
+        private const double Near = 0.3;
+
+        // A second of speech under a line, and a second of any line.
+        private const double Spoken = 2.11;
+        private const double Shown = -1.49;
+
+        // How often no shift is right, the shift changes between two stretches, and what is
+        // heard has nothing to do with the lines.
+        private const double NoShift = 0.3;
+        private const double Cut = 0.01;
+        private const double Odd = 0.15;
+
+        /// <summary>Less speech than this in a stretch, and it is left out.</summary>
+        private const double Quiet = 1;
+
+        /// <summary>So much likelier than a shift at random, and a stretch tells by itself where it belongs.</summary>
+        private const double Clear = 10;
+
+        /// <summary>So sure of its side of a cut, and a stretch counts for that side.</summary>
+        private const double Side = 0.9;
+
+        /// <summary>Stretches that tell nothing in one place before it is left at that.</summary>
+        private const int Tries = 3;
+
+        /// <summary>Stretches that have to tell the same before a file is moved.</summary>
+        private const int Proof = 3;
+
+        /// <summary>
+        /// Speech that starts from 0.6 s before the start of a line to 0.6 s after it, by
+        /// 0.2 s: for a line that follows another at once, after 0.3 s and after 1.2 s.
+        /// </summary>
+        private static readonly double[][] Starts =
+        {
+            new[] { -1.37, -1.15, -0.34, 2.94, 0.56, -1.09 },
+            new[] { 0.72, 0.5, 1.37, 3.96, 0.93, 0.08 },
+            new[] { 1.19, -0.05, 0.82, 3.75, 2.37, 0.68 },
+        };
+
+        /// <summary>A line that ends from 0.6 s before speech gives way to a pause to 1.2 s after it, by 0.3 s.</summary>
+        private static readonly double[] Ends = { 0.11, 1.02, 1.68, 0.95, -0.29, -0.42 };
+
+        /// <summary>The speeds a file can have against the film, and how often that is.</summary>
+        private static readonly (double Rate, double Often)[] Rates =
+        {
+            (1, 0.9),
+            (1.001, 0.01),
+            (1 / 1.001, 0.01),
+            (25 / 23.976, 0.015),
+            (23.976 / 25, 0.015),
+            (25 / 24d, 0.01),
+            (24 / 25d, 0.01),
+        };
+
+        /// <summary>Half of the files are on time, most others are a little off, a few by minutes.</summary>
+        private static readonly double[] Prior = MakePrior();
+
+        private readonly List<(Span At, double[] Starts)> _lines = new List<(Span At, double[] Starts)>();
+        private readonly List<(Heard H, double[][] Likely)> _heard = new List<(Heard H, double[][] Likely)>();
+        private readonly bool _part;
+
+        /// <summary>The speeds that are still in question.</summary>
+        private (double Rate, double Often)[] _rates = Rates;
+
+        /// <param name="lines">Start and end of each line, as the file has them.</param>
+        /// <param name="part">They may be only a part of what is said.</param>
+        public Aligner(IEnumerable<Span> lines, bool part = false)
+        {
+            _part = part;
+            var before = double.NegativeInfinity;
+            foreach (var at in lines.OrderBy(l => l.From))
             {
-                var scales = (double)w.Activity.Length / Rate < o.ShortWindow ? o.ShortWindowScales : o.Scales;
-                var r = AlignWindow(w, cues, scales, o);
-                if (r != null)
+                var pause = at.From - before;
+                before = Math.Max(before, at.To);
+                _lines.Add((at, Starts[pause < 0.3 ? 0 : pause < 1.2 ? 1 : 2]));
+            }
+        }
+
+        /// <summary>Stretches come in any order. One where nobody speaks tells nothing: lines are shown over songs and signs too.</summary>
+        public void Add(Heard h)
+        {
+            if (h.Speech.Sum(s => s.To - s.From) < Quiet)
+            {
+                return;
+            }
+
+            var i = _heard.FindIndex(x => x.H.From > h.From);
+            _heard.Insert(i < 0 ? _heard.Count : i, (h, _rates.Select(r => Likelihood(h, r.Rate)).ToArray()));
+        }
+
+        /// <summary>The answer after all that was added so far.</summary>
+        public Placed Place()
+        {
+            var rates = _rates;
+            var likely = rates.Select((_, r) => _heard.Select(x => x.Likely[r]).ToArray()).ToArray();
+            var fits = likely.Select(Forward).ToArray();
+            var none = Math.Log(NoShift);
+            var logs = fits.Select((f, r) => f.Log + Math.Log(rates[r].Often)).ToArray();
+            var top = Math.Max(logs.Max(), none);
+            var total = logs.Sum(l => Math.Exp(l - top)) + Math.Exp(none - top);
+            var chance = logs.Select(l => Math.Exp(l - top) / total).ToArray();
+            var best = Array.IndexOf(logs, logs.Max());
+            var rate = rates[best].Rate;
+
+            // A speed that is out of the question has no say in where a stretch belongs.
+            var shifts = fits.Select((f, r) => r == best || chance[r] > 1e-3 ? Backward(likely[r], f.Ahead) : null).ToArray();
+            var found = shifts[best]!.Select(a => Around(a, (Array.IndexOf(a, a.Max()) - Half) * Step).Middle).ToArray();
+
+            // Another speed may put a stretch at the same place in the file: that is no doubt.
+            double Mass(int k, double shift)
+            {
+                var t = (_heard[k].H.From + _heard[k].H.To) / 2;
+                var sum = 0d;
+                for (var r = 0; r < rates.Length; r++)
                 {
-                    results.Add(r);
+                    if (shifts[r] is { } a)
+                    {
+                        sum += chance[r] * Around(a[k], t - (rates[r].Rate * (t - shift) / rate)).Mass;
+                    }
+                }
+
+                return sum;
+            }
+
+            var sure = 0d;
+            var count = 0;
+            for (var k = 0; k < found.Length; k++)
+            {
+                var within = _lines.Count(l => (rate * l.At.To) + found[k] > _heard[k].H.From && (rate * l.At.From) + found[k] < _heard[k].H.To);
+                count += within;
+
+                // Next to a cut, which side a stretch is on is a question of where the cut is.
+                var sides = new List<double> { found[k] };
+                foreach (var j in new[] { k - 1, k + 1 })
+                {
+                    if (j >= 0 && j < found.Length && sides.All(x => Math.Abs(x - found[j]) > 2 * Near))
+                    {
+                        sides.Add(found[j]);
+                    }
+                }
+
+                sure += within * sides.Sum(x => Mass(k, x));
+            }
+
+            sure /= Math.Max(1, count);
+
+            // Only stretches that tell by themselves where they belong make a part; the rest follow.
+            var tells = found.Select((shift, k) => Around(likely[best][k], shift).Peak).ToArray();
+            var alone = tells.Select(x => x >= Clear).ToArray();
+            var clear = new List<(double From, double To, double Shift)>();
+            for (var k = 0; k < found.Length; k++)
+            {
+                // On either side of a cut there are two shifts to choose from, and little decides.
+                var before = k > 0 ? Array.LastIndexOf(alone, true, k - 1) : -1;
+                var after = Array.IndexOf(alone, true, k + 1);
+                var last = before < 0 ? found[k] : found[before];
+                var next = after < 0 ? found[k] : found[after];
+                if (alone[k] || (k > 0 && Math.Abs(last - next) > Near && tells[k] > 1 && Mass(k, found[k]) > Side))
+                {
+                    clear.Add((_heard[k].H.From, _heard[k].H.To, found[k]));
                 }
             }
 
-            if (results.Count == 0)
+            var parts = new List<(double From, double Shift)>();
+            var cuts = new List<Span>();
+            for (var k = 0; k < clear.Count; k++)
             {
-                return null;
-            }
-
-            results = results.OrderByDescending(r => r.Confidence).ThenByDescending(r => r.Score).ToList();
-            var best = results[0];
-            var scale = best.Scale;
-            var shift = best.Shift;
-            var drift = false;
-
-            var pts = TrackChunks(usable, cues, best, o);
-            if (pts.Count >= 4)
-            {
-                var xs = pts.Select(p => p.X).ToArray();
-                var ys = pts.Select(p => p.Y).ToArray();
-                var (slope, intercept) = TheilSen(xs, ys);
-                var inliers = xs.Where((x, i) => Math.Abs(ys[i] - ((slope * x) + intercept)) < 0.35).Count();
-                var span = xs.Max() - xs.Min();
-                var agree = inliers >= 4 && (double)inliers / pts.Count >= 0.6;
-
-                // shift(t) = intercept + slope * t in media time, and media = scale * sub + shift,
-                // so media * (1 - slope) = scale * sub + intercept.
-                if (agree && span > 600 && Math.Abs(slope) > 1e-4)
+                if (k == 0)
                 {
-                    scale /= 1 - slope;
-                    shift = intercept / (1 - slope);
-                    drift = true;
+                    parts.Add((0, clear[k].Shift));
                 }
-                else if (agree)
+                else if (Math.Abs(clear[k - 1].Shift - clear[k].Shift) > Near)
                 {
-                    shift = ys.OrderBy(y => y).ElementAt(ys.Length >> 1);
+                    cuts.Add((clear[k - 1].To, clear[k].From));
+                    parts.Add(((clear[k - 1].To + clear[k].From) / 2, clear[k].Shift));
                 }
             }
 
-            return new AlignResult
+            if (parts.Count == 0)
             {
-                Scale = scale,
-                Shift = shift - o.Lead,
-                Confidence = best.Confidence,
-                Score = best.Score,
-                Windows = results,
-                DriftFitted = drift,
-            };
+                parts.Add((0, found.FirstOrDefault()));
+            }
+
+            // A speed that is as far behind as this is not looked at again.
+            var left = Enumerable.Range(0, rates.Length).Where(r => logs[r] > logs[best] - 25).ToArray();
+            _rates = left.Select(r => rates[r]).ToArray();
+            for (var k = 0; k < _heard.Count; k++)
+            {
+                _heard[k] = (_heard[k].H, left.Select(r => _heard[k].Likely[r]).ToArray());
+            }
+
+            return new Placed(rate, parts, sure, Math.Exp(none - top) / total, Open(rate, parts, clear, cuts));
+        }
+
+        private static double[] MakePrior()
+        {
+            var p = new double[Size];
+            var near = 0d;
+            for (var m = 0; m < Size; m++)
+            {
+                near += Math.Exp(-Math.Abs(m - Half) * (Step / 8));
+            }
+
+            for (var m = 0; m < Size; m++)
+            {
+                var off = Math.Abs(m - Half) * Step;
+                p[m] = (off < 0.35 ? 0.5 / 7 : 0) + (0.3 * Math.Exp(-off / 8) / near) + (0.2 / Size);
+            }
+
+            return p;
+        }
+
+        /// <summary>JavaScript's Math.round, half up, so that both land on the same shift.</summary>
+        private static int Round(double x) => (int)Math.Floor(x + 0.5);
+
+        /// <summary>
+        /// Forward over the stretches: each shift lasts, or changes to any other. Log is the
+        /// logarithm of how well one speed explains all that was heard.
+        /// </summary>
+        private static (double Log, double[][] Ahead) Forward(double[][] likely)
+        {
+            var ahead = new double[likely.Length][];
+            var log = 0d;
+            var stay = 0d;
+            for (var k = 0; k < likely.Length; k++)
+            {
+                var a = ahead[k] = new double[Size];
+                var sum = 0d;
+                for (var m = 0; m < Size; m++)
+                {
+                    a[m] = (k > 0 ? (stay * ahead[k - 1][m]) + (Cut / Size) : Prior[m]) * likely[k][m];
+                    sum += a[m];
+                }
+
+                log += Math.Log(sum);
+                stay = (1 - Cut) / sum;
+            }
+
+            return (log, ahead);
+        }
+
+        /// <summary>And back: for each stretch, how likely every shift is given all of them. Takes over <paramref name="ahead"/>.</summary>
+        private static double[][] Backward(double[][] likely, double[][] ahead)
+        {
+            var back = Enumerable.Repeat(1d, Size).ToArray();
+            for (var k = ahead.Length - 1; k >= 0; k--)
+            {
+                var a = ahead[k];
+                var sum = 0d;
+                var all = 0d;
+                for (var m = 0; m < Size; m++)
+                {
+                    a[m] *= back[m];
+                    sum += a[m];
+                    back[m] *= likely[k][m];
+                    all += back[m];
+                }
+
+                // Kept near 1: after a hundred stretches it would not fit in a number.
+                var stay = (1 - Cut) * Size / all;
+                for (var m = 0; m < Size; m++)
+                {
+                    a[m] /= sum;
+                    back[m] = (stay * back[m]) + Cut;
+                }
+            }
+
+            return ahead;
+        }
+
+        /// <summary>The weight of <paramref name="a"/> within <see cref="Near"/> of a shift, the middle of that weight, and its highest value.</summary>
+        private static (double Mass, double Middle, double Peak) Around(double[] a, double shift)
+        {
+            double mass = 0, peak = 0, sum = 0;
+            var from = (int)Math.Max(0, Math.Ceiling(((shift - Near) / Step) - 1e-6) + Half);
+            var to = (int)Math.Min(Size - 1, Math.Floor(((shift + Near) / Step) + 1e-6) + Half);
+            for (var m = from; m <= to; m++)
+            {
+                mass += a[m];
+                peak = Math.Max(peak, a[m]);
+                sum += a[m] * ((m - Half) * Step);
+            }
+
+            return (mass, mass > 0 ? sum / mass : shift, peak);
         }
 
         /// <summary>
-        /// From peak height, its lead over the runner-up, its z-score and how many cues
-        /// the window holds. Above 0.5 was never more than 300 ms off on the bench.
+        /// For every shift, how much likelier the stretch is there than at a shift taken at
+        /// random. In a file of few lines most shifts have none in the stretch, which tells
+        /// nothing: a shift that has one is then compared with the others that do. The same
+        /// goes for a file that may be a part.
         /// </summary>
-        public static double ConfidenceOf(double score, double runnerUp, double z, int onsets)
+        private double[] Likelihood(Heard h, double rate)
         {
-            var dominance = score - Math.Max(0, runnerUp);
-            var evidence = 1 - Math.Exp(-onsets / 40.0);
-            var zBar = Math.Max(1.5, 3 - (2 * Math.Max(0, Math.Log(onsets / 40.0, 2))));
-            var c = Sig((z - zBar) / 1.2) * Sig(dominance / 0.06) * Sig((score - 0.15) / 0.08);
-            return Math.Max(0, Math.Min(1, c * (0.5 + (0.5 * evidence))));
-        }
+            // Two spans overlap by an amount that rises, stays and falls with the shift between
+            // them, in straight pieces. Only the bends are written down; two sums over them
+            // give the amount for every shift at once.
+            var o = new double[Size];
+            var bends = new double[Size + 1];
+            var within = new int[Size + 1];
+            double level = 0, slope = 0;
 
-        internal static (double Slope, double Intercept) TheilSen(double[] xs, double[] ys)
-        {
-            var slopes = new List<double>();
-            for (var i = 0; i < xs.Length; i++)
+            void Add(int m, double by)
             {
-                for (var j = i + 1; j < xs.Length; j++)
+                if (m >= 0 && m < Size)
                 {
-                    if (xs[j] != xs[i])
+                    o[m] += by;
+                }
+            }
+
+            void Count(double from, int by) => within[(int)Math.Min(Size, Math.Max(0, Math.Ceiling(from / Step) + Half))] += by;
+
+            void Bend(double shift, double by)
+            {
+                var at = (shift / Step) + Half;
+                if (at < 0)
+                {
+                    level -= by * at;
+                    slope += by;
+                }
+                else if (at < Size)
+                {
+                    var i = (int)at;
+                    bends[i] += by * (1 - (at - i));
+                    bends[i + 1] += by * (at - i);
+                }
+            }
+
+            void Overlap(double from, double to, double c0, double c1, double by)
+            {
+                Bend(from - c1, by);
+                Bend(from - c0, -by);
+                Bend(to - c1, -by);
+                Bend(to - c0, by);
+            }
+
+            foreach (var (at, starts) in _lines)
+            {
+                var c0 = at.From * rate;
+                var c1 = at.To * rate;
+                if (c1 < h.From - Reach)
+                {
+                    continue;
+                }
+
+                if (c0 > h.To + Reach)
+                {
+                    break;
+                }
+
+                Overlap(h.From, h.To, c0, c1, Shown * Step);
+                Count(h.From - c1, 1);
+                Count(h.To - c0, -1);
+                for (var k = 0; k < h.Speech.Count; k++)
+                {
+                    var (from, to) = h.Speech[k];
+                    Overlap(from, to, c0, c1, Spoken * Step);
+
+                    // Speech that was already going on when the stretch began has no start in it.
+                    if (from >= h.From + 0.15)
                     {
-                        slopes.Add((ys[j] - ys[i]) / (xs[j] - xs[i]));
+                        var m = Round((from - c0) / Step) + Half + 6;
+                        for (var i = 0; i < 12; i++)
+                        {
+                            Add(m - i, starts[i / 2]);
+                        }
+                    }
+
+                    // Speech that gives way to a pause, in the stretch.
+                    if (to <= h.To - 0.15 && (k + 1 == h.Speech.Count || h.Speech[k + 1].From - to >= 0.6))
+                    {
+                        var m = Round((to - c1) / Step) + Half - 6;
+                        for (var i = 0; i < 18; i++)
+                        {
+                            Add(m + i, Ends[i / 3]);
+                        }
                     }
                 }
             }
 
-            slopes.Sort();
-            var slope = slopes.Count > 0 ? slopes[slopes.Count >> 1] : 0;
-            var inter = xs.Select((x, i) => ys[i] - (slope * x)).OrderBy(v => v).ToList();
-            return (slope, inter[inter.Count >> 1]);
-        }
-
-        private static double Sig(double x) => 1 / (1 + Math.Exp(-x));
-
-        private static bool Beats(double a, double aScale, double b, double bScale)
-        {
-            // A rescaled timeline must beat the unscaled one clearly, not by noise.
-            var bar = aScale != 1 && bScale == 1 ? 1.03 : aScale == 1 && bScale != 1 ? 1 / 1.03 : 1;
-            return a > b * bar;
-        }
-
-        private static WindowResult? AlignWindow(Window win, IReadOnlyList<Cue> cues, double[] scales, AlignOptions o)
-        {
-            var cr = (double)Rate / o.Coarse;
-            var aC = Signals.Decimate(win.Activity, o.Coarse);
-            if (aC.Length < 4)
+            for (var m = 0; m < Size; m++)
             {
-                return null;
+                o[m] += level;
+                slope += bends[m];
+                level += slope;
+                within[m] += m > 0 ? within[m - 1] : 0;
             }
 
-            Candidate? best = null;
-            var cands = new List<Candidate>();
-            foreach (var s in scales.OrderBy(x => Math.Abs(x - 1)))
-            {
-                var bC = Signals.FromCues(cues, cr, null, s);
-                var (ncc, wgt, pad) = NccAll(aC, bC, o.MinCover);
-                var lo = 0;
-                var hi = ncc.Length;
-                if (o.MaxShift is double max)
-                {
-                    lo = (int)Math.Floor(pad + ((win.Start - max) * cr));
-                    hi = (int)Math.Ceiling(pad + ((win.Start + max) * cr)) + 1;
-                }
-
-                var p = PeakInfo(ncc, wgt, Signals.Round(o.Exclusion * cr), lo, hi);
-                if (p == null)
-                {
-                    continue;
-                }
-
-                p.Scale = s;
-                p.Pad = pad;
-                cands.Add(p);
-                if (best == null || Beats(p.Peak, s, best.Peak, best.Scale))
-                {
-                    best = p;
-                }
-            }
-
-            if (best == null)
-            {
-                return null;
-            }
-
-            // Neighbouring ratios (24/25 against 23.976/25) are 0.1% apart, closer than
-            // the coarse rate separates on a short file, so any candidate within 2% of
-            // the best is settled at the full rate.
-            (int Lag, double Score) Fine(Candidate c)
-            {
-                var sub = Signals.FromCues(cues, Rate, null, c.Scale);
-                var lagC = c.Idx + c.Frac - c.Pad;
-                return Refine(win.Activity, sub, Signals.Round(lagC / cr * Rate), Rate);
-            }
-
-            var r = Fine(best);
-            foreach (var c in cands)
-            {
-                if (c == best || c.Peak < best.Peak * 0.98)
-                {
-                    continue;
-                }
-
-                var rc = Fine(c);
-                if (Beats(rc.Score, c.Scale, r.Score, best.Scale))
-                {
-                    best = c;
-                    r = rc;
-                }
-            }
-
-            var shift = win.Start - ((double)r.Lag / Rate);
-            var duration = (double)win.Activity.Length / Rate;
-            var onsets = Signals.OnsetsBetween(cues, best.Scale, shift, win.Start, win.Start + duration);
-            return new WindowResult
-            {
-                Start = win.Start,
-                Duration = duration,
-                Scale = best.Scale,
-                Shift = shift,
-                Score = r.Score,
-                RunnerUp = best.RunnerUp,
-                Z = best.Z,
-                Onsets = onsets,
-                Confidence = ConfidenceOf(r.Score, best.RunnerUp, best.Z, onsets),
-            };
-        }
-
-        /// <summary>
-        /// Normalised cross-correlation of template <paramref name="a"/> against every
-        /// window of <paramref name="b"/>, which is padded by a's length on both sides
-        /// so the template may hang off either end. Lags whose overlap with the real
-        /// span is under <paramref name="minCover"/> are -1.
-        /// </summary>
-        private static (double[] Ncc, double[] Wgt, int Pad) NccAll(float[] a, float[] b, double minCover)
-        {
-            var len = a.Length;
-            var ma = 0d;
-            foreach (var v in a)
-            {
-                ma += v;
-            }
-
-            ma /= len;
-            var az = new double[len];
-            var na = 0d;
-            for (var i = 0; i < len; i++)
-            {
-                az[i] = a[i] - ma;
-                na += az[i] * az[i];
-            }
-
-            na = Math.Sqrt(na) + 1e-9;
-            var pad = len;
-            var bp = new double[b.Length + (2 * pad)];
-            for (var i = 0; i < b.Length; i++)
-            {
-                bp[pad + i] = b[i];
-            }
-
-            var c = Fft.Xcorr(az, bp);
-            var ps = new double[bp.Length + 1];
-            var ps2 = new double[bp.Length + 1];
-            for (var i = 0; i < bp.Length; i++)
-            {
-                ps[i + 1] = ps[i] + bp[i];
-                ps2[i + 1] = ps2[i] + (bp[i] * bp[i]);
-            }
-
-            var nl = bp.Length - len + 1;
-            var ncc = new double[nl];
-            var wgt = new double[nl];
-            var minOv = Signals.Round(minCover * len);
-            for (var k = 0; k < nl; k++)
-            {
-                var ov = Math.Min(k + len, pad + b.Length) - Math.Max(k, pad);
-                if (ov < minOv)
-                {
-                    ncc[k] = -1;
-                    continue;
-                }
-
-                var s = ps[k + len] - ps[k];
-                var s2 = ps2[k + len] - ps2[k];
-                var varb = s2 - (s * s / len);
-                wgt[k] = (double)ov / len;
-                ncc[k] = varb <= 1e-9 ? -1 : c[k] / (na * Math.Sqrt(varb));
-            }
-
-            return (ncc, wgt, pad);
-        }
-
-        private static Candidate? PeakInfo(double[] ncc, double[] wgt, int excl, int lo, int hi)
-        {
-            // The lag is picked on correlation times overlap, so a half-covered
-            // coincidence cannot beat a full match; height, runner-up and z are the
-            // plain correlation.
-            var from = Math.Max(0, lo);
-            var to = Math.Min(ncc.Length, hi);
-            var bi = -1;
-            for (var i = from; i < to; i++)
-            {
-                if (ncc[i] > -1 && (bi < 0 || ncc[i] * wgt[i] > ncc[bi] * wgt[bi]))
-                {
-                    bi = i;
-                }
-            }
-
-            if (bi < 0)
-            {
-                return null;
-            }
-
-            var peak = ncc[bi];
-            var frac = 0d;
-            if (bi > 0 && bi < ncc.Length - 1 && ncc[bi - 1] > -1 && ncc[bi + 1] > -1)
-            {
-                var y0 = ncc[bi - 1];
-                var y2 = ncc[bi + 1];
-                var d = y0 - (2 * peak) + y2;
-                if (d < 0)
-                {
-                    frac = 0.5 * (y0 - y2) / d;
-                }
-            }
-
-            var runnerUp = -1d;
+            var max = o.Max();
+            double sum = 0, some = 0;
             var n = 0;
-            var mean = 0d;
-            var m2 = 0d;
-            for (var i = from; i < to; i++)
+            for (var m = 0; m < Size; m++)
             {
-                if (ncc[i] <= -1)
+                o[m] = Math.Exp(o[m] - max);
+                sum += o[m];
+                if (within[m] != 0)
                 {
-                    continue;
-                }
-
-                n++;
-                mean += ncc[i];
-                m2 += ncc[i] * ncc[i];
-                if (Math.Abs(i - bi) > excl && ncc[i] > runnerUp)
-                {
-                    runnerUp = ncc[i];
+                    some += o[m];
+                    n++;
                 }
             }
 
-            mean /= Math.Max(1, n);
-            var std = Math.Sqrt(Math.Max(0, (m2 / Math.Max(1, n)) - (mean * mean))) + 1e-9;
-            return new Candidate { Idx = bi, Frac = frac, Peak = peak, RunnerUp = runnerUp, Z = (peak - mean) / std };
+            // Thousands of lines at one time, and those shifts may be left with nothing.
+            // Before its first line and after its last any file has none, so those shifts do not count.
+            var start = Math.Max(-Reach, h.From - (rate * (_lines.Count > 0 ? _lines[_lines.Count - 1].At.To : 0)));
+            var end = Math.Min(Reach, h.To - (rate * (_lines.Count > 0 ? _lines[0].At.From : 0)));
+            var few = some > 0 && (_part || n * Step < (end - start) / 2);
+            var mean = few ? some / n : sum / Size;
+            for (var m = 0; m < Size; m++)
+            {
+                o[m] = few && within[m] == 0 ? 1 : Odd + ((1 - Odd) * o[m] / mean);
+            }
+
+            return o;
         }
 
-        /// <summary>Direct NCC at the full rate over lag0 plus or minus radius.</summary>
-        private static (int Lag, double Score) Refine(float[] activity, float[] sub, int lag0, int radius)
+        /// <summary>Where the file could still go another way than it seems.</summary>
+        private IReadOnlyList<Span> Open(double rate, List<(double From, double Shift)> parts, List<(double From, double To, double Shift)> clear, List<Span> cuts)
         {
-            var len = activity.Length;
-            var ma = 0d;
-            foreach (var v in activity)
+            if (clear.Count == 0)
             {
-                ma += v;
+                return Array.Empty<Span>();
             }
 
-            ma /= len;
-            var sa2 = 0d;
-            foreach (var v in activity)
+            var first = clear[0].From;
+            var last = clear[clear.Count - 1].To;
+            var start = (rate * _lines[0].At.From) + parts[0].Shift;
+            var end = (rate * _lines[_lines.Count - 1].At.To) + parts[parts.Count - 1].Shift;
+            int Tried(double a, double b) => _heard.Count(x => x.H.From >= a && x.H.From < b);
+
+            // Past the last stretch that fits there may be a cut: when others there do not fit,
+            // or when nothing was heard in the last quarter. The same before the first.
+            bool Far(double a, double b)
             {
-                sa2 += (v - ma) * (v - ma);
+                var n = Tried(a, b);
+                return n < Tries && (n > 0 || b - a > (end - start) / 4);
             }
 
-            var na = Math.Sqrt(sa2) + 1e-9;
-            var best = -2d;
-            var bestLag = lag0;
-            for (var lag = lag0 - radius; lag <= lag0 + radius; lag++)
+            if (Far(last, end))
             {
-                var s = 0d;
-                var sb = 0d;
-                var sb2 = 0d;
-                var from = Math.Max(0, -lag);
-                var to = Math.Min(len, sub.Length - lag);
-                for (var i = from; i < to; i++)
-                {
-                    double b = sub[lag + i];
-                    s += (activity[i] - ma) * b;
-                    sb += b;
-                    sb2 += b * b;
-                }
-
-                var v = s / (na * Math.Sqrt(Math.Max(1e-9, sb2 - (sb * sb / len))));
-                if (v > best)
-                {
-                    best = v;
-                    bestLag = lag;
-                }
+                return new Span[] { ((last + end) / 2, end), (last, end) };
             }
 
-            return (bestLag, best);
-        }
-
-        /// <summary>
-        /// Local offsets over chunks of every window, tracked outward from the best
-        /// window. Each chunk searches near its last accepted neighbour, within a
-        /// radius that grows with the gap, so a real drift is followed across a file
-        /// while a wrong window cannot pull the fit away.
-        /// </summary>
-        private static List<(double X, double Y)> TrackChunks(List<Window> windows, IReadOnlyList<Cue> cues, WindowResult best, AlignOptions o)
-        {
-            var cr = (double)Rate / o.Coarse;
-            var sub = Signals.FromCues(cues, Rate, null, best.Scale);
-            var subC = Signals.FromCues(cues, cr, null, best.Scale);
-            var chunks = new List<(double Start, float[] Act)>();
-            foreach (var w in windows)
+            if (Far(start, first))
             {
-                var dur = (double)w.Activity.Length / Rate;
-                var len = Math.Min(dur, o.DriftChunk);
-                var n = Math.Max(1, (int)Math.Floor(dur / len));
-                for (var i = 0; i < n; i++)
+                return new Span[] { (start, (start + first) / 2), (start, first) };
+            }
+
+            // Two may agree by chance.
+            if (cuts.Count == 0 && clear.Count < Proof)
+            {
+                var (a, b) = clear.Select((c, k) => (k > 0 ? clear[k - 1].To : start, c.From))
+                    .Append<Span>((last, end))
+                    .OrderByDescending(g => g.To - g.From)
+                    .First();
+                return new Span[] { (a + ((b - a) / 3), b - ((b - a) / 3)), (a, b) };
+            }
+
+            foreach (var (a, b) in cuts)
+            {
+                var third = (b - a) / 3;
+                if (third > 10 && Tried(a, b) < Tries)
                 {
-                    var s = Signals.Round(i * len * Rate);
-                    var e = i == n - 1 ? w.Activity.Length : Signals.Round((i + 1) * len * Rate);
-                    var act = new float[e - s];
-                    Array.Copy(w.Activity, s, act, 0, act.Length);
-                    chunks.Add((w.Start + ((double)s / Rate), act));
+                    return new Span[] { (a + third, b - third), (a, b) };
                 }
             }
 
-            chunks = chunks.OrderBy(c => c.Start).ToList();
-            double Centre((double Start, float[] Act) c) => c.Start + ((double)c.Act.Length / Rate / 2);
-            var anchor = best.Start + (best.Duration / 2);
-            var a0 = 0;
-            for (var i = 1; i < chunks.Count; i++)
-            {
-                if (Math.Abs(Centre(chunks[i]) - anchor) < Math.Abs(Centre(chunks[a0]) - anchor))
-                {
-                    a0 = i;
-                }
-            }
-
-            var pts = new List<(double X, double Y)>();
-            (double X, double Y) Visit(int i, (double X, double Y) prev)
-            {
-                var c = chunks[i];
-                var x = Centre(c);
-
-                // 3 s covers a window's error, 0.5% of the gap any real drift.
-                var radius = 3 + (0.005 * Math.Abs(x - prev.X));
-                var coarse = Refine(Signals.Decimate(c.Act, o.Coarse), subC, Signals.Round((c.Start - prev.Y) * cr), (int)Math.Ceiling(radius * cr));
-                var r = Refine(c.Act, sub, Signals.Round(coarse.Lag / cr * Rate), 2 * o.Coarse);
-                var y = c.Start - ((double)r.Lag / Rate);
-                var onsets = Signals.OnsetsBetween(cues, best.Scale, y, c.Start, c.Start + ((double)c.Act.Length / Rate));
-                if (r.Score <= 0.2 || onsets < 4)
-                {
-                    return prev;
-                }
-
-                pts.Add((x, y));
-                return (x, y);
-            }
-
-            var seed = Visit(a0, (anchor, best.Shift));
-            var at = seed;
-            for (var i = a0 + 1; i < chunks.Count; i++)
-            {
-                at = Visit(i, at);
-            }
-
-            at = seed;
-            for (var i = a0 - 1; i >= 0; i--)
-            {
-                at = Visit(i, at);
-            }
-
-            return pts;
-        }
-
-        private sealed class Candidate
-        {
-            public int Idx;
-            public double Frac;
-            public double Peak;
-            public double RunnerUp;
-            public double Z;
-            public double Scale;
-            public int Pad;
+            return Array.Empty<Span>();
         }
     }
 }

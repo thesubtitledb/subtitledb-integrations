@@ -333,7 +333,7 @@ describe('the entry stays small enough to be worth splitting', () => {
     }
   });
 
-  it('and auto sync under 12 KB, without the transcription it shares a worker with', async () => {
+  it('and auto sync under 13 KB, without the transcription it shares a worker with', async () => {
     const { gzipSync } = await import('node:zlib');
     const dir = join(out, 'v', version);
     const engine = await readFile(join(dir, manifest.chunks.engine), 'utf8');
@@ -343,7 +343,8 @@ describe('the entry stays small enough to be worth splitting', () => {
     const more = files.filter((f) => text.includes(f) && !engine.includes(f));
     const all = [text, ...(await Promise.all(more.map((f) => readFile(join(dir, f), 'utf8'))))];
     const gz = all.reduce((sum, t) => sum + gzipSync(Buffer.from(t)).length, 0);
-    expect(gz, `auto sync is ${gz} B gzipped, with ${more}`).toBeLessThan(12 * 1024);
+    // 11.6 KB at 0.9.24; 0.9.25 reads more players and gives up on a silent connection.
+    expect(gz, `auto sync is ${gz} B gzipped, with ${more}`).toBeLessThan(13 * 1024);
   });
 
   it('and the debugger chunk under 7 KB, since it rides along with a video', async () => {

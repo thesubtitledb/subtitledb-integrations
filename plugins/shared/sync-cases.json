@@ -1,0 +1,120 @@
+{
+  "_": [
+    "Auto sync is written twice: in TypeScript in packages/autosync, and in C# for the Jellyfin plugin.",
+    "The tests of both make up the same film, spoil its lines in these ways, and have to get these answers.",
+    "packages/autosync/test/shared.test.ts says how to write them anew after a change to both."
+  ],
+  "cases": [
+    {
+      "why": "on time",
+      "answer": {
+        "rate": 1,
+        "parts": [[0, -0.100038]],
+        "sure": 1,
+        "strange": 0
+      }
+    },
+    {
+      "why": "four seconds early",
+      "shift": 4.2,
+      "answer": {
+        "rate": 1,
+        "parts": [[0, 4.094636]],
+        "sure": 1,
+        "strange": 0
+      }
+    },
+    {
+      "why": "minutes late, and made for 25 pictures a second",
+      "rate": 1.0427093760427095,
+      "shift": -97,
+      "answer": {
+        "rate": 1.042709,
+        "parts": [[0, -97.100214]],
+        "sure": 0.999777,
+        "strange": 0.000123
+      }
+    },
+    {
+      "why": "with a scene that the film does not have",
+      "shift": 6,
+      "cut": [1800, 45],
+      "answer": {
+        "rate": 1,
+        "parts": [[0, 5.869244], [1797.75, -39.100005]],
+        "sure": 0.999985,
+        "strange": 0
+      }
+    },
+    {
+      "why": "only the signs",
+      "shift": 9,
+      "every": 25,
+      "length": 60,
+      "answer": {
+        "rate": 1,
+        "parts": [[0, 8.897673]],
+        "sure": 0.99707,
+        "strange": 0.00034
+      }
+    },
+    {
+      "why": "a video of four minutes",
+      "minutes": 4,
+      "shift": -3,
+      "answer": {
+        "rate": 1,
+        "parts": [[0, -3.089235]],
+        "sure": 0.999846,
+        "strange": 0
+      }
+    },
+    {
+      "why": "a video of ten minutes, with a scene that it does not have",
+      "minutes": 10,
+      "cut": [360, 30],
+      "answer": {
+        "rate": 1,
+        "parts": [[0, -0.104891], [371.25, -30.100955]],
+        "sure": 0.999995,
+        "strange": 0
+      }
+    },
+    {
+      "why": "of another film",
+      "other": 9,
+      "answer": {
+        "rate": 1,
+        "parts": [[0, -26.721451]],
+        "sure": 0.010107,
+        "strange": 0.985624
+      }
+    },
+    {
+      "why": "one line in six, beside three pieces of the film",
+      "shift": 7,
+      "every": 6,
+      "length": 30,
+      "pieces": 3,
+      "answer": {
+        "rate": 1,
+        "parts": [[0, 6.941227]],
+        "sure": 0.839716,
+        "strange": 0.078062
+      }
+    },
+    {
+      "why": "one line in six, beside the whole film",
+      "shift": 7,
+      "every": 6,
+      "length": 30,
+      "pieces": 120,
+      "answer": {
+        "rate": 1,
+        "parts": [[0, 6.900001]],
+        "sure": 0.999608,
+        "strange": 0
+      }
+    }
+  ]
+}

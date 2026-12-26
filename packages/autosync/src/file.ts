@@ -1,5 +1,12 @@
 /** A subtitle file as a page has it: what in it is spoken, and its lines at other times. */
-import { ConvertError, decodeBytes, parseVtt, type SubtitleFile, toVtt } from '@subtitledb/core';
+import {
+  ConvertError,
+  type Cue,
+  decodeBytes,
+  parseVtt,
+  type SubtitleFile,
+  toVtt,
+} from '@subtitledb/core';
 import type { Span } from './align.js';
 
 export interface FileText {
@@ -45,19 +52,39 @@ export async function readFile(file: SubtitleFile): Promise<FileText> {
 const NOISE = /<[^<>]*>|\[[^[\]]*\]|\([^()]*\)|（[^（）]*）|[♪♫#].*/g;
 /** Nobody speaks a line for that long: it is a logo, a notice or a wrong end. In milliseconds. */
 const LONG = 30_000;
+/** What starts within this of the line before belongs to it. In milliseconds. */
+const SAME = 1000;
 
 /** Start and end of the lines somebody speaks, in seconds of the file and in order. */
 export function linesOf({ text, format }: FileText): Span[] {
   if (!format) throw new ConvertError('this is not an srt, vtt, ass or ssa file');
-  const cues = parseVtt(toVtt(text, format))
+  return spoken(parseVtt(toVtt(text, format)));
+}
+
+/**
+ * The same from a file that was read already. One line is on at a time: signs and songs are
+ * drawn in layers, by the syllable or picture by picture, which makes hundreds of cues of one
+ * line, and captions that roll stay on under the next.
+ */
+export function spoken(file: readonly Cue[]): Span[] {
+  const cues = file
     .filter((c) => c.end > c.start && c.end - c.start < LONG)
     .sort((a, b) => a.start - b.start);
-  const spoken = cues.filter((c) => /[^\s-]/.test(c.text.replace(/\s+/g, ' ').replace(NOISE, '')));
+  const said = cues.filter((c) => /[^\s-]/.test(c.text.replace(/\s+/g, ' ').replace(NOISE, '')));
+  const lines: Span[] = [];
+  let last: Span | undefined;
+  let before = 0;
   // Mostly noises: a film like that is told by them.
-  return (spoken.length > cues.length / 2 ? spoken : cues).map((c) => [
-    c.start / 1000,
-    c.end / 1000,
-  ]);
+  for (const { start, end } of said.length > cues.length / 2 ? said : cues) {
+    if (last && start - before < SAME) last[1] = Math.max(last[1], end / 1000);
+    else {
+      if (last) last[1] = Math.min(last[1], start / 1000);
+      last = [start / 1000, end / 1000];
+      lines.push(last);
+    }
+    before = start;
+  }
+  return lines;
 }
 
 /** `0:00:01.50` in ASS, `00:00:01,500` in SRT, and without the hours in WebVTT. */

@@ -22,7 +22,7 @@ export interface Heard {
 export interface Placed {
   rate: number;
   parts: Array<{ from: number; shift: number }>;
-  /** The chance that a line is right, to 0.3 s: the mean over the stretches. */
+  /** The chance that a line is right, to 0.3 s: the mean over those in the stretches. */
   sure: number;
   /** Stretches that say so by themselves. */
   agree: number;
@@ -48,7 +48,7 @@ export function place({ rate, parts }: Pick<Placed, 'rate' | 'parts'>, t: number
 /** Between two shifts that are looked at, in seconds. */
 const STEP = 0.1;
 /** How far a file is looked for, either way. */
-export const REACH = 300;
+const REACH = 300;
 const HALF = REACH / STEP;
 const SIZE = 2 * HALF + 1;
 /** Shifts closer than this are the same one. */
@@ -139,8 +139,12 @@ const endsIn = (h: Heard, k: number) => {
   return end <= h.to - 0.15 && (h.speech[k + 1]?.[0] ?? Number.POSITIVE_INFINITY) - end >= 0.6;
 };
 
-/** For every shift, how much likelier the stretch is there than at a shift taken at random. */
-function likelihood(h: Heard, lines: readonly Line[], rate: number): Float64Array {
+/**
+ * For every shift, how much likelier the stretch is there than at a shift taken at random. In a
+ * file of few lines most shifts have none in the stretch, which tells nothing: a shift that has
+ * one is then compared with the others that do. The same goes for a file that may be a `part`.
+ */
+function likelihood(h: Heard, lines: readonly Line[], rate: number, part: boolean): Float64Array {
   const { spoken, shown, ends } = WEIGHTS;
   const out = new Float64Array(SIZE);
   const add = (m: number, by: number) => {
@@ -150,6 +154,12 @@ function likelihood(h: Heard, lines: readonly Line[], rate: number): Float64Arra
   // in straight pieces. Only the bends are written down; two sums over them give the amount
   // for every shift at once.
   const bends = new Float64Array(SIZE + 1);
+  /** How many lines each shift has in the stretch: first the changes in that, then their sum. */
+  const within = new Int32Array(SIZE + 1);
+  const count = (from: number, by: number) => {
+    const m = Math.min(SIZE, Math.max(0, Math.ceil(from / STEP) + HALF));
+    within[m] = (within[m] as number) + by;
+  };
   let level = 0;
   let slope = 0;
   const bend = (shift: number, by: number) => {
@@ -177,6 +187,8 @@ function likelihood(h: Heard, lines: readonly Line[], rate: number): Float64Arra
     if (c1 < h.from - REACH) continue;
     if (c0 > h.to + REACH) break;
     overlap(all, c0, c1, shown * STEP);
+    count(h.from - c1, 1);
+    count(h.to - c0, -1);
     for (const [k, span] of h.speech.entries()) {
       overlap(span, c0, c1, spoken * STEP);
       if (startsIn(h, span)) {
@@ -196,15 +208,29 @@ function likelihood(h: Heard, lines: readonly Line[], rate: number): Float64Arra
     if (v > max) max = v;
     slope += bends[m] as number;
     level += slope;
+    if (m) within[m] = (within[m] as number) + (within[m - 1] as number);
   }
   let sum = 0;
+  let some = 0;
+  let n = 0;
   for (let m = 0; m < SIZE; m++) {
     const v = Math.exp((out[m] as number) - max);
     out[m] = v;
     sum += v;
+    if (within[m]) {
+      some += v;
+      n++;
+    }
   }
   const { odd } = MODEL;
-  for (let m = 0; m < SIZE; m++) out[m] = odd + ((1 - odd) * (out[m] as number) * SIZE) / sum;
+  // Thousands of lines at one time, and those shifts may be left with nothing.
+  // Before its first line and after its last any file has none, so those shifts do not count.
+  const start = Math.max(-REACH, h.from - rate * (lines[lines.length - 1]?.at[1] ?? 0));
+  const end = Math.min(REACH, h.to - rate * (lines[0]?.at[0] ?? 0));
+  const few = some > 0 && (part || n * STEP < (end - start) / 2);
+  const mean = few ? some / n : sum / SIZE;
+  for (let m = 0; m < SIZE; m++)
+    out[m] = few && !within[m] ? 1 : odd + ((1 - odd) * (out[m] as number)) / mean;
   return out;
 }
 
@@ -251,10 +277,11 @@ function backward(likely: readonly Float64Array[], ahead: Float64Array[]): Float
       back[m] = b * (e[m] as number);
       all += back[m] as number;
     }
-    const jump = (cut * all) / SIZE;
+    // Kept near 1: after a hundred stretches it would not fit in a number.
+    const stay = ((1 - cut) * SIZE) / all;
     for (let m = 0; m < SIZE; m++) {
       a[m] = (a[m] as number) / sum;
-      back[m] = (1 - cut) * (back[m] as number) + jump;
+      back[m] = stay * (back[m] as number) + cut;
     }
   }
   return ahead;
@@ -281,30 +308,36 @@ function around(a: Float64Array, shift: number): { mass: number; middle: number;
 export class Aligner {
   private readonly lines: Line[];
   private readonly heard: Array<{ h: Heard; likely: Float64Array[] }> = [];
+  /** The speeds that are still in question. */
+  private rates = RATES;
 
-  /** `lines` as the file has them. */
-  constructor(lines: readonly Span[]) {
+  /** `lines` as the file has them, which may be only a `part` of what is said. */
+  constructor(
+    lines: readonly Span[],
+    private readonly part = false,
+  ) {
     this.lines = linesOf(lines);
   }
 
   add(h: Heard): void {
     // Where nobody speaks nothing is told: lines are shown over songs and signs too.
     if (h.speech.reduce((s, [a, b]) => s + b - a, 0) < MODEL.quiet) return;
-    this.heard.push({ h, likely: RATES.map(([rate]) => likelihood(h, this.lines, rate)) });
+    const { lines, part, rates } = this;
+    this.heard.push({ h, likely: rates.map(([rate]) => likelihood(h, lines, rate, part)) });
     this.heard.sort((a, b) => a.h.from - b.h.from);
   }
 
   place(): Placed {
-    const { heard } = this;
-    const likely = RATES.map((_, r) => heard.map((x) => x.likely[r] as Float64Array));
+    const { heard, rates } = this;
+    const likely = rates.map((_, r) => heard.map((x) => x.likely[r] as Float64Array));
     const fits = likely.map(forward);
     const strange = Math.log(MODEL.strange);
-    const logs = fits.map((f, r) => f.log + Math.log(RATES[r]?.[1] as number));
+    const logs = fits.map((f, r) => f.log + Math.log(rates[r]?.[1] as number));
     const top = Math.max(...logs, strange);
     const total = [...logs, strange].reduce((s, l) => s + Math.exp(l - top), 0);
     const chance = logs.map((l) => Math.exp(l - top) / total);
     const best = logs.indexOf(Math.max(...logs));
-    const rate = RATES[best]?.[0] as number;
+    const rate = rates[best]?.[0] as number;
     // A speed that is out of the question has no say in where a stretch belongs.
     const shifts = fits.map(({ ahead }, r) =>
       r === best || (chance[r] as number) > 1e-3
@@ -322,21 +355,28 @@ export class Aligner {
       const { from, to } = (heard[k] as (typeof heard)[number]).h;
       const t = (from + to) / 2;
       let sum = 0;
-      for (const [r, [other]] of RATES.entries()) {
+      for (const [r, [other]] of rates.entries()) {
         const a = shifts[r]?.[k];
         if (a) sum += (chance[r] as number) * around(a, t - (other * (t - shift)) / rate).mass;
       }
       return sum;
     };
     let sure = 0;
+    let count = 0;
     for (const [k, middle] of found.entries()) {
+      const { from, to } = (heard[k] as (typeof heard)[number]).h;
+      const within = this.lines.filter(
+        ({ at: [a, b] }) => rate * b + middle > from && rate * a + middle < to,
+      ).length;
+      count += within;
       // Next to a cut, which side a stretch is on is a question of where the cut is.
       const sides = [middle];
       for (const near of [found[k - 1], found[k + 1]])
         if (near !== undefined && sides.every((x) => Math.abs(x - near) > 2 * NEAR))
           sides.push(near);
-      sure += sides.reduce((sum, x) => sum + mass(k, x), 0) / found.length;
+      sure += within * sides.reduce((sum, x) => sum + mass(k, x), 0);
     }
+    sure /= count || 1;
 
     // Only stretches that tell by themselves where they belong make a part; the rest follow.
     const tells = heard.map(
@@ -364,6 +404,10 @@ export class Aligner {
       parts.push({ from: last ? (last.to + c.from) / 2 : 0, shift: c.shift });
     }
     if (!parts.length) parts.push({ from: 0, shift: found[0] ?? 0 });
+    // A speed that is as far behind as this is not looked at again.
+    const left = (_: unknown, r: number) => (logs[r] as number) > (logs[best] as number) - 25;
+    this.rates = rates.filter(left);
+    for (const x of heard) x.likely = x.likely.filter(left);
     const p = { rate, parts, sure, agree: clear.length, strange: Math.exp(strange - top) / total };
     return { ...p, open: this.open(p, clear, cuts) };
   }

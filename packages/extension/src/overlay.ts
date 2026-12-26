@@ -116,7 +116,6 @@ export interface OverlayOptions {
   bar?: BarText | null;
   rtl?: boolean;
   dual: Dual;
-  onGone?: () => void;
   /** What the bar's buttons do; the content script owns the state. */
   actions?: {
     shift(deltaMs: number): void;
@@ -210,7 +209,8 @@ export class Overlay {
   private barUntil = 0;
   private overBar = false;
   private rect: DOMRect | null = null;
-  private readonly src: string;
+  /** The video that the subtitle is on, and the page it started on. */
+  private film = { src: '', duration: 0, page: '' };
   private style: Style;
   private offsetMs: number;
   private hidden: boolean;
@@ -298,8 +298,6 @@ export class Overlay {
       this.syncBar();
     }
     document.addEventListener('pointermove', this.moved, { capture: true, passive: true });
-    this.src = video.currentSrc;
-    video.addEventListener('emptied', this.emptied);
     this.tick();
   }
 
@@ -368,6 +366,7 @@ export class Overlay {
 
   /** The text on screen now, top to bottom, for tests. */
   text(): string {
+    if (!this.host.isConnected) return '';
     return this.order()
       .filter((b) => !b.el.hidden && !b.held)
       .map((b) => b.el.textContent ?? '')
@@ -381,7 +380,6 @@ export class Overlay {
 
   destroy(): void {
     cancelAnimationFrame(this.raf);
-    this.video.removeEventListener('emptied', this.emptied);
     document.removeEventListener('pointermove', this.moved, { capture: true });
     this.host.remove();
     if (this.track) {
@@ -423,18 +421,35 @@ export class Overlay {
     }
   }
 
-  /** A new source in the same element (the next video on a page that reuses it). */
-  private readonly emptied = () => {
-    if (this.src && this.video.currentSrc !== this.src) this.o.onGone?.();
-  };
+  /**
+   * Is its video still in the element? A page may put an ad or the next one there. After an ad,
+   * or in another quality, the film itself has a new address, and is known by its length. What
+   * is too short for the lines is an ad that came first: the subtitle is for what follows it.
+   */
+  here(): boolean {
+    const { film, cues } = this;
+    const { currentSrc: src, duration } = this.video;
+    const page = location.pathname + location.search;
+    const here =
+      src === film.src ||
+      film.duration * 1000 <= (cues[cues.length >> 1]?.start ?? 0) ||
+      (page === film.page && Math.abs(duration - film.duration) < 0.5);
+    // Without a length it is between two videos, and may still have the address of the first.
+    if (here && duration) {
+      this.film = { src, duration, page: src === film.src ? film.page : page };
+    }
+    return here;
+  }
 
   private readonly tick = () => {
     this.raf = requestAnimationFrame(this.tick);
     const fs = fullscreenElement();
-    const native = fs === this.video;
+    const here = this.here();
+    const native = here && fs === this.video;
     this.syncTrack(native);
     const rect = this.video.getBoundingClientRect();
     const visible =
+      here &&
       !native &&
       this.video.isConnected &&
       rect.width > 1 &&

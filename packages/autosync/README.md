@@ -30,6 +30,10 @@ seconds about there do as well. What was heard is kept as long as the element pl
 film, and so are the lines of a file that was put in time: the next file is compared with
 those. Files that are compared at the same time share the two workers and what they hear.
 
+**Lines** (`src/file.ts`). Noises, songs and signs are left out when enough is spoken. One
+line is on at a time: typeset files draw a sign or a song as hundreds of cues, so what starts
+within a second of the cue before is the same line, and a line ends where the next begins.
+
 **Comparing** (`src/align.ts`). For each stretch, every shift up to five minutes either way
 and seven speeds, it works out how much likelier the speech heard there is if the file belongs
 at that shift. Three signs count: speech while a line is on, speech that starts where a line
@@ -37,7 +41,9 @@ starts after a pause, and a pause that starts where a line ends. The stretches a
 as one chain in which the shift lasts, or changes with a small chance. What comes out is a
 probability for each answer, and one for "no shift fits", which is what a file of another film
 gets. One stretch is right less than half of the time by itself, so nothing is done before
-several agree.
+several agree. A file of few lines has none in the stretch at most shifts. That tells nothing
+about those, and the shifts that have one are compared with each other, or signs and songs
+would fit any film.
 
 **Where to listen** (`src/plan.ts`, `src/search.ts`). First near both ends of the film, at
 lines that start after a pause, since those tell most. When both ends have the same shift
@@ -52,20 +58,36 @@ what the last one said:
 After 20 stretches it is moved when that is 95% sure, and otherwise left alone. Working it
 out takes the page 10 to 60 ms in all on a desktop computer, in pieces of 2 to 10 ms.
 
-**A reference** is compared the same way, with its lines in place of the speech. That needs no
-sound, so 30 s stretches are taken all over the film, and cuts are found far better.
+**Two files** (`src/beside.ts`). A reference, or a file that was moved before, is compared the
+same way, with its lines in place of the speech. That needs no sound, so all of the film can
+be looked at, in pieces of 30 s. They are longer for a file of few lines, for four of them to
+fit in, and a short video has at least six. First come five from one end to the other, which
+tell the speed, then the ones half way between, until 65 were compared or there are no more: a
+part of the file that is off by itself is seen that way. Once it is sure, only a cut is looked
+at more closely. Of two files the one with less than half as many lines is looked for in the
+other, whichever is on time. The [browser extension](../extension/README.md) has only this
+part, as `@subtitledb/autosync/beside`, to show two subtitles at once.
 
 ## What it cannot do
 
-- Two cuts close together, or a cut in talk without pauses. Of 99 files with a cut 14 were not
-  right afterwards: 8 were left as they came, 6 are right for a part of the film.
+- Two cuts close together, or a cut in talk without pauses. Of 99 files with a cut 13 were not
+  right afterwards: 7 were left as they came, 6 are right for a part of the film.
 - The exact place of a cut. Of a thousand lines about 5 beside it are off, or taken out though
-  somebody says them, and 20 in one file out of ten.
+  somebody says them, and 20 or more in one file out of five.
 - A film with little speech, or a file that says little of what is spoken, ends as `unsure`.
+  Of files with 6 to 35 lines that were off, one in four was moved to its place.
 - A file at 1.001 times the speed (23.976 against 24) on a short episode: the ends differ by
   about a second, which is little to go by.
 - A live stream has no end to compare with, and answers `failed`.
 - A film under DRM cannot be read, nor can sound in a format SubBot does not read.
+
+## In C#
+
+The Jellyfin plugin has `align.ts`, `plan.ts` and `search.ts` in
+[C#](../../plugins/dotnet/README.md#synced-track-jellyfin), for a server that syncs without a
+page. A change to them goes into both: `plugins/shared/sync-cases.json` has the answers that
+the tests of both have to get. It has no `beside.ts`: for all of a track inside a video it
+would have to read the whole video, so it searches a track in stretches, as it does the sound.
 
 ## How it was measured
 

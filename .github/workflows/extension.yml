@@ -8,6 +8,7 @@ on:
     paths:
       - packages/extension/**
       - packages/core/src/**
+      - packages/autosync/src/**
       - packages/subbot/src/**
       - packages/subbot/wasm/dist/**
       - .github/workflows/extension.yml
@@ -15,6 +16,7 @@ on:
     paths:
       - packages/extension/**
       - packages/core/src/**
+      - packages/autosync/src/**
       - packages/subbot/src/**
       - packages/subbot/wasm/dist/**
       - .github/workflows/extension.yml

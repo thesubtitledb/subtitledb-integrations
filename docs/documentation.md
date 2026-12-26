@@ -287,15 +287,15 @@ interface SyncResult {
 - Shaka's menu lists a moved file again for each move; the last is right. THEOplayer shows the file only after it is compared.
 
 Tested on 613 files. Right means 9 lines in 10 are within half a second. Of 98 files for
-another film, 3 were moved, and none with a `reference`.
+another film, 2 were moved, and none with a `reference`.
 
 | The file                         | Right before | Right after | Sure but wrong |
 | -------------------------------- | ------------ | ----------- | -------------- |
 | as found                         | 93%          | 96%         | 0%             |
-| seconds or minutes off           | 0%           | 98%         | 1%             |
-| at another speed                 | 0%           | 99%         | 0%             |
-| with a scene cut or added        | 0%           | 88%         | 7%             |
-| any of these, with a `reference` | 40%          | 97%         | 1%             |
+| seconds or minutes off           | 0%           | 97%         | 1%             |
+| at another speed                 | 0%           | 98%         | 1%             |
+| with a scene cut or added        | 0%           | 87%         | 10%            |
+| any of these, with a `reference` | 40%          | 98%         | 1%             |
 
 Cost: 0.9 MB on first use, then 40 to 70 s of the film's sound (about 200 s with a cut),
 and up to 250 MB of memory while it runs. On 10 Mbit/s it takes 2 to 5 s when the sound is

@@ -8,6 +8,7 @@ const src = (p: string) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 export default defineConfig({
   resolve: {
     alias: [
+      { find: '@subtitledb/autosync/beside', replacement: src('autosync/src/beside.ts') },
       { find: '@subtitledb/subbot', replacement: src('subbot/src/index.ts') },
       { find: '@subtitledb/core', replacement: src('core/src/index.ts') },
     ],

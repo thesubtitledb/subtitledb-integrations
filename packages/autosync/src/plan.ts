@@ -56,7 +56,9 @@ export class Plan {
   pick([from, to]: Span, taken: readonly Span[]): number | null {
     const { starts, shown, length, step } = this;
     const wide = length / BIN;
-    let best: number | null = null;
+    // The best stretch, and the last of those right after it that tell as much.
+    let best = -1;
+    let same = -1;
     let most = 0;
     const last = Math.min(Math.floor(to / BIN), starts.length - 1) - wide;
     for (let i = Math.ceil(Math.max(0, from / BIN) / step) * step; i <= last; i += step) {
@@ -67,12 +69,14 @@ export class Plan {
         (starts[i + wide] as number) -
         (starts[i + 1] as number) +
         4 * Math.min(share, Math.max(0, 1 - share));
-      if (v > most) {
+      if (v > most + 1e-6) {
         most = v;
-        best = t;
-      }
+        best = i;
+        same = i;
+      } else if (v > most - 1e-6 && i === same + step) same = i;
     }
-    return best;
+    // A line by itself is taken in the middle: it may be early as well as late.
+    return best < 0 ? null : (best + Math.floor((same - best) / 2 / step) * step) * BIN;
   }
 
   /** The `n`th stretch of the film: near its place, where the lines tell most. */
