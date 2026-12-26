@@ -1199,7 +1199,7 @@ export class Subbot {
     // The one before is among the last of as many as there are workers.
     if (!this.doubt) this.doubted.splice(0, this.doubted.length - this.pool.length);
     const beside = itself && this.turns;
-    const slow = beside && !this.alone(quality);
+    const slow = beside && !this.able && !this.alone(quality);
     // Until then the small one does what this one is lost in, for a viewer may be near, and what
     // that one sees next. It stays where it would have to be downloaded again.
     const t = this.media.currentTime;
@@ -1325,12 +1325,11 @@ export class Subbot {
       if (this.front === 'quality') return true;
       // A silent opening is covered before the small model is in, which goes first.
       if (!this.live?.up || !this.hasLead()) return false;
-      const next = this.pick('live');
-      // The small one goes first over what the English model gave up. Two are less likely to miss
-      // another language there than one, and this one is told what that hears.
-      if (next && this.left.some(([a, b]) => next.t0 < b && next.t1 > a)) return false;
+      // So does what the English model gave up. Two are less likely to miss another language there
+      // than one, and the bigger one is told what the small one heard.
+      if (!this.left.every(([a, b]) => finished(this.covered, b, a))) return false;
       const known = this.rate && this.spoken() !== 'auto';
-      return known || !(this.inflight.length || next);
+      return known || !(this.inflight.length || this.pick('live'));
     };
     while (this.models.quality && !this.stopped && !this.complete()) {
       if (!ahead()) {

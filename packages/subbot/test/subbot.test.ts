@@ -869,13 +869,25 @@ describe('the whole file', () => {
       vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
       // By the English one's time the next one takes 270, and by the small one's 330. That is in
       // late, and does what was given up after the change.
-      const msPerSec = { [tiny]: 160, parakeet: 172, [base]: 330 };
-      const loadMs = { ...film.loadMs, [tiny]: 6000 };
-      const lang = (t: number) => (t > 200 && t < 290 ? 'es' : 'en');
-      const suffix = { parakeet: ' better', [base]: ' better' };
-      const { run } = start({ ...film, lang, msPerSec, loadMs, suffix }, { quality: 'balanced' });
+      const msPerSec = {
+        [tiny]: 160,
+        get parakeet() {
+          // Slower once it is back, when that takes 310.
+          return log.models.includes(base) ? 198 : 172;
+        },
+        [base]: 330,
+      };
+      const fake: FakeOptions = {
+        truth: lines(1200),
+        duration: 1200,
+        lang: (t) => ((t > 200 && t < 290) || (t > 700 && t < 900) ? 'es' : 'en'),
+        msPerSec,
+        loadMs: { ...film.loadMs, [tiny]: 6000 },
+        suffix: { parakeet: ' better', [base]: ' better' },
+      };
+      const { run, log } = start(fake, { quality: 'balanced' });
       const { text } = await settle(run);
-      expect(text.match(/ better/g)?.length).toBeGreaterThan(190);
+      expect(text.match(/ better/g)?.length).toBeGreaterThan(590);
     });
 
     it('has the small one leave again after a look further on', async () => {
@@ -1151,6 +1163,20 @@ describe('the whole file', () => {
       expect(small.filter((w) => w.t0 > 230 && w.t0 < 580).length).toBeLessThan(3);
     },
   );
+
+  it('has it finish that where the next model is on this device, and in at once', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+    const lang = (t: number) => (t > 154 && t < 254 ? 'es' : 'en');
+    const odds = (t: number, model: string) =>
+      model !== 'tiny-q8_0' && t > 149 && t < 254 ? 1 : 30;
+    const bad = (model: string, t0: number) =>
+      model === 'parakeet' && t0 > 125 && t0 < 154 && 'lost';
+    const msPerSec = { 'tiny-q8_0': 120, parakeet: 160, 'base-q8_0': 250 };
+    const loadMs = { 'tiny-q8_0': 500, parakeet: 1000, 'base-q8_0': 700 };
+    const fake = { truth: lines(900), duration: 900, lang, odds, bad, msPerSec, loadMs };
+    const { run } = start(fake, { quality: 'balanced' }, 600);
+    expect((await settle(run)).text).not.toContain(' in ');
+  });
 
   it('does not wait for the small model where that fails', async () => {
     vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
