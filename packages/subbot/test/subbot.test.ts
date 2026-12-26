@@ -863,6 +863,8 @@ describe('the whole file', () => {
       const { run, log } = start({ ...film, lang, msPerSec }, { quality: 'balanced' });
       await settle(run);
       expect(log.models).toEqual([tiny, parakeet, tiny, base]);
+      // After 45 seconds, and not the two minutes of a slow one.
+      expect(log.windows.filter((w) => w.model === parakeet).at(-1)?.t0).toBeLessThan(170);
     });
 
     it('does not think again whether this device is quick enough once it has changed models', async () => {
