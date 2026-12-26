@@ -199,6 +199,10 @@ test('suggestions lead to a show, its seasons and an episode', async ({ open }) 
 
   await expect(popup.locator('#hero')).toBeVisible({ timeout: 20_000 });
   await expect(popup.locator('#match b')).toContainText('Breaking Bad');
+  await expect(popup.locator('#site')).toHaveAttribute(
+    'href',
+    'https://thesubtitledb.org/search?q=tt0903747',
+  );
   await expect(popup.locator('#rstate')).toHaveText('Pick an episode.');
   // Nothing left from the search before: no count, no list.
   await expect(popup.locator('#rcount')).toHaveText('');
