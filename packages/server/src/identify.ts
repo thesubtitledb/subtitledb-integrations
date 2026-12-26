@@ -12,7 +12,8 @@ const FEW = 12;
 /** The most of a film that is listened to, in seconds. */
 const OPENING = 900;
 
-const NOTHING = {
+const NOTHING: Identified = {
+  status: 'unknown',
   imdbId: null,
   tmdbId: null,
   title: null,
@@ -102,8 +103,7 @@ export async function nameOf(
 
   const answer = (found: boolean): Identified => ({
     ...NOTHING,
-    ...(found ? likely?.found : {}),
-    status: found ? 'found' : 'unknown',
+    ...(found ? { status: 'found', ...likely?.found } : {}),
     lang: writer.lang,
     heard: Math.round(heard),
   });

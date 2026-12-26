@@ -43,10 +43,10 @@ it('says how it is used, and why it failed', async () => {
   const { stdout } = await cli('--help');
   expect(stdout).toMatch(/subtitledb sync <film> <subtitle>/);
   await expect(cli('sync', 'film.mkv')).rejects.toMatchObject({ code: 2 });
-  const failed = cli('transcribe', join(dir, 'nowhere.mkv'), '--model', 'huge');
-  await expect(failed).rejects.toMatchObject({
+  // The name of a file, and no address of a kind that ffmpeg does not know.
+  await expect(cli('identify', 'Alien: Romulus.mkv')).rejects.toMatchObject({
     code: 1,
-    stderr: expect.stringMatching(/^subtitledb: /),
+    stderr: expect.stringMatching(/^subtitledb: .*No such file/),
   });
 });
 

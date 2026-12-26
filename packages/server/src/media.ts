@@ -65,8 +65,12 @@ interface Probed {
 const ASKED =
   'stream=index,channels:stream_tags=language,title:stream_disposition=default,comment,visual_impaired:format=duration';
 
+/** ffmpeg takes what is before a colon for a protocol, in the name of a file too. */
+const named = (media: string) => (/^[a-z][\w+.-]*:\/\//i.test(media) ? media : `file:${media}`);
+
 /** Looks at a film, and picks the soundtrack in `language`, or else its default one. */
-export async function open(source: string, language?: string, signal?: AbortSignal): Promise<Film> {
+export async function open(media: string, language?: string, signal?: AbortSignal): Promise<Film> {
+  const source = named(media);
   const args = ['-select_streams', 'a', '-show_entries', ASKED, '-of', 'json', '-i', source];
   const probed: Probed = JSON.parse(String(await all(run('ffprobe', args, signal))));
   const { streams = [], format } = probed;
@@ -78,7 +82,7 @@ export async function open(source: string, language?: string, signal?: AbortSign
   const sound =
     (language && pickSound(plain, { lang: language }, ({ tags }) => ({ lang: tags?.language }))) ||
     (plain.find((s) => s.disposition?.default) ?? plain[0] ?? streams[0]);
-  if (!sound) throw new Error(`${source} has no sound`);
+  if (!sound) throw new Error(`${media} has no sound`);
   return {
     source,
     duration: Number(format?.duration) || 0,
