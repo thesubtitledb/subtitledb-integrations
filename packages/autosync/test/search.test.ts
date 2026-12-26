@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type Heard, type Placed, place, type Span } from '../src/align.js';
 import { LIMITS, search } from '../src/search.js';
 import { film, linesFor, sound } from './film.js';
+import short from './short-film.json' with { type: 'json' };
 
 const { speech, duration } = film(60);
 const lines = linesFor(speech);
@@ -51,6 +52,19 @@ describe('where a file belongs on the film', () => {
     const silent = await search(lines, sound([], duration));
     expect(silent.sure).toBeLessThan(LIMITS.sure);
     expect(silent.strange).toBeLessThan(LIMITS.sure);
+  });
+
+  // Where speech was heard in a real film of 11 minutes, with long scenes without a word.
+  it('is as sure of a short film', async () => {
+    let right = 0;
+    for (let k = 0; k < 40; k++) {
+      const by = (k - 19.5) / 2;
+      const given = short.lines.map(([a = 0, b = 0]): Span => [a - by, b - by]);
+      const p = await search(given, sound(short.speech as Span[], short.duration));
+      const at = place(p, 200 - by) ?? 0;
+      if (p.sure > LIMITS.enough && p.parts.length === 1 && Math.abs(at - 200) < 0.3) right++;
+    }
+    expect(right).toBeGreaterThan(36);
   });
 
   it('does not take luck for a match in a file of a few lines', async () => {
