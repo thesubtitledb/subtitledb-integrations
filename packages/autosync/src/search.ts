@@ -103,9 +103,21 @@ const alike = (a: Placed, b: Placed) =>
   b.parts.length === 1 &&
   Math.abs((a.parts[0]?.shift ?? 0) - (b.parts[0]?.shift ?? 0)) < 0.15;
 
+type Where = Pick<Placed, 'rate' | 'parts'>;
+
+/**
+ * A line where `p` puts it on the film. Null in a scene that this film does not have, or when
+ * it is over before the film starts.
+ */
+export function put(p: Where, [start, end]: Span): Span | null {
+  const at = place(p, start);
+  const over = (at ?? 0) + p.rate * (end - start);
+  return at !== null && over > 0 ? [at, over] : null;
+}
+
 /** The lines where `p` puts them on the film. */
-export const moved = (lines: readonly Span[], p: Pick<Placed, 'rate' | 'parts'>): Span[] =>
-  lines.flatMap(([a, b]): Span[] => {
-    const at = place(p, a);
-    return at === null ? [] : [[at, at + p.rate * (b - a)]];
+export const moved = (lines: readonly Span[], p: Where): Span[] =>
+  lines.flatMap((line) => {
+    const at = put(p, line);
+    return at ? [at] : [];
   });

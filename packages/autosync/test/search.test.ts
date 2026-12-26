@@ -69,6 +69,22 @@ describe('where a file belongs on the film', () => {
     expect(silent.strange).toBeLessThan(LIMITS.sure);
   });
 
+  it('does not take luck for a match in a file of a few lines', async () => {
+    let wrong = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const signs = linesFor(film(60, seed + 10).speech).filter((_, i) => i % (20 + seed) === 0);
+      if ((await search(signs, sound(speech, duration))).sure > LIMITS.enough) wrong++;
+    }
+    expect(wrong).toBeLessThan(2);
+    // And finds the place of one that belongs to the film, whether it is early or late.
+    for (const by of [-9, 9]) {
+      const some = lines.filter((_, i) => i % 25 === 0);
+      const given = some.map(([a, b]): Span => [a + by, b + by]);
+      const p = await search(given, sound(speech, duration), undefined, { ...LIMITS, length: 30 });
+      expect(off(p, given, some)).toBeLessThan(0.3);
+    }
+  });
+
   it('gives the place early, once, and looks for cuts after that', async () => {
     const s = sound(speech, duration);
     const given = file((t) => t - 4.2);

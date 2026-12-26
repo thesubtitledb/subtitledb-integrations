@@ -1,5 +1,12 @@
 /** A subtitle file as a page has it: what in it is spoken, and its lines at other times. */
-import { ConvertError, decodeBytes, parseVtt, type SubtitleFile, toVtt } from '@subtitledb/core';
+import {
+  ConvertError,
+  type Cue,
+  decodeBytes,
+  parseVtt,
+  type SubtitleFile,
+  toVtt,
+} from '@subtitledb/core';
 import type { Span } from './align.js';
 
 export interface FileText {
@@ -49,15 +56,17 @@ const LONG = 30_000;
 /** Start and end of the lines somebody speaks, in seconds of the file and in order. */
 export function linesOf({ text, format }: FileText): Span[] {
   if (!format) throw new ConvertError('this is not an srt, vtt, ass or ssa file');
-  const cues = parseVtt(toVtt(text, format))
+  return spoken(parseVtt(toVtt(text, format)));
+}
+
+/** The same from a file that was read already. */
+export function spoken(file: readonly Cue[]): Span[] {
+  const cues = file
     .filter((c) => c.end > c.start && c.end - c.start < LONG)
     .sort((a, b) => a.start - b.start);
-  const spoken = cues.filter((c) => /[^\s-]/.test(c.text.replace(/\s+/g, ' ').replace(NOISE, '')));
+  const said = cues.filter((c) => /[^\s-]/.test(c.text.replace(/\s+/g, ' ').replace(NOISE, '')));
   // Mostly noises: a film like that is told by them.
-  return (spoken.length > cues.length / 2 ? spoken : cues).map((c) => [
-    c.start / 1000,
-    c.end / 1000,
-  ]);
+  return (said.length > cues.length / 2 ? said : cues).map((c) => [c.start / 1000, c.end / 1000]);
 }
 
 /** `0:00:01.50` in ASS, `00:00:01,500` in SRT, and without the hours in WebVTT. */

@@ -48,7 +48,7 @@ export function place({ rate, parts }: Pick<Placed, 'rate' | 'parts'>, t: number
 /** Between two shifts that are looked at, in seconds. */
 const STEP = 0.1;
 /** How far a file is looked for, either way. */
-export const REACH = 300;
+const REACH = 300;
 const HALF = REACH / STEP;
 const SIZE = 2 * HALF + 1;
 /** Shifts closer than this are the same one. */
@@ -139,7 +139,12 @@ const endsIn = (h: Heard, k: number) => {
   return end <= h.to - 0.15 && (h.speech[k + 1]?.[0] ?? Number.POSITIVE_INFINITY) - end >= 0.6;
 };
 
-/** For every shift, how much likelier the stretch is there than at a shift taken at random. */
+/**
+ * For every shift, how much likelier the stretch is there than at a shift taken at random. It
+ * was taken where the file has lines, so in a file of few lines the small shifts have one in the
+ * stretch and most others none. That must not speak for the small ones each time: a shift that
+ * has a line there is then compared with the others that do.
+ */
 function likelihood(h: Heard, lines: readonly Line[], rate: number): Float64Array {
   const { spoken, shown, ends } = WEIGHTS;
   const out = new Float64Array(SIZE);
@@ -150,6 +155,12 @@ function likelihood(h: Heard, lines: readonly Line[], rate: number): Float64Arra
   // in straight pieces. Only the bends are written down; two sums over them give the amount
   // for every shift at once.
   const bends = new Float64Array(SIZE + 1);
+  /** How many lines each shift has in the stretch: first the changes in that, then their sum. */
+  const within = new Int32Array(SIZE + 1);
+  const count = (from: number, by: number) => {
+    const m = Math.min(SIZE, Math.max(0, Math.ceil(from / STEP) + HALF));
+    within[m] = (within[m] as number) + by;
+  };
   let level = 0;
   let slope = 0;
   const bend = (shift: number, by: number) => {
@@ -177,6 +188,8 @@ function likelihood(h: Heard, lines: readonly Line[], rate: number): Float64Arra
     if (c1 < h.from - REACH) continue;
     if (c0 > h.to + REACH) break;
     overlap(all, c0, c1, shown * STEP);
+    count(h.from - c1, 1);
+    count(h.to - c0, -1);
     for (const [k, span] of h.speech.entries()) {
       overlap(span, c0, c1, spoken * STEP);
       if (startsIn(h, span)) {
@@ -196,15 +209,26 @@ function likelihood(h: Heard, lines: readonly Line[], rate: number): Float64Arra
     if (v > max) max = v;
     slope += bends[m] as number;
     level += slope;
+    if (m) within[m] = (within[m] as number) + (within[m - 1] as number);
   }
   let sum = 0;
+  let some = 0;
+  let n = 0;
   for (let m = 0; m < SIZE; m++) {
     const v = Math.exp((out[m] as number) - max);
     out[m] = v;
     sum += v;
+    if (within[m]) {
+      some += v;
+      n++;
+    }
   }
   const { odd } = MODEL;
-  for (let m = 0; m < SIZE; m++) out[m] = odd + ((1 - odd) * (out[m] as number) * SIZE) / sum;
+  const few = n < SIZE / 2;
+  for (let m = 0; m < SIZE; m++) {
+    const mean = few && within[m] ? some / n : sum / SIZE;
+    out[m] = odd + ((1 - odd) * (out[m] as number)) / mean;
+  }
   return out;
 }
 

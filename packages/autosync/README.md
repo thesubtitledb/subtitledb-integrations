@@ -37,7 +37,8 @@ starts after a pause, and a pause that starts where a line ends. The stretches a
 as one chain in which the shift lasts, or changes with a small chance. What comes out is a
 probability for each answer, and one for "no shift fits", which is what a file of another film
 gets. One stretch is right less than half of the time by itself, so nothing is done before
-several agree.
+several agree. A file of few lines has none in the stretch at most shifts; there the shifts that
+have one are compared with each other, or signs and songs would fit any film.
 
 **Where to listen** (`src/plan.ts`, `src/search.ts`). First near both ends of the film, at
 lines that start after a pause, since those tell most. When both ends have the same shift
@@ -52,16 +53,20 @@ what the last one said:
 After 20 stretches it is moved when that is 95% sure, and otherwise left alone. Working it
 out takes the page 10 to 60 ms in all on a desktop computer, in pieces of 2 to 10 ms.
 
-**A reference** is compared the same way, with its lines in place of the speech. That needs no
-sound, so 30 s stretches are taken all over the film, and cuts are found far better.
+**Two files** (`src/beside.ts`). A reference, or a file that was moved before, is compared the
+same way, with its lines in place of the speech. That needs no sound, so 30 s stretches are
+taken all over the film, and cuts are found far better. They are up to a minute long for a
+file of few lines, and a short video is cut into six. The [browser extension](../extension/README.md)
+has only this part, as `@subtitledb/autosync/beside`, to show two subtitles at once.
 
 ## What it cannot do
 
 - Two cuts close together, or a cut in talk without pauses. Of 99 files with a cut 14 were not
-  right afterwards: 8 were left as they came, 6 are right for a part of the film.
+  right afterwards: 7 were left as they came, 7 are right for a part of the film.
 - The exact place of a cut. Of a thousand lines about 5 beside it are off, or taken out though
-  somebody says them, and 20 in one file out of ten.
+  somebody says them, and 20 or more in one file out of five.
 - A film with little speech, or a file that says little of what is spoken, ends as `unsure`.
+  Of files with 6 to 35 lines that were off, one in five was moved to its place.
 - A file at 1.001 times the speed (23.976 against 24) on a short episode: the ends differ by
   about a second, which is little to go by.
 - A live stream has no end to compare with, and answers `failed`.
