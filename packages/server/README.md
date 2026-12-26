@@ -72,7 +72,8 @@ npx @subtitledb/server identify video.mkv --model base
 npx @subtitledb/server transcribe film.mkv --model small -o film.srt
 ```
 
-It ends with 0 when it worked. Without `-o` the subtitle is printed.
+It ends with 0 when it worked, 1 when it did not, and 2 when it was called wrongly. Without `-o` the
+subtitle is printed.
 
 ## Options
 

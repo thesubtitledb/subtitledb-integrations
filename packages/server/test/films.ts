@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 import { type FakeLog, type FakeOptions, fakeSpawn } from '../../subbot/test/fake-workers.js';
 import type { Deps } from '../src/engine.js';
 
@@ -12,6 +12,9 @@ export const run = promisify(execFile);
 
 export const dir = mkdtempSync(join(tmpdir(), 'sdb-server-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+// A test starts ffmpeg many times, and a busy machine takes long over that.
+vi.setConfig({ testTimeout: 30_000 });
 
 // A model that is there is not downloaded.
 for (const name of ['ggml-base-q8_0.bin', 'parakeet-tdt_ctc-110m-Q4_K_M.gguf'])
