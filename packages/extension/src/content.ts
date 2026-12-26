@@ -244,6 +244,8 @@ function create(): ContentApi {
         JSON.stringify(loaded.hint) === JSON.stringify(req.hint);
       const kept =
         loaded?.vid === req.vid && second?.language !== req.language && same ? second : null;
+      const was = kept && loaded?.second;
+      const wasTimed = timed;
       clear();
       cues = req.cues;
       loaded = {
@@ -278,6 +280,12 @@ function create(): ContentApi {
             : { repeat: () => overlay?.repeat() }),
         },
       });
+      // It stays on screen as it was until it is compared with the new first one.
+      if (was) {
+        loaded.second = was;
+        timed = wasTimed;
+        syncSecond();
+      }
       return kept ? loadSecond(kept) : state();
     },
 
