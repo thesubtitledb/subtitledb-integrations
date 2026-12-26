@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Span = (double From, double To);
 
 namespace SubtitleDb.Core.Sync
 {
@@ -34,17 +35,20 @@ namespace SubtitleDb.Core.Sync
     {
         public double Duration { get; set; }
 
+        /// <summary>The first time in the file, which players show as 0.</summary>
+        public double Start { get; set; }
+
         public IReadOnlyList<ProbeStream> Streams { get; set; } = Array.Empty<ProbeStream>();
     }
 
     /// <summary>
     /// The host's own ffmpeg and ffprobe, which every media server ships. Only what the
-    /// sync needs: the streams, a stretch of one audio stream as 16 kHz mono, and a
-    /// text subtitle stream as SRT.
+    /// sync needs: the streams, a stretch of one audio stream as 16 kHz mono, and when the
+    /// lines of a text subtitle stream are shown.
     /// </summary>
     public sealed class Ffmpeg
     {
-        /// <summary>Subtitle codecs that are text, so ffmpeg can write them as SRT.</summary>
+        /// <summary>Subtitle codecs that are text: one packet for each line, with its time.</summary>
         public static readonly string[] TextCodecs = { "subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text" };
 
         private readonly string _ffmpeg;
@@ -61,6 +65,7 @@ namespace SubtitleDb.Core.Sync
             var json = await RunAsync(
                 _ffprobe,
                 new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", video },
+                BytesAsync,
                 cancellationToken).ConfigureAwait(false);
             return ParseProbe(json);
         }
@@ -70,11 +75,10 @@ namespace SubtitleDb.Core.Sync
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             var info = new MediaInfo();
-            if (root.TryGetProperty("format", out var format)
-                && format.TryGetProperty("duration", out var d)
-                && double.TryParse(d.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var duration))
+            if (root.TryGetProperty("format", out var format))
             {
-                info.Duration = duration;
+                info.Duration = Seconds(Str(format, "duration")) ?? 0;
+                info.Start = Seconds(Str(format, "start_time")) ?? 0;
             }
 
             var streams = new List<ProbeStream>();
@@ -115,6 +119,7 @@ namespace SubtitleDb.Core.Sync
         /// <paramref name="seconds"/> of audio from <paramref name="start"/>, 16 kHz mono.
         /// From 5 channels up only the centre one, where films put the dialogue: mixed
         /// down with music and effects, Silero found a third of the speech on the bench.
+        /// Where the stream has no sound there is silence: it may begin after the picture.
         /// </summary>
         public async Task<float[]> AudioAsync(string video, ProbeStream stream, double start, double seconds, CancellationToken cancellationToken)
         {
@@ -126,18 +131,18 @@ namespace SubtitleDb.Core.Sync
                 "-i", video,
                 "-map", "0:" + stream.Index.ToString(CultureInfo.InvariantCulture),
             }
-            .Concat(centre ? new[] { "-af", "pan=mono|c0=FC" } : Array.Empty<string>())
-            .Concat(new[] { "-ac", "1", "-ar", "16000", "-f", "s16le", "-" });
+            .Concat(new[] { "-af", (centre ? "pan=mono|c0=FC," : string.Empty) + "aresample=16000:async=1:first_pts=0" })
+            .Concat(new[] { "-ac", "1", "-f", "s16le", "-" });
 
             byte[] pcm;
             try
             {
-                pcm = await RunAsync(_ffmpeg, Args(stream.Channels >= 5), cancellationToken).ConfigureAwait(false);
+                pcm = await RunAsync(_ffmpeg, Args(stream.Channels >= 5), BytesAsync, cancellationToken).ConfigureAwait(false);
             }
             catch (IOException) when (stream.Channels >= 5)
             {
                 // A layout with no centre channel; the plain mix will do.
-                pcm = await RunAsync(_ffmpeg, Args(false), cancellationToken).ConfigureAwait(false);
+                pcm = await RunAsync(_ffmpeg, Args(false), BytesAsync, cancellationToken).ConfigureAwait(false);
             }
 
             var o = new float[pcm.Length / 2];
@@ -150,29 +155,42 @@ namespace SubtitleDb.Core.Sync
         }
 
         /// <summary>
-        /// The start of a text subtitle stream as SRT: its first <paramref name="cues"/> cues,
-        /// from at most the first <paramref name="seconds"/> of the video. Reading stops
-        /// there, so a large file costs no more than a small one.
+        /// When lines of a text subtitle stream are shown in these stretches of the video. Only
+        /// the stretches are read, and all by one ffprobe: it lists the packets of every stream,
+        /// so it stops at the end of a stretch even when this one has no line for an hour.
         /// </summary>
-        public async Task<string> SubtitleAsync(string video, ProbeStream stream, int cues, double seconds, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<Heard>> LinesAsync(string video, MediaInfo info, ProbeStream stream, IReadOnlyList<Span> stretches, CancellationToken cancellationToken)
         {
-            var srt = await RunAsync(
-                _ffmpeg,
+            // A line may have begun some seconds before the stretch, and a packet may come late.
+            string At(double t) => Math.Max(0, t + info.Start).ToString("0.###", CultureInfo.InvariantCulture);
+            var packets = await RunAsync(
+                _ffprobe,
                 new[]
                 {
-                    "-nostdin", "-v", "error", "-i", video, "-map", "0:" + stream.Index.ToString(CultureInfo.InvariantCulture),
-                    "-t", seconds.ToString("0.###", CultureInfo.InvariantCulture), "-flush_packets", "1", "-f", "srt", "-",
+                    "-v", "error", "-read_intervals", string.Join(",", stretches.Select(s => At(s.From - 5) + "%" + At(s.To + 1))),
+                    "-show_entries", "packet=stream_index,pts_time,duration_time,size", "-of", "csv=p=0", video,
                 },
-                cancellationToken,
-                output => Arrows(output) > cues).ConfigureAwait(false);
-            return Encoding.UTF8.GetString(srt);
+                output => RowsAsync(output, stream.Index.ToString(CultureInfo.InvariantCulture) + ","),
+                cancellationToken).ConfigureAwait(false);
+            var lines = packets
+                .Select(row => row.Split(','))
+
+                // In MP4 a packet of two bytes is the pause between two lines.
+                .Where(p => p.Length > 3 && !(stream.Codec == "mov_text" && p[3] == "2"))
+                .Select(p => (From: Seconds(p[1]) - info.Start, For: Seconds(p[2])))
+                .Where(l => l.From != null && l.For > 0)
+                .Select(l => (From: l.From!.Value, To: l.From.Value + l.For!.Value))
+                .Distinct()
+                .OrderBy(l => l.From)
+                .ToList();
+            return stretches.Select(s => new Heard(
+                s.From,
+                s.To,
+                lines.Where(l => l.To > s.From && l.From < s.To).Select(l => (Math.Max(l.From, s.From), Math.Min(l.To, s.To))).ToList())).ToList();
         }
 
-        /// <summary>
-        /// Runs a program and returns what it wrote; IOException when it fails. With
-        /// <paramref name="enough"/>, stops it as soon as that says the output is enough.
-        /// </summary>
-        internal static async Task<byte[]> RunAsync(string program, IEnumerable<string> args, CancellationToken cancellationToken, Func<MemoryStream, bool>? enough = null)
+        /// <summary>Runs a program and returns what <paramref name="read"/> made of its output; IOException when it fails.</summary>
+        private static async Task<T> RunAsync<T>(string program, IEnumerable<string> args, Func<Stream, Task<T>> read, CancellationToken cancellationToken)
         {
             var info = new ProcessStartInfo(program, string.Join(" ", args.Select(Quote)))
             {
@@ -205,35 +223,43 @@ namespace SubtitleDb.Core.Sync
 
             using (cancellationToken.Register(() => Kill(process)))
             {
-                var output = new MemoryStream();
                 var errors = process.StandardError.ReadToEndAsync();
-                var stdout = process.StandardOutput.BaseStream;
-                var buffer = new byte[81920];
-                var stopped = false;
-                int n;
-                while ((n = await stdout.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    output.Write(buffer, 0, n);
-                    if (enough != null && enough(output))
-                    {
-                        stopped = true;
-                        Kill(process);
-                        break;
-                    }
-                }
-
+                var output = await read(process.StandardOutput.BaseStream).ConfigureAwait(false);
                 await errors.ConfigureAwait(false);
                 process.WaitForExit();
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!stopped && process.ExitCode != 0)
+                if (process.ExitCode != 0)
                 {
                     var said = errors.Result.Trim();
                     throw new IOException(Path.GetFileName(program) + " exited " + process.ExitCode.ToString(CultureInfo.InvariantCulture)
                         + (said.Length > 0 ? ": " + said.Split('\n').Last().Trim() : string.Empty));
                 }
 
-                return output.ToArray();
+                return output;
             }
+        }
+
+        private static async Task<byte[]> BytesAsync(Stream output)
+        {
+            var bytes = new MemoryStream();
+            await output.CopyToAsync(bytes).ConfigureAwait(false);
+            return bytes.ToArray();
+        }
+
+        /// <summary>The rows that begin with <paramref name="start"/>. A film has thousands of others for each second.</summary>
+        private static async Task<List<string>> RowsAsync(Stream output, string start)
+        {
+            var rows = new List<string>();
+            using var reader = new StreamReader(output, Encoding.ASCII);
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } row)
+            {
+                if (row.StartsWith(start, StringComparison.Ordinal))
+                {
+                    rows.Add(row);
+                }
+            }
+
+            return rows;
         }
 
         /// <summary>One argument quoted the way both the Windows C runtime and .NET on Linux split them.</summary>
@@ -263,22 +289,6 @@ namespace SubtitleDb.Core.Sync
             return sb.Append('"').ToString();
         }
 
-        /// <summary>SRT time lines so far, one per cue.</summary>
-        private static int Arrows(MemoryStream output)
-        {
-            var bytes = output.GetBuffer();
-            var count = 0;
-            for (var i = 0; i + 2 < output.Length; i++)
-            {
-                if (bytes[i] == '-' && bytes[i + 1] == '-' && bytes[i + 2] == '>')
-                {
-                    count++;
-                }
-            }
-
-            return count;
-        }
-
         private static void Kill(Process process)
         {
             try
@@ -296,6 +306,10 @@ namespace SubtitleDb.Core.Sync
 
         private static string? Str(JsonElement e, string name) =>
             e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+        /// <summary>A number as ffprobe writes it, null for "N/A".</summary>
+        private static double? Seconds(string? s) =>
+            double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var t) ? t : null;
 
         private static bool Flag(JsonElement e, string name) =>
             e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.GetInt32() != 0;

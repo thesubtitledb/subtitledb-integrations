@@ -72,6 +72,13 @@ has only this part, as `@subtitledb/autosync/beside`, to show two subtitles at o
 - A live stream has no end to compare with, and answers `failed`.
 - A film under DRM cannot be read, nor can sound in a format SubBot does not read.
 
+## In C#
+
+The Jellyfin plugin has `align.ts`, `plan.ts`, `search.ts` and the rules of `beside.ts` in
+[C#](../../plugins/dotnet/README.md#synced-track-jellyfin), for a server that syncs without a
+page. A change to them goes into both: `plugins/shared/sync-cases.json` has the answers that
+the tests of both have to get.
+
 ## How it was measured
 
 Speech was found in the whole sound of 75 films and episodes in 10 languages, with their

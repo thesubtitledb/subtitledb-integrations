@@ -6,13 +6,13 @@
     <!-- A warning in a plugin is a bug a user meets months later, in a log nobody
          reads. Cheaper to fail the build. -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.5.3</Version>
+    <Version>0.5.4</Version>
     <!-- What changed in this version, in a sentence or two, for both hosts. Stamped
          into the assemblies; change it with the version. -->
-    <PackageReleaseNotes>When a language has three or more subtitles, one with under a quarter of the usual lines is left out: it covers only the foreign dialogue. Jellyfin 12.4 and Emby 4.10.3 tested.</PackageReleaseNotes>
+    <PackageReleaseNotes>Jellyfin: a SYNCED copy is now also right when scenes were cut or added or the file was made for another speed, and less of the video is read for it. Emby: no changes.</PackageReleaseNotes>
     <!-- What Jellyfin shows in its plugin catalog beside the update. Jellyfin only:
          an Emby-only change does not belong here. -->
-    <JellyfinReleaseNotes>When a language has three or more subtitles, one with under a quarter of the usual lines is left out: it covers only the foreign dialogue. Tested on Jellyfin 12.4.</JellyfinReleaseNotes>
+    <JellyfinReleaseNotes>A SYNCED copy is now also right when scenes were cut or added or the file was made for another speed, and less of the video is read for it.</JellyfinReleaseNotes>
     <Authors>SubtitleDB</Authors>
     <Company>SubtitleDB</Company>
     <Product>SubtitleDB</Product>

@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Span = (double From, double To);
 
 namespace SubtitleDb.Core.Sync
 {
@@ -17,7 +19,7 @@ namespace SubtitleDb.Core.Sync
         /// <summary>What it was lined up against, or why it was not.</summary>
         public string Said { get; set; } = string.Empty;
 
-        public AlignResult? Result { get; set; }
+        public Placed? Result { get; set; }
     }
 
     /// <summary>
@@ -32,25 +34,8 @@ namespace SubtitleDb.Core.Sync
         /// <summary>The track's title in the host's subtitle list, from its file name.</summary>
         public const string Title = "SYNCED - TSDb";
 
-        /// <summary>0.5 and over was never more than 300 ms off on subtitledb-sync's bench.</summary>
-        public const double MinConfidence = 0.5;
-
-        /// <summary>Seconds of audio per sample, and how many.</summary>
-        public const double SampleSeconds = 120;
-
-        public const int Samples = 4;
-
-        /// <summary>A reference track with fewer cues says too little to line up against.</summary>
-        public const int MinReferenceCues = 20;
-
-        /// <summary>
-        /// A reference track is read from the start up to this many cues, and never past
-        /// <see cref="ReferenceSeconds"/> of the video: enough to find the shift, a few
-        /// seconds of reading on any file.
-        /// </summary>
-        public const int ReferenceCues = 50;
-
-        public const double ReferenceSeconds = 900;
+        /// <summary>A file no line of which is off by as much as this, in seconds, is on time.</summary>
+        private const double Leave = 0.3;
 
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
@@ -89,41 +74,6 @@ namespace SubtitleDb.Core.Sync
         }
 
         /// <summary>
-        /// Where the audio samples start: the ends of the middle 90% first, then the
-        /// points between, as subtitledb-sync's samplePoints.
-        /// </summary>
-        public static double[] SampleStarts(double duration, int samples, double seconds)
-        {
-            var n = Math.Max(1, samples);
-            var first = duration * 0.05;
-            var span = Math.Max(0, (duration * 0.9) - seconds);
-            double At(int i) => first + (n == 1 ? 0 : span * i / (n - 1));
-            if (n <= 2)
-            {
-                return Enumerable.Range(0, n).Select(At).ToArray();
-            }
-
-            var order = new List<int> { 0, n - 1 };
-            var queue = new Queue<(int Lo, int Hi)>();
-            queue.Enqueue((0, n - 1));
-            while (queue.Count > 0)
-            {
-                var (lo, hi) = queue.Dequeue();
-                var mid = (lo + hi) >> 1;
-                if (mid == lo || mid == hi)
-                {
-                    continue;
-                }
-
-                order.Add(mid);
-                queue.Enqueue((lo, mid));
-                queue.Enqueue((mid, hi));
-            }
-
-            return order.Select(At).ToArray();
-        }
-
-        /// <summary>
         /// Text subtitle streams to line up against, best first: not forced, in
         /// <paramref name="language"/> first, then the default.
         /// </summary>
@@ -135,8 +85,8 @@ namespace SubtitleDb.Core.Sync
                 .ToList();
 
         /// <summary>
-        /// Reference tracks read at most: each read goes through the whole file, and a
-        /// second one only matters when the first is a forced track nobody flagged.
+        /// Reference tracks read at most: a second one only matters when the first is a forced
+        /// track nobody flagged.
         /// </summary>
         public const int MaxReferenceTracks = 2;
 
@@ -157,19 +107,23 @@ namespace SubtitleDb.Core.Sync
             string? language,
             bool withTracks,
             bool withAudio,
-            CancellationToken cancellationToken,
-            double minConfidence = MinConfidence)
+            CancellationToken cancellationToken)
         {
             var (text, encoding) = Decode(subtitle);
             var doc = SubtitleDoc.Parse(text, extension);
-            if (doc.Cues.Count == 0)
+            var lines = doc.Spoken();
+            if (lines.Count == 0)
             {
                 return new SyncOutcome { Said = "the subtitle has no cues" };
             }
 
             var info = await ffmpeg.ProbeAsync(video, cancellationToken).ConfigureAwait(false);
-            var said = new List<string>();
+            if (info.Duration <= 0)
+            {
+                return new SyncOutcome { Said = "the video does not say how long it is" };
+            }
 
+            var said = new List<string>();
             if (withTracks)
             {
                 var tracks = ReferenceTracks(info, language);
@@ -180,75 +134,102 @@ namespace SubtitleDb.Core.Sync
 
                 foreach (var track in tracks.Take(MaxReferenceTracks))
                 {
-                    var srt = await ffmpeg.SubtitleAsync(video, track, ReferenceCues, ReferenceSeconds, cancellationToken).ConfigureAwait(false);
-                    var cues = SubtitleDoc.Parse(srt, "srt").Cues.Take(ReferenceCues).ToList();
+                    int read = 0, seen = 0;
+                    async Task<IReadOnlyList<Heard>> Hear(IReadOnlyList<Span> stretches)
+                    {
+                        // Hardly a line in the first stretches: a forced track nobody flagged.
+                        if (seen < read)
+                        {
+                            return Array.Empty<Heard>();
+                        }
+
+                        var heard = await ffmpeg.LinesAsync(video, info, track, stretches, cancellationToken).ConfigureAwait(false);
+                        read += heard.Count;
+                        seen += heard.Sum(h => h.Speech.Count);
+                        return heard;
+                    }
+
+                    var limits = Limits.ForLines(lines.Count, info.Duration);
+                    var found = await Search.RunAsync(lines, info.Duration, Hear, limits).ConfigureAwait(false);
                     var against = "subtitle stream " + track.Index + (track.Language != null ? " (" + track.Language + ")" : string.Empty);
-                    if (cues.Count < MinReferenceCues)
+                    if (found.Sure >= limits.Enough)
                     {
-                        said.Add(against + " has " + cues.Count + " cues");
-                        continue;
+                        return Done(subtitle, doc, encoding, found, against);
                     }
 
-                    var windows = new[] { new Window(Signals.FromCues(cues, Signals.Rate), 0) };
-                    var result = Aligner.Align(windows, doc.Cues, new AlignOptions { Lead = 0 });
-                    if (Sure(result, minConfidence))
-                    {
-                        return Done(doc, encoding, result!, against);
-                    }
-
-                    said.Add(against + Unsure(result));
+                    said.Add(seen < read ? against + " has " + seen + " lines in " + read + " places" : against + Unsure(found, limits));
                 }
             }
 
             if (withAudio)
             {
                 var audio = AudioTrack(info);
-                if (audio == null || info.Duration <= 0)
+                if (audio == null)
                 {
                     said.Add("no audio");
                 }
                 else
                 {
-                    var seconds = Math.Min(SampleSeconds, info.Duration);
-                    var starts = info.Duration < SampleSeconds * 2 ? new[] { 0d } : SampleStarts(info.Duration, Samples, seconds);
-                    var windows = new List<Window>();
-                    foreach (var start in starts)
+                    async Task<IReadOnlyList<Heard>> Hear(IReadOnlyList<Span> stretches)
                     {
-                        var pcm = await ffmpeg.AudioAsync(video, audio, start, seconds, cancellationToken).ConfigureAwait(false);
-                        cancellationToken.ThrowIfCancellationRequested();
-                        windows.Add(new Window(Signals.FromSpeech(Silero.Probabilities(pcm), pcm.Length), start));
+                        var heard = new List<Heard>();
+                        foreach (var (from, to) in stretches)
+                        {
+                            var pcm = await ffmpeg.AudioAsync(video, audio, from, to - from, cancellationToken).ConfigureAwait(false);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var speech = Silero.Speech(pcm).Select(s => (from + s.From, from + s.To)).ToList();
+                            heard.Add(new Heard(from, from + ((double)pcm.Length / Silero.SampleRate), speech));
+                        }
+
+                        return heard;
                     }
 
-                    var result = Aligner.Align(windows, doc.Cues);
-                    if (Sure(result, minConfidence))
+                    var limits = new Limits();
+                    var found = await Search.RunAsync(lines, info.Duration, Hear, limits).ConfigureAwait(false);
+                    if (found.Sure >= limits.Enough)
                     {
-                        return Done(doc, encoding, result!, "the audio");
+                        return Done(subtitle, doc, encoding, found, "the audio");
                     }
 
-                    said.Add("the audio" + Unsure(result));
+                    said.Add("the audio" + Unsure(found, limits));
                 }
             }
 
             return new SyncOutcome { Said = string.Join(", ", said) };
         }
 
-        private static bool Sure(AlignResult? result, double min) => result != null && result.Confidence >= min;
+        private static string Unsure(Placed found, Limits limits) =>
+            string.Format(
+                CultureInfo.InvariantCulture,
+                found.Strange >= limits.Sure ? " is of another film or cut ({0:0.00})" : " matched with confidence {1:0.00}",
+                found.Strange,
+                found.Sure);
 
-        private static string Unsure(AlignResult? result) =>
-            result == null ? " matched nowhere" : " matched with confidence " + result.Confidence.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-
-        private static SyncOutcome Done(SubtitleDoc doc, Encoding encoding, AlignResult result, string against) =>
-            new SyncOutcome
+        private static SyncOutcome Done(byte[] subtitle, SubtitleDoc doc, Encoding encoding, Placed found, string against)
+        {
+            var off = 0d;
+            var moved = doc.Retime(line =>
             {
-                Bytes = encoding.GetBytes(doc.Retime(result.Map).Stringify()),
-                Result = result,
+                var at = found.Put(line);
+                off = Math.Max(off, at == null ? Leave : Math.Abs(at.Value.From - line.From));
+                return at;
+            });
+            var onTime = off < Leave;
+            var shifts = found.Parts.Select((p, i) => string.Format(
+                CultureInfo.InvariantCulture, i > 0 ? "{0:0.00} s from {1} on" : "{0:0.00} s", p.Shift, SubtitleDoc.FormatVttTime(p.From)));
+            return new SyncOutcome
+            {
+                Bytes = onTime ? subtitle : encoding.GetBytes(moved.Stringify()),
+                Result = found,
                 Said = string.Format(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    "lined up against {0}: shift {1:0.000} s, speed {2:0.00000}, confidence {3:0.00}",
+                    CultureInfo.InvariantCulture,
+                    onTime ? "lined up against {0}: already on time, confidence {4:0.00}" : "lined up against {0}: shift {1}, speed {2:0.00000}, {3} lines taken out, confidence {4:0.00}",
                     against,
-                    result.Shift,
-                    result.Scale,
-                    result.Confidence),
+                    string.Join(", ", shifts),
+                    found.Rate,
+                    doc.Cues.Count - moved.Cues.Count,
+                    found.Sure),
             };
+        }
     }
 }

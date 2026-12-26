@@ -1,23 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Heard, type Placed, place, type Span } from '../src/align.js';
-import { LIMITS, type Sound, search } from '../src/search.js';
-import { film, linesFor } from './film.js';
-
-/** Hears what is said in `speech`, and keeps count. */
-function sound(speech: readonly Span[], duration: number): Sound & { heard: number } {
-  const s = {
-    heard: 0,
-    duration: async () => duration,
-    hear: async (from: number, to: number): Promise<Heard> => {
-      s.heard += to - from;
-      const said = speech.flatMap(([a, b]): Span[] =>
-        b > from && a < to ? [[Math.max(a, from), Math.min(b, to)]] : [],
-      );
-      return { from, to, speech: said };
-    },
-  };
-  return s;
-}
+import { LIMITS, search } from '../src/search.js';
+import { film, linesFor, sound } from './film.js';
 
 const { speech, duration } = film(60);
 const lines = linesFor(speech);
