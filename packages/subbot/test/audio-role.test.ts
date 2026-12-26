@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Answer, FromAudio } from '../src/asr/protocol.js';
 import { AudioRole } from '../src/audio/audio-role.js';
+import { settle, steppedClock } from './clock.js';
 import { media } from './fixtures.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** A decoder that makes 1024 samples of silence of every frame. */
+/** A tone, and a decoder that makes the 1024 samples of it that a frame stands for. */
+const tone = (t: number) => Math.sin(2 * Math.PI * 101.7 * t) / 2;
+let frames: number[] = [];
 class Decoder {
   static isConfigSupported = async () => ({ supported: true });
   state = 'unconfigured';
@@ -14,14 +17,22 @@ class Decoder {
     this.state = 'configured';
   }
   decode(chunk: { timestamp: number }) {
+    // Not when the file says: that can be rounded to a millisecond.
+    const from = frames[0] ?? chunk.timestamp / 1e6;
+    const n = Math.round((chunk.timestamp / 1e6 - from) * (44100 / 1024));
+    const t0 = from + (n * 1024) / 44100;
+    frames.push(t0);
     this.to.output({
       format: 'f32-planar',
-      sampleRate: 48000,
+      sampleRate: 44100,
       numberOfFrames: 1024,
       numberOfChannels: 1,
       timestamp: chunk.timestamp,
       allocationSize: () => 4096,
-      copyTo: () => {},
+      copyTo: (to: Float32Array) =>
+        to.forEach((_, i) => {
+          to[i] = tone(t0 + i / 44100);
+        }),
       close: () => {},
     });
   }
@@ -30,6 +41,7 @@ class Decoder {
 
 describe('AudioRole', () => {
   beforeEach(() => {
+    frames = [];
     vi.stubGlobal('AudioDecoder', Decoder);
     vi.stubGlobal(
       'EncodedAudioChunk',
@@ -61,6 +73,76 @@ describe('AudioRole', () => {
     const pcm = said[2] as Extract<FromAudio, { type: 'pcm' }>;
     expect(pcm.t0).toBeCloseTo(10, 1);
     expect(pcm.pcm.length / 16000).toBeCloseTo(5, 0);
+  });
+
+  it.each(['sintel.mp4', 'sintel-aac.mkv'])(
+    'decodes what windows share once, and joins its pieces without a seam: %s',
+    async (name) => {
+      const said: FromAudio[] = [];
+      const role = new AudioRole((m) => said.push(m));
+      const blob = new Blob([media(name).slice()]);
+      await role.handle({ type: 'init', role: 'audio', source: { kind: 'blob', blob } });
+      // Two at once from the same place, one that goes on from the middle of them, and one before.
+      await Promise.all([
+        role.handle({ type: 'read', id: 1, t0: 2.3, t1: 9.3 }),
+        role.handle({ type: 'read', id: 2, t0: 2.3, t1: 17.3 }),
+      ]);
+      await role.handle({ type: 'read', id: 3, t0: 11.7, t1: 19 });
+      const once = frames.length * (1024 / 44100);
+      expect(once).toBeLessThan((19 - 2.3) * 1.15);
+      await role.handle({ type: 'read', id: 4, t0: 0, t1: 3 });
+      for (const [i, t0, t1] of [
+        [1, 2.3, 9.3],
+        [2, 2.3, 17.3],
+        [3, 11.7, 19],
+        [4, 0, 3],
+      ] as const) {
+        const m = said[i] as Extract<FromAudio, { type: 'pcm' }>;
+        expect(m).toMatchObject({ type: 'pcm', id: i, t0 });
+        expect(m.pcm.length).toBe(Math.round((t1 - t0) * 16000));
+        // The sound starts a moment into this file.
+        const from = i === 4 ? 2000 : 1;
+        const at = (k: number) => (m.pcm[k] as number) / 32768;
+        // A millisecond off is the rounding in the file. A jump is a seam.
+        const wrong = (_: number, k: number) =>
+          k >= from &&
+          (Math.abs(at(k) - tone(t0 + k / 16000)) > 0.33 || Math.abs(at(k) - at(k - 1)) > 0.022);
+        expect(m.pcm.findIndex(wrong)).toBe(-1);
+      }
+    },
+  );
+
+  it('answers with all of a window, however far others have read on meanwhile', async () => {
+    const said: FromAudio[] = [];
+    const role = new AudioRole((m) => said.push(m));
+    const codec = { kind: 'aac', codec: 'mp4a.40.2', sampleRate: 44100, channels: 1 };
+    const dur = 1024 / 44100;
+    let come = () => {};
+    const slow = new Promise<void>((resolve) => {
+      come = resolve;
+    });
+    const chunks = async (a: number, b: number) => {
+      if (b < 17 && b > 16) await slow;
+      const from = Math.floor(a / dur);
+      const n = Math.ceil(b / dur) - from;
+      return Array.from({ length: n }, (_, i) => ({ ts: (from + i) * dur, dur, codec }));
+    };
+    Object.assign(role, { source: { duration: 200, codec, chunks } });
+    const read = (t0: number, t1: number) => role.handle({ type: 'read', id: t0, t0, t1 });
+    await read(0, 15);
+    // It begins in what is there. By the time the rest of it comes a minute more has been read.
+    const late = read(14, 16);
+    for (const t of [15, 30, 45, 60]) await read(t, t + 15);
+    come();
+    await late;
+    const pcm = said.at(-1) as Extract<FromAudio, { type: 'pcm' }>;
+    expect(pcm).toMatchObject({ type: 'pcm', id: 14, t0: 14 });
+    expect(pcm.pcm.length).toBe(2 * 16000);
+    // One longer than what is kept is all there too.
+    await read(100, 190);
+    const long = said.at(-1) as Extract<FromAudio, { type: 'pcm' }>;
+    expect(long).toMatchObject({ type: 'pcm', id: 100, t0: 100 });
+    expect(long.pcm.length).toBe(90 * 16000);
   });
 
   it('has the page make every request, when it is told to', async () => {
@@ -95,5 +177,20 @@ describe('AudioRole', () => {
     const alone: FromAudio[] = [];
     await new AudioRole((m) => alone.push(m)).handle({ type: 'init', role: 'audio', source });
     expect(alone).toMatchObject([{ type: 'error', code: 'audio_unreadable' }]);
+  });
+});
+
+describe('AudioRole, on a connection that goes silent', () => {
+  steppedClock();
+
+  it('says that the film does not come', async () => {
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream()));
+    const said: FromAudio[] = [];
+    const source = { kind: 'url' as const, url: 'https://x.test/film.mp4' };
+    await settle(
+      new AudioRole((m) => said.push(m)).handle({ type: 'init', role: 'audio', source }),
+    );
+    const message = 'https://x.test/film.mp4 brought nothing for 60 seconds';
+    expect(said).toEqual([{ type: 'error', id: undefined, code: 'audio_unreadable', message }]);
   });
 });

@@ -30,7 +30,7 @@ type Debug = typeof import('./chunks/debug.js');
 interface Loaded {
   engine: Engine;
   players: Players;
-  // The last-loaded: pulled only when a viewer selects the transcription row.
+  // Pulled when the transcription row is offered, or at the attach where that is sure.
   subbot: Subbot;
   // Never imported from here: the engine chunk spawns it as a worker by URL. Named so
   // the loader can hand that URL over.

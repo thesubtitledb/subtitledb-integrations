@@ -11,6 +11,7 @@
 #include <emscripten/val.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -23,8 +24,31 @@
 
 using json = nlohmann::json;
 
+// whisper.patch: a model in parts, and the encoder's pass by itself.
+bool whisper_subbot_more(whisper_context *ctx, whisper_model_loader *loader);
+bool whisper_subbot_words(whisper_context *ctx, whisper_model_loader *loader, int first, int n);
+bool whisper_subbot_whole(whisper_context *ctx);
+bool whisper_subbot_hear(whisper_context *ctx, const float *samples, int n_samples, int audio_ctx);
+void whisper_subbot_heard(whisper_context *ctx, bool yes);
+void whisper_subbot_stops(whisper_context *ctx, bool (*stop)(void *));
+int whisper_subbot_likely(whisper_context *ctx, float *odds);
+
+// rest.js: true when nobody waits for the window any more
+extern "C" int subbot_rest(void);
+
+// vad.c
+extern "C" bool subbot_vad_load(const uint8_t *file, size_t size);
+extern "C" void subbot_vad(const float *pcm, int n, float *likely);
+
+// parakeet.c
+extern "C" bool subbot_english_tensor(const char *name, int type, int64_t count, const void *data);
+extern "C" bool subbot_english_ready(void);
+extern "C" int subbot_english(const float *pcm, int n, bool (*stops)(void *));
+extern "C" const float *subbot_english_said(void);
+
 static whisper_context *g_ctx = nullptr;
-static whisper_vad_context *g_vad = nullptr;
+static std::vector<std::string> g_english; // the tokens of the model that knows English alone
+static bool g_vad = false; // it is loaded
 static bool g_verbose = false;
 
 // whisper and ggml log every model load and every VAD pass to stderr. On a host page
@@ -85,6 +109,71 @@ static JsLoader js_loader(const emscripten::val &bytes) {
   return JsLoader{bytes, bytes["length"].as<size_t>(), 0, std::vector<uint8_t>(1 << 20), 0, 0};
 }
 
+// Every so often in a window the worker sees to its messages, if it said that it can wait for
+// that: then it calls what follows `bring` as a promise.
+static const double REST_MS = 10;
+static bool g_rests = false;
+static double g_rested = 0;
+static bool stops(void *) {
+  if (!g_rests || emscripten_get_now() - g_rested < REST_MS) return false;
+  const bool stop = subbot_rest();
+  g_rested = emscripten_get_now();
+  return stop;
+}
+
+// The English model's file: what is told of it, of which the tokens are wanted, then where
+// each tensor is, then those.
+static bool load_english(JsLoader &m) {
+  auto number = [&](size_t size) {
+    uint64_t v = 0;
+    js_read(&m, &v, size);
+    return v;
+  };
+  auto text = [&] {
+    std::string s(number(8), 0);
+    js_read(&m, s.data(), s.size());
+    return s;
+  };
+  static const int sizes[] = {1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8};
+  struct Tensor {
+    std::string name;
+    ggml_type type;
+    int64_t count;
+    size_t at;
+  };
+  m.pos = 8;
+  std::vector<Tensor> tensors(number(8));
+  std::vector<std::string> tokens;
+  for (uint64_t left = number(8); left; left--) {
+    const bool wanted = text() == "tokenizer.ggml.tokens";
+    uint64_t type = number(4), n = 1;
+    if (type == 9) type = number(4), n = number(8);
+    for (; n; n--) {
+      if (type != 8) number(sizes[type]);
+      else if (std::string s = text(); wanted) tokens.push_back(s);
+    }
+  }
+  for (Tensor &t : tensors) {
+    t.name = text(), t.count = 1;
+    for (uint64_t n = number(4); n; n--) t.count *= number(8);
+    t.type = ggml_type(number(4)), t.at = number(8);
+  }
+  const size_t start = (m.pos + 31) & ~size_t(31);
+  std::vector<uint8_t> data;
+  for (const Tensor &t : tensors) {
+    data.resize(ggml_row_size(t.type, t.count));
+    m.pos = start + t.at;
+    js_read(&m, data.data(), data.size());
+    if (!subbot_english_tensor(t.name.c_str(), t.type, t.count, data.data())) return false;
+  }
+  if (!subbot_english_ready() || tokens.empty()) return false;
+  tokens[0].clear(); // stands for what it has no letters for
+  for (std::string &t : tokens)
+    if (t.rfind("\u2581", 0) == 0) t.replace(0, 3, " ");
+  g_english = tokens;
+  return true;
+}
+
 static bool load_model(const emscripten::val &bytes, bool flash_attn) {
   quiet_once();
   if (g_ctx) {
@@ -92,69 +181,71 @@ static bool load_model(const emscripten::val &bytes, bool flash_attn) {
     g_ctx = nullptr;
   }
   JsLoader m = js_loader(bytes);
+  char kind[4] = {};
+  js_read(&m, kind, 4);
+  if (!std::memcmp(kind, "GGUF", 4)) return load_english(m);
+  m.pos = 0;
   whisper_model_loader loader{&m, js_read, js_eof, js_close};
   whisper_context_params cp = whisper_context_default_params();
   cp.use_gpu = false;
   cp.flash_attn = flash_attn;
   g_ctx = whisper_init_with_params(&loader, cp);
+  if (g_ctx) whisper_subbot_stops(g_ctx, stops);
   return g_ctx != nullptr;
 }
 
-static bool load_vad(const emscripten::val &bytes) {
-  quiet_once();
-  if (g_vad) {
-    whisper_vad_free(g_vad);
-    g_vad = nullptr;
-  }
+// A model may come in parts: load_model takes the file up to its second tensor, load_more
+// whole tensors of it, load_words rows of the words' table from either end.
+static bool load_more(const emscripten::val &bytes) {
   JsLoader m = js_loader(bytes);
   whisper_model_loader loader{&m, js_read, js_eof, js_close};
-  whisper_vad_context_params vp = whisper_vad_default_context_params();
-  vp.n_threads = 1;
-  vp.use_gpu = false;
-  g_vad = whisper_vad_init_with_params(&loader, vp);
-  return g_vad != nullptr;
+  return g_ctx && whisper_subbot_more(g_ctx, &loader);
+}
+static bool load_words(int first, int n, const emscripten::val &bytes) {
+  JsLoader m = js_loader(bytes);
+  whisper_model_loader loader{&m, js_read, js_eof, js_close};
+  return g_ctx && whisper_subbot_words(g_ctx, &loader, first, n);
+}
+static bool whole() { return !g_english.empty() || (g_ctx && whisper_subbot_whole(g_ctx)); }
+
+static bool load_vad(const emscripten::val &bytes) {
+  const std::vector<uint8_t> file = emscripten::convertJSArrayToNumberVector<uint8_t>(bytes);
+  g_vad = subbot_vad_load(file.data(), file.size());
+  return g_vad;
 }
 
 static bool is_multilingual() { return g_ctx && whisper_is_multilingual(g_ctx); }
 
-// Speech spans in seconds for a stretch of 16 kHz mono PCM.
-static std::string vad(const emscripten::val &audio, const std::string &opts_json) {
+// Where somebody speaks in a stretch of 16 kHz mono PCM, in seconds: from where it is
+// likely to where it has been unlikely for a tenth of a second, with a margin at either end.
+static std::string vad(const emscripten::val &audio) {
   if (!g_vad) return "{\"error\":\"no vad model\"}";
-  std::vector<float> pcm = emscripten::convertJSArrayToNumberVector<float>(audio);
-  json o = json::parse(opts_json, nullptr, false);
-  if (o.is_discarded()) o = json::object();
-  whisper_vad_params p = whisper_vad_default_params();
-  p.threshold = o.value("threshold", 0.5f);
-  p.min_speech_duration_ms = o.value("min_speech_ms", 250);
-  p.min_silence_duration_ms = o.value("min_silence_ms", 100);
-  p.max_speech_duration_s = o.value("max_speech_s", 30.0f);
-  p.speech_pad_ms = o.value("pad_ms", 30);
-  whisper_vad_segments *segs = whisper_vad_segments_from_samples(g_vad, p, pcm.data(), pcm.size());
-  // Not an empty list: that says nobody speaks here.
-  if (!segs) return "{\"error\":\"the voice detector failed\"}";
+  const int piece = 512, pause = 1600, least = 4000, margin = 960;
+  const std::vector<float> pcm = emscripten::convertJSArrayToNumberVector<float>(audio);
+  std::vector<float> likely((pcm.size() + piece - 1) / piece);
+  subbot_vad(pcm.data(), pcm.size(), likely.data());
+  const int all = likely.size() * piece;
   json out = json::array();
-  int n = whisper_vad_segments_n_segments(segs);
-  for (int i = 0; i < n; i++) {
-    out.push_back({whisper_vad_segments_get_segment_t0(segs, i) / 100.0f,
-                   whisper_vad_segments_get_segment_t1(segs, i) / 100.0f});
+  int start = -1, stop = -1;
+  auto say = [&](int to) {
+    if (to - start > least) out.push_back({std::max(0, start - margin) / 16000.0f, std::min(all, to + margin) / 16000.0f});
+    start = stop = -1;
+  };
+  for (int at = 0; at < all; at += piece) {
+    const float p = likely[at / piece];
+    if (p >= 0.35f) {
+      if (start < 0) start = at;
+      stop = -1;
+    } else if (p < 0.2f && start >= 0) {
+      if (stop < 0) stop = at;
+      if (at - stop >= pause) say(stop);
+    }
   }
-  whisper_vad_free_segments(segs);
+  if (start >= 0) say(all);
   return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 static std::string g_pending_lang;
-
-static void on_segment(whisper_context *ctx, whisper_state *, int n_new, void *) {
-  int n = whisper_full_n_segments(ctx);
-  for (int i = n - n_new; i < n; i++) {
-    json s = {{"t0", whisper_full_get_segment_t0(ctx, i) / 100.0},
-              {"t1", whisper_full_get_segment_t1(ctx, i) / 100.0},
-              {"text", whisper_full_get_segment_text(ctx, i)},
-              {"nsp", whisper_full_get_segment_no_speech_prob(ctx, i)}};
-    std::string js = s.dump(-1, ' ', false, json::error_handler_t::replace);
-    EM_ASM({ if (Module['onSegment']) Module['onSegment'](UTF8ToString($0)); }, js.c_str());
-  }
-}
 
 static void on_progress(whisper_context *, whisper_state *, int progress, void *) {
   EM_ASM({ if (Module['onProgress']) Module['onProgress']($0); }, progress);
@@ -183,7 +274,39 @@ static void stop_at(whisper_context *ctx, whisper_state *, const whisper_token_d
   logits[eot] = 0;
 }
 
+// What the English model says of a window. A new line starts after a pause of a second; at the
+// end of a sentence the page cuts for itself. One it is not sure of comes back `cut` at its
+// start, as nothing: 70 of 72 windows in another language are, and 13 of 231 in English films.
+static std::string write_english(const std::vector<float> &pcm, double off) {
+  const double sure = 0.7, pause = 1;
+  const int n = subbot_english(pcm.data(), pcm.size(), stops);
+  if (n < 0) return "{\"error\":\"the window is too long, or was given up\"}";
+  const auto *said = reinterpret_cast<const float(*)[4]>(subbot_english_said());
+  json lines = json::array();
+  double all = 0, line = 0, end = 0;
+  for (int i = 0; i < n; i++) {
+    const std::string &word = g_english[size_t(said[i][0])];
+    double t0 = said[i][1] + off, t1 = said[i][2] + off;
+    // A full stop comes when the next sentence does.
+    if (i && std::ispunct(static_cast<unsigned char>(word[0]))) t0 = t1 = end;
+    if (!i || (word[0] == ' ' && t0 - end > pause)) {
+      lines.push_back({{"t0", t0}, {"text", ""}, {"nsp", 0}, {"tokens", json::array()}});
+      line = 0;
+    }
+    json &s = lines.back();
+    s["tokens"].push_back({{"text", word}, {"t0", t0}, {"t1", t1}, {"p", said[i][3]}});
+    s["text"] = s["text"].get<std::string>() + word;
+    all += std::log(said[i][3]), line += std::log(said[i][3]);
+    s["t1"] = t1, s["p"] = std::exp(line / s["tokens"].size());
+    end = t1;
+  }
+  json out = {{"lang", "en"}, {"segments", lines}};
+  if (n && std::exp(all / n) < sure) out = {{"lang", ""}, {"segments", json::array()}, {"cut", off}};
+  return out.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
 // Transcribe one stretch of 16 kHz mono PCM. Options, all optional:
+//   heard           bool, subbot_hear was given this window last, or it came back with `wait`
 //   language        "en", "auto" (default auto on a multilingual model, and for a language
 //                   it does not know)
 //   translate       bool, to English
@@ -202,15 +325,17 @@ static void stop_at(whisper_context *ctx, whisper_state *, const whisper_token_d
 //   max_chars       int, 0 = no limit
 //   time_offset     seconds added to every timestamp in the result
 //
-// A single segment the limits ended has `cut` next to its lines: the second its last whole
-// line ends at, or it starts at when there is none. What came after that is left out.
-static std::string transcribe(const emscripten::val &audio, const std::string &opts_json) {
+// With words still to come only English is written, and any other language comes back with
+// `wait` and its name. A single segment the limits ended has `cut` next to its lines: the
+// second its last whole line ends at, or it starts at when there is none. What came after
+// that is left out. A window that sounds more like another language than `language` has
+// `likely`: which one, and how many times likelier it is.
+static std::string write(const std::vector<float> &pcm, json o) {
+  if (o.is_discarded()) o = json::object();
+  if (!g_english.empty()) return write_english(pcm, o.value("time_offset", 0.0));
   if (!g_ctx) return "{\"error\":\"no model\"}";
-  std::vector<float> pcm = emscripten::convertJSArrayToNumberVector<float>(audio);
   // whisper.cpp would answer with the window before.
   if (pcm.empty()) return "{\"lang\":\"\",\"segments\":[]}";
-  json o = json::parse(opts_json, nullptr, false);
-  if (o.is_discarded()) o = json::object();
 
   int beam = o.value("beam", 0);
   whisper_full_params p = whisper_full_default_params(
@@ -233,7 +358,6 @@ static std::string transcribe(const emscripten::val &audio, const std::string &o
   p.suppress_nst = o.value("suppress_nst", true);
   p.greedy.best_of = o.value("best_of", 1);
   p.beam_search.beam_size = beam > 1 ? beam : 1;
-  p.new_segment_callback = on_segment;
   p.progress_callback = on_progress;
   Stop stop{o.value("max_chars", 0), false};
   p.logits_filter_callback = stop_at;
@@ -250,8 +374,19 @@ static std::string transcribe(const emscripten::val &audio, const std::string &o
 
   double off = o.value("time_offset", 0.0);
 
-  int rc = whisper_full(g_ctx, p, pcm.data(), pcm.size());
   json out;
+  whisper_subbot_heard(g_ctx, o.value("heard", false));
+  if (!whole()) {
+    if (g_pending_lang == "auto") {
+      p.detect_language = true;
+      if (whisper_full(g_ctx, p, pcm.data(), pcm.size()) == 0) g_pending_lang = whisper_lang_str(whisper_full_lang_id(g_ctx));
+      p.detect_language = false;
+      p.language = g_pending_lang.c_str();
+      whisper_subbot_heard(g_ctx, true);
+    }
+    if (g_pending_lang != "en") return json{{"wait", true}, {"lang", g_pending_lang}}.dump();
+  }
+  int rc = whisper_full(g_ctx, p, pcm.data(), pcm.size());
   if (rc != 0) {
     out["error"] = "whisper_full failed";
     out["rc"] = rc;
@@ -259,6 +394,9 @@ static std::string transcribe(const emscripten::val &audio, const std::string &o
   }
   int lang_id = whisper_full_lang_id(g_ctx);
   out["lang"] = lang_id >= 0 ? whisper_lang_str(lang_id) : "";
+  float odds = 1;
+  const int likely = whisper_subbot_likely(g_ctx, &odds);
+  if (is_multilingual() && likely != lang_id) out["likely"] = {whisper_lang_str(likely), std::min(odds, 1e6f)};
   // One segment holds the whole window. It is cut into lines here, where the model wrote
   // a timestamp: whisper's own way of cutting drops what comes after the last one, to be
   // heard again in another pass, and words come out twice.
@@ -304,65 +442,34 @@ static std::string transcribe(const emscripten::val &audio, const std::string &o
   return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-// Encoder context for a stretch of 16 kHz audio: the model's 30 s is 1500 frames.
-static int audio_ctx_for(size_t samples) {
-  double frames = 1500.0 * samples / 16000.0 / 30.0;
-  int n = static_cast<int>((frames + 7.0) / 8.0) * 8;
-  return std::clamp(n, 64, 1500);
+// In three steps, as the one in the middle may be a promise: the window, what to do with it,
+// and what came of that.
+static std::vector<float> g_pcm;
+static std::string g_text;
+static void bring(const emscripten::val &audio, const std::string &opts_json, bool rests) {
+  g_pcm = emscripten::convertJSArrayToNumberVector<float>(audio);
+  g_text = opts_json;
+  g_rests = rests;
+  g_rested = emscripten_get_now();
 }
-
-// Language of a stretch, with the context trimmed to it. The detection step's
-// logits are still in the state afterwards, so the language probabilities are a
-// softmax over them, as whisper.cpp computes them for itself.
-static std::string detect_language(const emscripten::val &audio) {
-  if (!g_ctx) return "{\"error\":\"no model\"}";
-  if (!is_multilingual()) return "{\"lang\":\"en\",\"p\":1}";
-  std::vector<float> pcm = emscripten::convertJSArrayToNumberVector<float>(audio);
-  whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
-  p.n_threads = 1;
-  p.print_realtime = false;
-  p.print_progress = false;
-  p.print_timestamps = false;
-  p.print_special = false;
-  p.language = "auto";
-  p.detect_language = true;
-  p.audio_ctx = audio_ctx_for(pcm.size());
-  if (whisper_full(g_ctx, p, pcm.data(), pcm.size()) != 0) return "{\"error\":\"detect failed\"}";
-  int id = whisper_full_lang_id(g_ctx);
-  if (id < 0) return "{\"error\":\"detect failed\"}";
-  const float *logits = whisper_get_logits(g_ctx);
-  int n = whisper_lang_max_id() + 1;
-  std::vector<float> probs(n);
-  float mx = -INFINITY;
-  for (int i = 0; i < n; i++) {
-    probs[i] = logits[whisper_token_lang(g_ctx, i)];
-    if (probs[i] > mx) mx = probs[i];
-  }
-  double sum = 0;
-  for (int i = 0; i < n; i++) {
-    probs[i] = std::exp(probs[i] - mx);
-    sum += probs[i];
-  }
-  for (int i = 0; i < n; i++) probs[i] = static_cast<float>(probs[i] / sum);
-  json out = {{"lang", whisper_lang_str(id)}, {"p", probs[id]}};
-  json top = json::array();
-  for (int k = 0; k < 5; k++) {
-    int best = -1;
-    for (int i = 0; i < n; i++) {
-      if (probs[i] >= 0 && (best < 0 || probs[i] > probs[best])) best = i;
-    }
-    if (best < 0) break;
-    top.push_back({{"lang", whisper_lang_str(best)}, {"p", probs[best]}});
-    probs[best] = -1;
-  }
-  out["top"] = top;
-  return out.dump(-1, ' ', false, json::error_handler_t::replace);
+extern "C" EMSCRIPTEN_KEEPALIVE void subbot_write(void) {
+  g_text = write(g_pcm, json::parse(g_text, nullptr, false));
+  g_rests = false;
 }
+// What the encoder has to do for a window, of `audio_ctx`: all that needs neither the decoder
+// nor the words. True when it was not stopped.
+extern "C" EMSCRIPTEN_KEEPALIVE void subbot_hear(void) {
+  const int ctx = json::parse(g_text).value("audio_ctx", 0);
+  const bool heard = g_ctx && !g_pcm.empty() && whisper_subbot_hear(g_ctx, g_pcm.data(), g_pcm.size(), std::min(ctx, whisper_n_audio_ctx(g_ctx)));
+  g_text = heard ? "true" : "false";
+  g_rests = false;
+}
+static std::string came() { return g_text; }
 
 static std::string info() {
   json o = {{"version", whisper_version()},
             {"loaded", g_ctx != nullptr},
-            {"vad", g_vad != nullptr},
+            {"vad", g_vad},
             {"multilingual", is_multilingual()},
             {"n_audio_ctx", g_ctx ? whisper_n_audio_ctx(g_ctx) : 0},
             {"system", whisper_print_system_info()}};
@@ -371,17 +478,19 @@ static std::string info() {
 
 static void free_all() {
   if (g_ctx) whisper_free(g_ctx);
-  if (g_vad) whisper_vad_free(g_vad);
   g_ctx = nullptr;
-  g_vad = nullptr;
+  g_vad = false;
 }
 
 EMSCRIPTEN_BINDINGS(subbot) {
   emscripten::function("load_model", &load_model);
+  emscripten::function("load_more", &load_more);
+  emscripten::function("load_words", &load_words);
+  emscripten::function("whole", &whole);
   emscripten::function("load_vad", &load_vad);
   emscripten::function("vad", &vad);
-  emscripten::function("transcribe", &transcribe);
-  emscripten::function("detect_language", &detect_language);
+  emscripten::function("bring", &bring);
+  emscripten::function("came", &came);
   emscripten::function("info", &info);
   emscripten::function("free_all", &free_all);
   emscripten::function("set_verbose", &set_verbose);

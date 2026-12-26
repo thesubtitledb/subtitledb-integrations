@@ -358,7 +358,23 @@ function attachViaApi(
    * players mount and swap theirs late, so this is the same lookup resolve uses, not a
    * reference captured at attach.
    */
-  const context = () => ({ media: media(), player: options.owner ?? target });
+  const context = () => ({
+    media: media(),
+    player: options.owner ?? target,
+    again: async () => {
+      const on = held.find((h) => h.file.candidate.synthetic);
+      if (!on || on.reloads) return;
+      if (!api.isOn(target, on.added)) {
+        held.splice(held.indexOf(on), 1);
+        api.remove?.(target, on.added);
+        return;
+      }
+      // Its lines are of another soundtrack: none, while the new ones are written.
+      on.now = { ...on.now, text: 'WEBVTT\n\n', format: 'vtt' };
+      await again(on);
+      if (!api.hidden?.(target)) await select(on.file.candidate);
+    },
+  });
 
   function hold(loaded: LoadedSubtitle): Held {
     const on: Held = session.onScreen(loaded, {

@@ -75,6 +75,8 @@ export interface PlayerBinding<T = unknown> {
     show(target: T, added: unknown, spec: TrackSpec, again?: boolean): void;
     /** Whether that track is on. The viewer may have used the player's menu. */
     isOn(target: T, added: unknown): boolean;
+    /** Whether the viewer has hidden it, on a player where it then is still on. */
+    hidden?(target: T): boolean;
     /** Take that one track out. Not there for a player that cannot, or that has only one. */
     remove?(target: T, added: unknown): void;
     /** Remove everything this adapter added. Must not touch the player's own tracks. */

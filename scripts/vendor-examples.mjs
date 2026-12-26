@@ -57,9 +57,12 @@ const COPIES = [
   // path a page can hand it.
   ['packages/subbot/test/media/sintel-excerpt.webm', 'subbot/sintel-excerpt.webm', true],
   ['packages/subbot/test/media/sintel-excerpt.en.srt', 'subbot/sintel-excerpt.en.srt', true],
+  ['packages/subbot/test/media/tears-51.webm', 'subbot/tears-51.webm', true],
   ['packages/subbot/test/media/hls-fmp4', 'subbot/hls-fmp4', true],
   ['packages/subbot/test/media/hls-opus', 'subbot/hls-opus', true],
   ['packages/subbot/test/media/dash-opus', 'subbot/dash-opus', true],
+  // The same with a second soundtrack, in Spanish.
+  ['packages/subbot/test/media/dub', 'subbot/dub', true],
 
   // Commercial players. Their libraries load and construct without a licence, which
   // is enough to check the binding against the real API surface; playback and

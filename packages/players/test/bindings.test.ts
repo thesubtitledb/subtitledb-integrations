@@ -69,6 +69,13 @@ describe('probe', () => {
     for (const s of shapes) expect(findVideo(s)).not.toBeNull();
   });
 
+  it('finds one in the shadow root of a media element inside, an <hls-video> say', () => {
+    const video = fakeVideo();
+    const within = [{ shadowRoot: null }, { shadowRoot: { querySelector: () => video } }];
+    const player = { querySelector: () => null, querySelectorAll: () => within };
+    expect(findVideo(player)).toBe(video);
+  });
+
   it('reaches the playback engines docs/players.md says it reaches', () => {
     // hls.js and dash.js are engines, not players: neither has a binding, and both
     // are documented as working because the probe finds their element. They reach it

@@ -104,11 +104,7 @@ describe('identify', () => {
       await until(() => loading.log.spawned === 3);
       return FOUND;
     };
-    const { run, log } = start(
-      identify,
-      { quality: 'balanced' },
-      { loadMs: { 'base-q8_0': 5000 } },
-    );
+    const { run, log } = start(identify, { quality: 'balanced' }, { loadMs: { parakeet: 5000 } });
     loading.log = log;
     expect((await settle(run)).identified?.sub_id).toBe(501);
     expect(log.terminated).toBe(3);

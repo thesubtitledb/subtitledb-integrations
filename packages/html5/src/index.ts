@@ -203,12 +203,7 @@ export function attachSubtitleDb(
     // The transcription row is filled cue by cue, so it gets an empty file to load. A
     // track with no src that is shown fails to load, and Chrome then drops it from
     // its captions menu: the row the viewer picked vanished from the menu.
-    if (c.synthetic) {
-      const url = blobUrl('WEBVTT\n\n');
-      objectUrls.push(url);
-      el.src = url;
-      placeholders.add(el);
-    }
+    if (c.synthetic) blank(el);
     video.append(el);
     added.push(el);
     if (el.track) el.track.mode = 'disabled';
@@ -277,7 +272,21 @@ export function attachSubtitleDb(
   const context = {
     media: video,
     ...(options.owner !== undefined ? { player: options.owner } : {}),
+    again: () => {
+      const c = offered.find((c) => c.synthetic);
+      const el = c && added[offered.indexOf(c)];
+      if (!el) return;
+      // As before it was chosen: when it is off now, choosing it is what starts it.
+      held.delete(el);
+      blank(el);
+      if (el.track?.mode !== 'disabled') void select(c);
+    },
   };
+
+  function blank(el: HTMLTrackElement): void {
+    fill(el, 'WEBVTT\n\n');
+    placeholders.add(el);
+  }
 
   function fill(el: HTMLTrackElement, text: string): void {
     const url = blobUrl(text);

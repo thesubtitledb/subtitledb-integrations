@@ -3,6 +3,9 @@
  * playlist lists segments with durations. Both are line formats, so this is a
  * tokeniser and not much else. URIs come back absolute.
  */
+import type { Sound } from '../asr/protocol.js';
+import { pickSound } from './soundtrack.js';
+
 export interface HlsRendition {
   groupId: string;
   name: string;
@@ -173,19 +176,21 @@ export function parseM3u8(text: string, baseUrl: string): HlsPlaylist {
 }
 
 /**
- * Which audio playlist to read from a master: the rendition for the first variant's
- * audio group (by language if asked, else the default), or the variant itself when
- * its audio is muxed in.
+ * Which audio playlist to read from a master: a rendition of the cheapest variant's
+ * audio group (the one wanted, else the default), or the variant itself when its audio
+ * is muxed in. `sound` is its name, which no other in the group has.
  */
 export function pickHlsAudio(
   master: Extract<HlsPlaylist, { kind: 'master' }>,
-  language?: string,
-): string | null {
+  want?: Sound,
+): { uri: string; sound: string } | null {
   const variant = [...master.variants].sort((a, b) => a.bandwidth - b.bandwidth)[0];
-  if (!variant) return master.audio.find((a) => a.uri)?.uri ?? null;
-  const group = master.audio.filter((a) => a.groupId === variant.audioGroup);
-  const byLang =
-    language && group.find((a) => a.language?.toLowerCase().startsWith(language.slice(0, 2)));
+  const group = master.audio.filter((a) => (variant ? a.groupId === variant.audioGroup : a.uri));
+  const one =
+    pickSound(group, want, (a) => ({ names: [a.name], lang: a.language })) ??
+    group.find((a) => a.isDefault) ??
+    group[0];
   // One without a URI is inside the variant.
-  return (byLang || group.find((a) => a.isDefault) || group[0])?.uri ?? variant.uri;
+  const uri = one?.uri ?? variant?.uri;
+  return uri ? { uri, sound: one?.name ?? '' } : null;
 }

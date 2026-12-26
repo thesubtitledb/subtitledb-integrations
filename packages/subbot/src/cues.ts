@@ -5,6 +5,8 @@
  * loops, and on silence they invent gratitude. This turns them into lines a viewer
  * can read, keyed so a better pass over the same seconds replaces a worse one.
  */
+import { SEAM } from './schedule.js';
+
 export type Tier = 'live' | 'quality';
 
 export interface Segment {
@@ -349,15 +351,25 @@ export class CueStore {
 
   /**
    * Put the cues of one window in, removing what was there. A live window never
-   * removes quality cues: the better tier wins whichever order they arrive in.
+   * removes quality cues: the better tier wins whichever order they arrive in. Of a
+   * live line that a quality window cuts in two, the rest stays: that tier may never
+   * come to the window next to it. Where it is `silent` a line that ends after it is said
+   * after it, however short.
    */
-  replace(t0: number, t1: number, cues: Cue[], tier: Tier): void {
+  replace(t0: number, t1: number, cues: Cue[], tier: Tier, silent = false): void {
     const removed: Cue[] = [];
     const kept: Cue[] = [];
+    const rests: Cue[] = [];
     for (const c of this.cues) {
       const overlaps = c.start < t1 && c.end > t0;
-      if (overlaps && (tier === 'quality' || c.tier === 'live')) removed.push(c);
-      else kept.push(c);
+      if (!overlaps || (tier === 'live' && c.tier === 'quality')) {
+        kept.push(c);
+        continue;
+      }
+      removed.push(c);
+      if (tier === c.tier) continue;
+      if (t0 - c.start >= SEAM) rests.push({ ...c, end: t0 });
+      if (c.end - t1 >= (silent ? 0.05 : SEAM)) rests.push({ ...c, start: t1 });
     }
     // Live cues landing on a quality span are dropped rather than doubled.
     const added =
@@ -365,9 +377,14 @@ export class CueStore {
         ? cues.filter(
             (c) => !kept.some((k) => k.tier === 'quality' && k.start < c.end && k.end > c.start),
           )
-        : cues;
+        : rests.concat(cues);
     this.cues = kept.concat(added).sort((a, b) => a.start - b.start);
     if (added.length || removed.length) for (const fn of this.listeners) fn(added, removed);
+  }
+
+  /** Whether a tier has a line there. */
+  has(t0: number, t1: number, tier: Tier): boolean {
+    return this.cues.some((c) => c.tier === tier && c.start < t1 && c.end > t0);
   }
 
   clear(): void {

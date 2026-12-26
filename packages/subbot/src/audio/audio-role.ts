@@ -7,15 +7,38 @@
  */
 import type { FromAudio, ToAudio, Wanted } from '../asr/protocol.js';
 import { SubbotError } from '../errors.js';
+import { limitedFetch } from '../silence.js';
 import { type Fetch, partOnly } from './bytes.js';
 import type { AudioCodec, EncodedChunk } from './codec.js';
-import { canDecode, hasWebCodecs, joined, type Pcm, PcmDecoder, runs } from './decode.js';
+import {
+  type Clock,
+  canDecode,
+  hasWebCodecs,
+  joined,
+  type Pcm,
+  PcmDecoder,
+  runs,
+} from './decode.js';
+import { RATE } from './resample.js';
 import { openBlob, openUrl, SegmentedSource, type Source } from './sources.js';
 
 type Post = (m: FromAudio, transfer?: Transferable[]) => void;
 
-/** Frames before the window that the decoder sees and the caller does not. */
+/** Seconds before and after a piece that the decoder sees and the caller does not. */
 const LEAD_IN = 0.25;
+const LEAD_OUT = 0.1;
+/** Seconds decoded in one go. Windows take turns at it: the one a viewer waits for is soon in. */
+const PIECE = 4;
+/** Seconds kept of a stretch, and how many stretches are: 6 MB at most. */
+const KEEP = 60;
+const STRETCHES = 3;
+
+/** Decoded sound, which grows at its end: a window that starts in it goes on with it. */
+interface Stretch extends Pcm {
+  clock: Clock;
+}
+
+const endOf = ({ t0, pcm }: Pcm): number => t0 + pcm.length / RATE;
 
 export class AudioRole {
   private source: Source | null = null;
@@ -30,9 +53,11 @@ export class AudioRole {
 
   constructor(private readonly post: Post) {}
 
-  /** Windows are decoded one at a time: the decoder is one instance, and two in flight would
+  /** Pieces are decoded one at a time: the decoder is one instance, and two in flight would
    * hand each other's samples back. */
   private decoding: Promise<unknown> = Promise.resolve();
+  /** The one used last comes last. */
+  private stretches: Stretch[] = [];
   private readonly reading = new Map<number, AbortController>();
 
   async handle(m: ToAudio): Promise<void> {
@@ -44,7 +69,8 @@ export class AudioRole {
       else if (m.type === 'trim') this.source?.trim?.(m.keep);
     } catch (err) {
       const id = 'id' in m ? m.id : undefined;
-      const code = err instanceof SubbotError ? err.code : 'audio_unreadable';
+      const other = (err as Error)?.name === 'AbortError' ? 'aborted' : 'audio_unreadable';
+      const code = err instanceof SubbotError ? err.code : other;
       this.post({
         type: 'error',
         id,
@@ -54,26 +80,22 @@ export class AudioRole {
     }
   }
 
-  private async init({
-    source: spec,
-    language,
-    ask,
-  }: Extract<ToAudio, { type: 'init' }>): Promise<void> {
+  private async init({ source: spec, ask }: Extract<ToAudio, { type: 'init' }>): Promise<void> {
     // fetch is a method of the global: handed over bare and called as a property of
     // a source it throws "Illegal invocation". A wrapper keeps the receiver.
     const fetchFn: Fetch = async (url, init, what) => {
-      const res = await (ask ? this.ask(url, init, what) : fetch(url, init));
+      const res = await (ask ? this.ask(url, init, what) : limitedFetch(url, init));
       if (spec.parts && new Headers(init?.headers).has('range')) await partOnly(res);
       return res;
     };
-    if (spec.kind === 'blob') this.source = await openBlob(spec.blob, language);
-    else if (spec.kind === 'url') this.source = await openUrl(spec.url, language, fetchFn);
+    if (spec.kind === 'blob') this.source = await openBlob(spec.blob, spec.sound);
+    else if (spec.kind === 'url') this.source = await openUrl(spec.url, spec.sound, fetchFn);
     else if (spec.kind === 'hls')
-      this.source = await new SegmentedSource('hls', fetchFn, language).openHls(spec.url);
-    else this.source = await new SegmentedSource('dash', fetchFn, language).openDash(spec.url);
-    const { duration, codec, container } = this.source;
+      this.source = await new SegmentedSource('hls', fetchFn, spec.sound).openHls(spec.url);
+    else this.source = await new SegmentedSource('dash', fetchFn, spec.sound).openDash(spec.url);
+    const { duration, codec, container, sound = '' } = this.source;
     await this.check(codec);
-    this.post({ type: 'opened', duration, codec, container });
+    this.post({ type: 'opened', duration, codec, container, sound });
   }
 
   /** `fetch`, made by the page. */
@@ -124,11 +146,16 @@ export class AudioRole {
   }
 
   /** What the browser cannot play in a film it can, an advert say, is a silence. */
-  private async decode(chunks: EncodedChunk[], main: AudioCodec, from: number): Promise<Pcm> {
+  private async decode(
+    chunks: EncodedChunk[],
+    main: AudioCodec,
+    from: number,
+    clock: Clock,
+  ): Promise<Pcm> {
     const parts: Pcm[] = [];
     for (const run of runs(chunks)) {
       const d = await this.decoderFor(run[0]?.codec ?? main);
-      if (d) parts.push(await d.decode(run, from));
+      if (d) parts.push(await d.decode(run, from, clock));
     }
     return joined(parts, from);
   }
@@ -139,18 +166,85 @@ export class AudioRole {
     const stop = new AbortController();
     this.reading.set(id, stop);
     try {
-      // Two windows fetch side by side: the one a viewer waits for is not held up by the other.
-      const chunks = await s.chunks(Math.max(0, t0 - LEAD_IN), t1, stop.signal, whole);
-      const run = () => {
-        stop.signal.throwIfAborted();
-        return this.decode(chunks, s.codec, whole ? (chunks[0]?.ts ?? t0) : t0);
-      };
-      const decoded = this.decoding.then(run, run);
-      this.decoding = decoded;
-      const { t0: at, pcm } = await decoded;
-      this.post({ type: 'pcm', id, t0: at, pcm, duration: s.duration }, [pcm.buffer]);
+      const got = await this.sound(s, t0, t1, stop.signal, whole);
+      const { duration } = s;
+      this.post({ type: 'pcm', id, ...got, duration }, [got.pcm.buffer]);
     } finally {
       this.reading.delete(id);
     }
+  }
+
+  /** What there is from `t0` to `t1`, or `whole`: all that comes with that. */
+  private async sound(
+    s: Source,
+    t0: number,
+    t1: number,
+    signal: AbortSignal,
+    whole?: boolean,
+  ): Promise<Pcm> {
+    let on = this.stretch(t0, whole);
+    const from = endOf(on);
+    if (from < t1) {
+      // Two windows fetch side by side: the one a viewer waits for is not held up by the other.
+      const chunks = await s.chunks(Math.max(0, from - LEAD_IN), t1 + LEAD_OUT, signal, whole);
+      if (whole && chunks[0]) {
+        // From its start to its end.
+        t0 = chunks[0].ts;
+        t1 = (chunks[chunks.length - 1] as EncodedChunk).ts + 1;
+        on = this.stretch(t0, whole);
+      }
+      const more = () => {
+        signal.throwIfAborted();
+        return this.more(on, chunks, s.codec, t0, t1);
+      };
+      for (let all = false; !all; ) {
+        const piece = this.decoding.then(more, more);
+        this.decoding = piece;
+        all = !(await piece);
+      }
+      // Others may have gone on with it for so long that this one's start was let go of.
+      if (on.t0 > t0) return this.sound(s, t0, t1, signal);
+    }
+    const at = (t: number) => Math.round((t - on.t0) * RATE);
+    return { t0, pcm: on.pcm.slice(at(t0), at(t1)) };
+  }
+
+  /** The stretch that a window from `t0` on is in: one there is, or a new one, which `fresh` is. */
+  private stretch(t0: number, fresh?: boolean): Stretch {
+    const has = (x: Pcm) => !fresh && x.t0 <= t0 && t0 - endOf(x) < LEAD_IN;
+    const on = this.stretches.find(has) ?? { t0, pcm: new Int16Array(0), clock: new Map() };
+    this.stretches = [...this.stretches.filter((x) => x !== on), on].slice(-STRETCHES);
+    return on;
+  }
+
+  /**
+   * Decodes the next piece of a stretch, for a window from `t0` to `t1`. False when it is
+   * there up to `t1`, or ends before.
+   */
+  private async more(
+    on: Stretch,
+    chunks: EncodedChunk[],
+    main: AudioCodec,
+    t0: number,
+    t1: number,
+  ): Promise<boolean> {
+    const from = endOf(on);
+    if (t1 - from < 1 / RATE || !chunks.some((c) => c.ts >= from)) return false;
+    const to = Math.min(t1, from + PIECE);
+    const near = chunks.filter((c) => c.ts >= from - LEAD_IN && c.ts < to + LEAD_OUT);
+    const got = await this.decode(near, main, from, on.clock);
+    const skip = Math.round((got.t0 - from) * RATE);
+    // Where nothing is and something comes after it is a silence. Else it is the end.
+    const full = Math.round((to - from) * RATE);
+    const n = chunks.some((c) => c.ts >= to) ? full : Math.min(full, skip + got.pcm.length);
+    // What is let go of is never the window's own.
+    const old = Math.min(on.pcm.length + n - KEEP * RATE, Math.round((t0 - on.t0) * RATE));
+    const kept = on.pcm.subarray(Math.max(0, old));
+    const pcm = new Int16Array(kept.length + n);
+    pcm.set(kept);
+    if (skip < n) pcm.set(got.pcm.subarray(0, n - skip), kept.length + skip);
+    on.t0 += (on.pcm.length - kept.length) / RATE;
+    on.pcm = pcm;
+    return n === full && to < t1;
   }
 }

@@ -625,6 +625,7 @@ const artplayer: PlayerBinding = {
       const { option } = (target as Any).subtitle as { option?: { url?: string } };
       return option ? option.url === (added as TrackSpec).url : published(target).at(-1) === added;
     },
+    hidden: (target) => ((target as Any).subtitle as Any).show === false,
     clear(target) {
       // Guarded on having published, because the element being removed is the one
       // ArtPlayer builds for whatever subtitle is current. On a player we never gave

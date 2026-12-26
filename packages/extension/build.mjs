@@ -13,7 +13,7 @@
  *
  *   node build.mjs [chrome|firefox ...]   both when none is named
  */
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -113,7 +113,9 @@ async function one(target) {
   await mkdir(out, { recursive: true });
   await bundle(target, out);
   await cp(join(here, 'static'), out, { recursive: true });
-  await cp(pkg('subbot/wasm/dist/subbot.wasm'), join(out, 'subbot.wasm'));
+  const engines = pkg('subbot/wasm/dist');
+  for (const name of await readdir(engines))
+    if (/\.(wasm|bin)$/.test(name)) await cp(join(engines, name), join(out, name));
   await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest(target), null, 2)}\n`);
 
   for (const f of ['content.js', 'popup.js', 'ai.js', 'subbot-worker.js', 'worker-host.js']) {

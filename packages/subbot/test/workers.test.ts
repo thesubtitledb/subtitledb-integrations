@@ -16,7 +16,7 @@ function manual() {
   return { w, sent };
 }
 
-const assets = { wasmUrl: 'w', modelUrl: 'm', vadUrl: null, cacheName: 'c' };
+const assets = { wasmUrl: 'w', modelUrl: 'm', cacheName: 'c' };
 
 describe('AsrWorker', () => {
   it('posts init first, reports progress and resolves ready', async () => {
@@ -35,7 +35,7 @@ describe('AsrWorker', () => {
     expect(progress).toEqual([5]);
   });
 
-  it('streams segments and settles on done, with buffers transferred', async () => {
+  it('settles on done, and tells the worker of a window nobody waits for any more', async () => {
     const { w, sent } = manual();
     const a = new AsrWorker(
       () => w,
@@ -44,26 +44,22 @@ describe('AsrWorker', () => {
       () => {},
     );
     w.answer({ type: 'ready' });
-    const got: string[] = [];
     const pcm = new Int16Array(16000);
-    const p = a.transcribe(
-      pcm,
-      10,
-      11,
-      {
-        language: 'en',
-        translate: false,
-        audioCtx: 64,
-        tokenTimestamps: true,
-        maxLen: 0,
-        singleSegment: true,
-        maxChars: 80,
-      },
-      (s) => got.push(s.text),
-    );
+    const opts = {
+      language: 'en',
+      translate: false,
+      audioCtx: 64,
+      tokenTimestamps: true,
+      maxLen: 0,
+      singleSegment: true,
+      maxChars: 80,
+    };
+    const drop = new AbortController();
+    const p = a.transcribe(pcm, 10, 11, opts, drop.signal);
     const id = (sent[1] as { id: number }).id;
     expect(a.busy).toMatchObject({ t0: 10, t1: 11 });
-    w.answer({ type: 'segment', id, segment: { t0: 10, t1: 11, text: 'hi', nsp: 0, p: 1 } });
+    drop.abort();
+    expect(sent.at(-1)).toEqual({ type: 'cancel', id });
     w.answer({
       type: 'done',
       id,
@@ -72,7 +68,6 @@ describe('AsrWorker', () => {
       ms: 5,
     });
     const r = await p;
-    expect(got).toEqual(['hi']);
     expect(r.lang).toBe('en');
     expect(a.busy).toBeNull();
   });
@@ -87,11 +82,11 @@ describe('AsrWorker', () => {
       (e) => failed.push(e),
     );
     w.answer({ type: 'ready' });
-    const p = a.detect(new Int16Array(10));
+    const p = a.listen(new Int16Array(10), 0);
     const id = (sent[1] as { id: number }).id;
     w.answer({ type: 'error', id, message: 'bad audio', code: 'decode_failed' });
     await expect(p).rejects.toMatchObject({ code: 'decode_failed' });
-    const q = a.detect(new Int16Array(10));
+    const q = a.listen(new Int16Array(10), 0);
     w.onerror?.({ message: 'boom' });
     await expect(q).rejects.toMatchObject({ code: 'worker_failed', message: 'boom' });
     expect(failed).toHaveLength(1);
@@ -126,7 +121,7 @@ describe('AsrWorker', () => {
     const ready = a.ready;
     a.terminate();
     await expect(ready).rejects.toMatchObject({ code: 'aborted' });
-    await expect(a.detect(new Int16Array(1))).rejects.toMatchObject({ code: 'aborted' });
+    await expect(a.listen(new Int16Array(1), 0)).rejects.toMatchObject({ code: 'aborted' });
   });
 });
 

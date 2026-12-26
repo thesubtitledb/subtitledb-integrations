@@ -29,9 +29,9 @@ export type TranscribeDevice = 'auto' | 'webgpu' | 'wasm';
  * How much of the device to spend.
  *
  *   'fast'      the small model only. Fewest bytes and cores; the first cue soonest.
- *   'balanced'  the small model keeps up with playback and the base model re-does
- *               every window behind it. The default.
- *   'best'      the base model live and the small (244 MB) model behind it.
+ *   'balanced'  the small model keeps up with playback and a bigger one re-does every
+ *               window behind it, or takes its place where cores are few. The default.
+ *   'best'      the base model live and the small (264 MB) model behind it.
  */
 export type TranscribeQuality = 'fast' | 'balanced' | 'best';
 
@@ -114,7 +114,7 @@ export interface TranscribeOptions {
   /** `translate` targets English only, whatever the audio language. */
   task?: TranscribeTask;
   device?: TranscribeDevice;
-  /** The audio's language, or `auto` (the default) to detect it from the first seconds. */
+  /** The audio's language, or `auto` (the default) to detect it all through the film. */
   language?: string;
   /**
    * Where to read the audio from, when the media element's own source is not readable
@@ -125,7 +125,7 @@ export interface TranscribeOptions {
    * audio and playback keeps its own URL. Defaults to the element's `currentSrc`.
    */
   source?: string;
-  /** Where the models are fetched from. Default: the whisper.cpp mirror on HuggingFace. */
+  /** Where the models are fetched from, a directory with their files. Default: HuggingFace. */
   models?: string;
   /**
    * The small pill on the video: what SubBot is doing, with a progress ring and the
@@ -180,6 +180,11 @@ export interface TranscribeRequest {
    * null. `lang` is the spoken language. On a file the engine stops and returns it.
    */
   identify?: (lang: string, cues: SpeechCue[]) => Promise<IdentifiedText | null>;
+  /**
+   * Called after the file was returned, when the viewer changes to another soundtrack: the
+   * lines are not of that one. While it still runs, the engine sees to that itself.
+   */
+  again?: () => void;
 }
 
 /**
@@ -205,6 +210,8 @@ export interface LoadContext {
   media?: HTMLMediaElement | null;
   /** The player object driving it, when there is one. */
   player?: unknown;
+  /** The transcription is of a soundtrack the viewer has left: load it again. */
+  again?: () => void;
 }
 
 /** `auto` means the models `quality` picks. */
@@ -256,7 +263,8 @@ export function resolveTranscribe(
 export function syntheticCandidate(language: string): Candidate {
   const subtitle: BundleSubtitle = {
     id: SYNTHETIC_ID,
-    language,
+    // Players hand it to the browser, which knows no language called `auto`.
+    language: language === 'auto' ? 'und' : language,
     format: 'vtt',
     season: null,
     episode: null,

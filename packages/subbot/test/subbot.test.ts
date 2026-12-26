@@ -1,13 +1,18 @@
 import type { ResolvedTranscribe, TranscribeRequest } from '@subtitledb/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_VAD_URL } from '../src/asr/models.js';
 import { TrackRenderer } from '../src/render.js';
 import { Intervals, POOL_LEAD, SEAM } from '../src/schedule.js';
 import { Subbot, type SubbotState } from '../src/subbot.js';
 import { dropWarm, warmUp } from '../src/warm.js';
 import { LOAD_MS } from '../src/workers.js';
 import { pass, settle, steppedClock, until } from './clock.js';
-import { type FakeOptions, fakeMedia, fakeSpawn, type Truth } from './fake-workers.js';
+import {
+  type FakeLog,
+  type FakeOptions,
+  fakeMedia,
+  fakeSpawn,
+  type Truth,
+} from './fake-workers.js';
 
 const DEPS = {
   workerUrl: 'https://cdn.test/v/1/w.js',
@@ -20,6 +25,11 @@ function lines(duration: number): Truth[] {
   for (let t = 0.5; t + 1.5 < duration; t += 2)
     out.push({ t0: t, t1: t + 1.4, text: `line at ${t}` });
   return out;
+}
+
+/** A line every so many seconds. */
+function sparse(from: number, to: number, every: number): Truth[] {
+  return lines(to).filter(({ t0 }) => t0 > from && t0 % every === 0.5);
 }
 
 /** Lines and pauses of all lengths, as people talk. */
@@ -86,9 +96,14 @@ function stubCue(): void {
   );
 }
 
+/** Whether a window can be interrupted. Which Node runs this does not say. */
+const interrupts = (can: boolean) =>
+  vi.stubGlobal('WebAssembly', can ? { promising: () => {} } : {});
+
 steppedClock();
 beforeEach(() => {
   vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
+  interrupts(true);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -147,7 +162,7 @@ describe('the first cue', () => {
   });
 
   // Within what was read by then, and past it.
-  for (const at of [2, 24])
+  for (const at of [4, 24])
     it(`is of what is on screen when the model took a while and the film played on to ${at} s`, async () => {
       const { log, media, run } = start({
         truth: lines(80),
@@ -157,8 +172,10 @@ describe('the first cue', () => {
       await until(() => log.reads.length === 1);
       (media as { currentTime: number }).currentTime = at;
       await until(() => log.windows.length > 0);
-      expect(log.windows[0]?.t0).toBeGreaterThanOrEqual(at);
-      expect(log.windows[0]?.t0).toBeLessThanOrEqual(at + 0.5);
+      const first = log.windows[0] ?? { t0: 0, t1: 0 };
+      expect(first.t0).toBeGreaterThan(at - 1.5);
+      expect(first.t0).toBeLessThanOrEqual(at + 0.5);
+      expect(first.t1).toBeGreaterThan(at + 0.5);
       // What was passed over is still transcribed, for the file.
       const { text } = await settle(run);
       expect(text).toContain('line at 0.5');
@@ -182,7 +199,77 @@ describe('the first cue', () => {
     await settle(run);
   });
 
-  it('is on screen before the second window is asked for', async () => {
+  it('was listened to while the model came in, and again further on when the film played on', async () => {
+    const { log, media, run } = start({
+      truth: lines(80),
+      duration: 80,
+      loadMs: { 'tiny-q8_0': 5000 },
+    });
+    await until(() => log.heard.length === 1);
+    (media as { currentTime: number }).currentTime = 6;
+    await until(() => log.windows.length > 0);
+    expect(log.heard).toHaveLength(2);
+    expect(log.windows[0]?.t0).toBe(log.heard[1]);
+    expect(log.heard[1]).toBeGreaterThan(4.5);
+    await settle(run);
+  });
+
+  it('is of the phrase a paused film stands in, however soon that ends', async () => {
+    for (let at = 10; at < 12; at += 0.1) {
+      const from = performance.now();
+      const { log, media, run } = start(
+        { truth: lines(30), duration: 30, earlyMs: 2000, loadMs: { 'tiny-q8_0': 4000 } },
+        {},
+        at,
+      );
+      await until(() => log.windows.length > 0);
+      expect(performance.now() - from).toBeLessThan(2100);
+      expect(log.heard).toHaveLength(1);
+      media.play('https://x.test/b.mp4');
+      await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
+    }
+  });
+
+  it('in English does not wait for the last words of the model, and is written again with them', async () => {
+    stubCue();
+    const from = performance.now();
+    const go = (language: string) =>
+      start(
+        { truth: lines(30), duration: 30, earlyMs: 2000, loadMs: { 'tiny-q8_0': 3000 } },
+        { language },
+      );
+    const { log, media, states, run } = go('en');
+    const shown = () => [...(media.textTracks[0]?.cues ?? [])].map((c) => (c as VTTCue).text);
+    await until(() => shown().length > 0);
+    expect(performance.now() - from).toBeLessThan(2100);
+    expect(shown()[0]).toBe('line at 0.5 or so');
+    // What is told is the download, until it is all in.
+    expect(states.map((s) => s.state)).not.toContain('live');
+    const { text } = await settle(run);
+    expect(text).not.toContain('or so');
+    expect(log.windows.filter((w) => w.t0 < 1)).toHaveLength(2);
+    // Any other language takes all of them.
+    const later = performance.now();
+    const de = go('de');
+    await until(() => de.log.windows.length > 0);
+    expect(performance.now() - later).toBeGreaterThanOrEqual(3000);
+    await settle(de.run);
+  });
+
+  it('is written again when the last words came in while it was written', async () => {
+    const { log, run } = start({
+      truth: lines(30),
+      duration: 30,
+      earlyMs: 2000,
+      loadMs: { 'tiny-q8_0': 2100 },
+      msPerSec: { 'tiny-q8_0': 100 },
+    });
+    const { text } = await settle(run);
+    expect(text).not.toContain('or so');
+    expect(log.windows.filter((w) => w.t0 < 1)).toHaveLength(2);
+  });
+
+  it('is on screen before the second window is written', async () => {
     const seen: Array<{ cue: number; windows: number }> = [];
     const { bot, log, run } = start({
       truth: lines(30),
@@ -191,7 +278,10 @@ describe('the first cue', () => {
     });
     const tick = setInterval(() => {
       if (bot.timeToFirstCue !== null && seen.length === 0)
-        seen.push({ cue: bot.timeToFirstCue, windows: log.windows.length });
+        seen.push({
+          cue: bot.timeToFirstCue,
+          windows: log.windows.filter((w) => w.done).length,
+        });
     }, 1);
     await settle(run);
     clearInterval(tick);
@@ -200,9 +290,67 @@ describe('the first cue', () => {
 });
 
 describe('the live tier', () => {
+  it.each([true, false])(
+    'reads the next window while one is written, and listens to it if it can: %s',
+    async (can) => {
+      interrupts(can);
+      const { log, run } = start({
+        truth: lines(200),
+        duration: 200,
+        msPerSec: { 'tiny-q8_0': 10 },
+        readMs: () => 60,
+        listenMs: 20,
+      });
+      const waits: number[] = [];
+      let free = 0;
+      let given = 0;
+      const tick = setInterval(() => {
+        const done = log.windows.filter((w) => w.done).length;
+        if (log.windows.length > given) {
+          given = log.windows.length;
+          if (free) waits.push(performance.now() - free);
+        }
+        free = done === given && given ? free || performance.now() : 0;
+      }, 1);
+      await settle(run);
+      clearInterval(tick);
+      // The first one is written in no time at all.
+      const later = waits.slice(1);
+      expect(later.length).toBeGreaterThan(8);
+      if (can) return expect(Math.max(...later)).toBeLessThan(15);
+      expect(Math.min(...later)).toBeGreaterThan(18);
+      expect(Math.max(...later)).toBeLessThan(40);
+    },
+  );
+
+  it.each([true, false])(
+    'keeps every worker of the pool at work, whether windows can be interrupted or not: %s',
+    async (can) => {
+      interrupts(can);
+      vi.stubGlobal('navigator', { hardwareConcurrency: 12, deviceMemory: 16 });
+      const { log, run } = start(
+        {
+          truth: lines(150),
+          duration: 150,
+          listenMs: 5,
+          msPerSec: { 'tiny-q8_0': 1, parakeet: 40 },
+        },
+        { quality: 'balanced' },
+      );
+      let most = 0;
+      const tick = setInterval(() => {
+        const at = log.windows.filter((w) => w.model === 'parakeet' && !w.done);
+        most = Math.max(most, at.length);
+      }, 1);
+      await settle(run);
+      clearInterval(tick);
+      expect(most).toBe(3);
+    },
+  );
+
   it('keeps to the playhead while the quality tier works on the same seconds', async () => {
     const { run, log } = start(
-      { truth: lines(60), duration: 60, msPerSec: { 'tiny-q8_0': 5, 'base-q8_0': 50 } },
+      { truth: lines(60), duration: 60, msPerSec: { 'tiny-q8_0': 5, parakeet: 50 } },
       { quality: 'balanced' },
     );
     await settle(run);
@@ -280,21 +428,14 @@ describe('the live tier', () => {
     expect(spent).toBeLessThan(60 + 3 * 45);
   });
 
-  it('works without a voice detector', async () => {
-    const truth = lines(40);
-    const { run } = start({ truth, duration: 40, noVad: true });
-    const { text } = await settle(run);
-    for (const l of truth) expect(text).toContain(l.text);
-  });
-
   it('leaves the network and the cores to the live tier until that has a lead', async () => {
     const { run, log } = start(
-      { truth: lines(100), duration: 100, suffix: { 'base-q8_0': ' better' } },
+      { truth: lines(100), duration: 100, suffix: { parakeet: ' better' } },
       { quality: 'balanced' },
       20,
     );
     await settle(run);
-    const first = log.windows.findIndex((w) => w.model === 'base-q8_0');
+    const first = log.windows.findIndex((w) => w.model === 'parakeet');
     const lead = Math.max(...log.windows.slice(0, first).map((w) => w.t1)) - 20;
     expect(lead).toBeGreaterThan(POOL_LEAD - 1);
     // And then starts with what the viewer sees next.
@@ -327,7 +468,6 @@ describe('the whole file', () => {
     const assets = {
       wasmUrl: DEPS.wasmUrl,
       modelUrl: 'https://m.test/ggml-tiny-q8_0.bin',
-      vadUrl: DEFAULT_VAD_URL,
       cacheName: 'subtitledb-subbot',
     };
     // No Cache API here, so the warm worker is the engine alone, as on a first visit.
@@ -355,7 +495,7 @@ describe('the whole file', () => {
 
   it('starts no warm worker while a run is on', async () => {
     const { spawn, log } = fakeSpawn({ truth: lines(20), duration: 20 });
-    const assets = { wasmUrl: 'w', modelUrl: 'm', vadUrl: null, cacheName: 'c' };
+    const assets = { wasmUrl: 'w', modelUrl: 'm', cacheName: 'c' };
     const run = new Subbot({ media: fakeMedia(0, 20), config: config() }, { ...DEPS, spawn }).run();
     expect(await warmUp(spawn, assets)).toBeNull();
     await settle(run);
@@ -413,14 +553,14 @@ describe('the whole file', () => {
     const notice = vi.spyOn(TrackRenderer.prototype, 'status');
     const truth = lines(30);
     const { run, log, states } = start(
-      { truth, duration: 30, suffix: { 'tiny-q8_0': ' [live]', 'base-q8_0': ' [quality]' } },
+      { truth, duration: 30, suffix: { 'tiny-q8_0': ' [live]', parakeet: ' [quality]' } },
       { quality: 'balanced' },
     );
     const { text } = await settle(run);
     expect(text).toContain('[quality]');
     expect(text).not.toContain('[live]');
     const models = new Set(log.windows.map((w) => w.model));
-    expect(models).toEqual(new Set(['tiny-q8_0', 'base-q8_0']));
+    expect(models).toEqual(new Set(['tiny-q8_0', 'parakeet']));
     // Where each has been, for a page that shows it.
     const live = states.flatMap((s) => (s.state === 'live' ? [s] : []));
     const sum = (at: Array<[number, number]> = []) => at.reduce((n, [a, b]) => n + b - a, 0);
@@ -440,45 +580,489 @@ describe('the whole file', () => {
     expect(log.windows[0]?.model).toBe('tiny-q8_0');
   });
 
-  it('keeps the live lines where the bigger model gets lost', async () => {
-    const truth = lines(60);
+  it.each([
+    ['en', 'parakeet'],
+    ['de', 'base-q8_0'],
+  ])('is re-done in the language it is in, %s, by %s and no other', async (lang, bigger) => {
+    // One line from the playhead on, which is not enough to know the language by.
+    const truth = lines(60).map((l) => ({ ...l, text: `${l.text}, twenty two` }));
+    const { run, log } = start({ truth, duration: 60, lang }, { quality: 'balanced' }, 55);
+    const { text } = await settle(run);
+    // Digits are written for English words alone.
+    expect(text).toContain(lang === 'en' ? 'line at 2.5, 22' : 'line at 2.5, twenty two');
+    expect(new Set(log.windows.map((w) => w.model))).toEqual(new Set(['tiny-q8_0', bigger]));
+    expect(log.spawned).toBe(4);
+  });
+
+  it.each([8, 4])(
+    'leaves what the bigger model gets lost in to the small one, on %i cores',
+    async (n) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: n, deviceMemory: 8 });
+      const truth = lines(200);
+      const { run, log } = start(
+        {
+          truth,
+          duration: 200,
+          suffix: { parakeet: ' better' },
+          bad: (model, t0, t1) => model === 'parakeet' && t0 < 125 && t1 > 95 && 'lost',
+        },
+        { quality: 'balanced' },
+        // The small one has nothing to do there any more, but for this.
+        150,
+      );
+      const { text } = await settle(run);
+      for (const l of truth) expect(text).toContain(l.text);
+      expect(text).toContain('line at 110.5\n');
+      expect(text).toContain('line at 2.5 better');
+      expect(log.windows.some((w) => w.model === 'base-q8_0')).toBe(false);
+      // The audio, the small one and two bigger ones, or one and the small one again.
+      expect(log.spawned).toBe(4);
+    },
+  );
+
+  it.each([8, 4])(
+    'leaves a film that only begins in English to the other, on %i cores',
+    async (n) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: n, deviceMemory: 8 });
+      const { run, log } = start(
+        {
+          truth: lines(400),
+          duration: 400,
+          lang: (t0) => (t0 < 40 ? 'en' : 'es'),
+          suffix: { 'base-q8_0': ' better' },
+          // Of the first of it, too.
+          bad: (_model, t0) => ((t0 > 38 && t0 < 50) || (t0 > 78 && t0 < 92)) && 'sure',
+        },
+        { quality: 'balanced' },
+      );
+      const { text } = await settle(run);
+      // All of it by one of the two bigger ones, and what is Spanish as Spanish.
+      expect(text.match(/line at/g)).toHaveLength(lines(400).length);
+      expect(text.match(/ better\n/g)?.length).toBeGreaterThan(170);
+      expect(text).not.toContain(' in ');
+      expect(log.windows.filter((w) => w.model === 'parakeet').length).toBeLessThan(60);
+      expect(log.terminated).toBe(log.spawned);
+    },
+  );
+
+  it('has the other do the window before that too, whichever worker had it', async () => {
+    // Three lines in Spanish that the English one is sure of, a silence, and on in Spanish.
     const { run } = start(
       {
-        truth,
-        duration: 60,
-        suffix: { 'base-q8_0': ' better' },
-        bad: (model, t0, t1) => model === 'base-q8_0' && t0 < 40 && t1 > 20 && 'lost',
+        truth: [...lines(119), ...sparse(128, 900, 2)],
+        duration: 900,
+        lang: (t) => (t < 112 ? 'en' : 'es'),
+        msPerSec: { 'tiny-q8_0': 43, parakeet: 57, 'base-q8_0': 90 },
+        bad: (_model, t0) => t0 > 112 && t0 < 118 && 'sure',
       },
       { quality: 'balanced' },
     );
     const { text } = await settle(run);
-    for (const l of truth) expect(text).toContain(l.text);
-    expect(text).toContain('line at 30.5\n');
-    expect(text).toContain('line at 2.5 better');
+    expect(text).not.toContain(' in en');
   });
+
+  it.each(['written', 'lost'])(
+    'has a line once that the small model began in the silence before it, %s by the bigger one',
+    async (how) => {
+      const truth = [...lines(15), { t0: 16, t1: 16.2, text: 'Yes.' }, ...sparse(18, 200, 2)];
+      const bad = (model: string, t0: number, t1: number) =>
+        how === 'lost' && model === 'parakeet' && t0 < 16 && t1 > 16.1 && how;
+      const fake: FakeOptions = { truth, duration: 200, starts: { 'Yes.': 13.9 }, bad };
+      const { text } = await settle(start(fake, { quality: 'balanced' }, 200).run);
+      expect(text.match(/Yes/g)).toHaveLength(1);
+    },
+  );
 
   it('lets the audio worker drop what the last tier has done, and nothing sooner', async () => {
     const { run, log } = start(
-      { truth: lines(90), duration: 90, msPerSec: { 'tiny-q8_0': 1, 'base-q8_0': 3 } },
+      { truth: lines(90), duration: 90, msPerSec: { 'tiny-q8_0': 1, parakeet: 3 } },
       { quality: 'balanced' },
     );
     await settle(run);
-    const better = log.windows.filter((w) => w.model === 'base-q8_0');
+    const better = log.windows.filter((w) => w.model === 'parakeet');
     expect(log.keeps.length).toBeGreaterThanOrEqual(better.length);
     // After its first window the audio past that is still there for the rest of them.
     expect(log.keeps[0]?.at(-1)?.[1]).toBeGreaterThanOrEqual(90);
     expect(log.keeps.at(-1)).toEqual([]);
   });
 
-  it('completes on the live tier alone when the machine is too small for a pool', async () => {
-    vi.stubGlobal('navigator', { hardwareConcurrency: 2, deviceMemory: 4 });
-    const truth = lines(20);
-    const { run, log, states } = start({ truth, duration: 20 }, { quality: 'balanced' });
-    const { text } = await settle(run);
-    for (const l of truth) expect(text).toContain(l.text);
-    expect(new Set(log.windows.map((w) => w.model))).toEqual(new Set(['tiny-q8_0']));
-    expect(states.at(-1)?.state).toBe('complete');
-    expect(states.findLast((s) => s.state === 'live')).toMatchObject({ heard: [[[0, 20]]] });
+  describe('on a machine too small for a pool', () => {
+    const [tiny, base, parakeet] = ['tiny-q8_0', 'base-q8_0', 'parakeet'];
+    const film: FakeOptions = {
+      truth: lines(400),
+      duration: 400,
+      msPerSec: { 'tiny-q8_0': 40, parakeet: 55, 'base-q8_0': 90 },
+      loadMs: { parakeet: 3000 },
+      suffix: { parakeet: ' better' },
+    };
+
+    it('is done by one model at a time: the bigger one takes the place of the small one', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      // It gets lost in one window, and not in the halves of that.
+      const bad = (model: string, t0: number, t1: number) =>
+        model === parakeet && t0 > 100 && t0 < 114 && t1 - t0 > 8 && 'lost';
+      const { run, log, media, states } = start({ ...film, bad }, { quality: 'balanced' });
+      await until(() => log.terminated > 0);
+      // From now on it does what the viewer waits for, too: a phrase first after a seek.
+      const before = log.windows.length;
+      media.seek(300);
+      const { text } = await settle(run);
+      const after = log.windows.slice(before);
+      expect(new Set(after.map((w) => w.model))).toEqual(new Set(['parakeet']));
+      const first = after.find((w) => w.t0 > 290);
+      expect((first?.t1 ?? 0) - (first?.t0 ?? 0)).toBeLessThan(4);
+      expect(text.match(/ better\n/g)).toHaveLength(film.truth.length);
+      // The audio and the two models. What is told of the work only grows.
+      expect([log.spawned, log.terminated]).toEqual([3, 3]);
+      const done = states.flatMap((s) =>
+        s.state === 'live' ? [s.heard.flat().reduce((n, [a, b]) => n + b - a, 0)] : [],
+      );
+      expect(done).toEqual([...done].sort((a, b) => a - b));
+      expect(done.at(-1)).toBeCloseTo(800);
+    });
+
+    it('is done by the small one again when the bigger one fails after all', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const from = performance.now();
+      const { run, log } = start(
+        { ...film, bad: (model, t0) => model !== 'tiny-q8_0' && t0 > 150 && 'fails' },
+        { quality: 'balanced' },
+      );
+      const { text } = await settle(run);
+      for (const l of film.truth) expect(text).toContain(l.text);
+      // It is given up in seconds, for there are no lines meanwhile.
+      expect(performance.now() - from).toBeLessThan(90_000);
+      expect(told).toHaveBeenCalledTimes(2);
+      expect(log.terminated).toBe(log.spawned);
+      told.mockRestore();
+    });
+
+    const lost = (model: string, t0: number, t1: number) => t0 < 205 && t1 > 200 && model;
+    it.each<[string, Partial<FakeOptions>, number]>([
+      [
+        'cannot be had for the rest',
+        { noMore: tiny, bad: (...w) => lost(...w) === parakeet && 'lost' },
+        190,
+      ],
+      [
+        'fails on the rest',
+        { bad: (...w) => lost(...w) && (w[0] === tiny ? 'fails' : 'lost') },
+        190,
+      ],
+      [
+        // The other bigger one would be too slow for this device, were there a choice.
+        'cannot be had when the language changes',
+        {
+          noMore: tiny,
+          lang: (t) => (t < 100 ? 'en' : 'es'),
+          msPerSec: { [tiny]: 150, parakeet: 200, [base]: 320 },
+        },
+        film.truth.length,
+      ],
+    ])('goes on without the small one when that %s', async (_why, trouble, least) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { run, log, states } = start({ ...film, ...trouble }, { quality: 'balanced' });
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)?.length).toBeGreaterThanOrEqual(least);
+      expect(text).not.toContain(' in ');
+      expect(states.at(-1)?.state).toBe('complete');
+      // Nothing is said to be done before it is: that grows by a window at a time.
+      const done = states.flatMap((s) => (s.state === 'live' ? [s.covered] : []));
+      expect(Math.max(...done.map((s, i) => s - (done[i - 1] ?? 0)))).toBeLessThan(20);
+      expect(told).toHaveBeenCalledOnce();
+      expect(log.terminated).toBe(log.spawned);
+      told.mockRestore();
+    });
+
+    it.each([40, 170])(
+      'has the small one beside the English one for a song, at %i ms for a second',
+      async (ms) => {
+        vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+        const song = (t0: number) => t0 > 100 && t0 < 150;
+        // A single window later on is left to it in the end.
+        const bad = (model: string, t0: number) =>
+          model === parakeet && (song(t0) || (t0 > 300 && t0 < 311)) && 'lost';
+        // It is not in before the song is over.
+        const loadMs = { parakeet: 3000, [tiny]: 120 * ms };
+        const msPerSec = { [tiny]: ms, parakeet: 1.3 * ms };
+        const fake = { ...film, bad, loadMs, msPerSec };
+        const { run, log, states } = start(fake, { quality: 'balanced' });
+        const { text } = await settle(run);
+        expect(text.match(/line at/g)).toHaveLength(film.truth.length);
+        expect(text.match(/ better/g)?.length).toBeGreaterThan(165);
+        // What is told of the work goes on while it comes in.
+        const done = states.flatMap((s) => (s.state === 'live' ? [s.covered] : []));
+        expect(Math.max(...done.map((s, i) => s - (done[i - 1] ?? 0)))).toBeLessThan(31);
+        expect(log.models).toEqual([tiny, parakeet, tiny, tiny]);
+        // The lines of the song are there before the rest of the film is done.
+        const last = log.windows.findLastIndex((w) => song(w.t0));
+        expect(log.windows[last]?.model).toBe(tiny);
+        expect(last).toBeLessThan(log.windows.findIndex((w) => w.t0 > 290));
+        expect(log.windows.at(-1)?.t0).toBeGreaterThan(299);
+        // The English one hears only the beginning of it in halves.
+        const tries = log.windows.filter((w) => w.model === parakeet && song(w.t0));
+        expect(tries.length).toBeLessThan(20);
+      },
+    );
+
+    it('has the small one finish a song that it has written half of', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      let half = 0;
+      const bad = (model: string, t0: number, t1: number) => {
+        if (model === tiny) return false;
+        half ||= Math.max(...log.windows.filter((w) => w.done).map((w) => w.t1));
+        return t1 > half - 10 && t0 < half + 10 && 'lost';
+      };
+      const { run, log } = start({ ...film, bad }, { quality: 'balanced' });
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(film.truth.length);
+      expect(log.windows.at(-1)?.model).toBe(parakeet);
+    });
+
+    it('has the small one back for a viewer who jumps, and not for a scene it has written', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const fake: FakeOptions = {
+        truth: lines(900),
+        duration: 900,
+        loadMs: { parakeet: 30_000 },
+        msPerSec: { [tiny]: 60, parakeet: 80 },
+        lang: (t) => (t > 100 && t < 140 ? 'es' : 'en'),
+      };
+      const { run, log, media } = start(fake, { quality: 'balanced' });
+      await until(() => log.windows.some((w) => w.model === parakeet && w.t0 > 126));
+      expect(log.models).toEqual([tiny, parakeet]);
+      media.seek(700);
+      await settle(run);
+      expect(log.models).toEqual([tiny, parakeet, tiny]);
+    });
+
+    it('leaves a song behind the viewer until the rest is done', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const bad = (model: string, t0: number) =>
+        model === parakeet && t0 > 100 && t0 < 140 && 'lost';
+      const { run, log } = start({ ...film, bad }, { quality: 'balanced' }, 300);
+      await until(() => log.windows.some((w) => w.t0 > 200 && w.t0 < 290));
+      expect(log.models).toEqual([tiny, parakeet]);
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(film.truth.length);
+    });
+
+    it('goes by how quick the small one is with no other beside it', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const lang = (t: number) => (t < 100 ? 'en' : 'es');
+      const msPerSec = {
+        get [tiny]() {
+          // Two are at work until the English one is stopped.
+          return log.models.length === 3 && log.terminated === 1 ? 250 : 125;
+        },
+        parakeet: 160,
+        [base]: 250,
+      };
+      const { run, log } = start({ ...film, lang, msPerSec }, { quality: 'balanced' });
+      await settle(run);
+      expect(log.models).toEqual([tiny, parakeet, tiny, base]);
+      // After 45 seconds, and not the two minutes of a slow one.
+      expect(log.windows.filter((w) => w.model === parakeet).at(-1)?.t0).toBeLessThan(170);
+    });
+
+    it('does not think again whether this device is quick enough once it has changed models', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      // By the English one's time the next one takes 270, and by the small one's 330. That is in
+      // late, and does what was given up after the change.
+      const msPerSec = {
+        [tiny]: 160,
+        get parakeet() {
+          // Slower once it is back, when that takes 310.
+          return log.models.includes(base) ? 198 : 172;
+        },
+        [base]: 330,
+      };
+      const fake: FakeOptions = {
+        truth: lines(1200),
+        duration: 1200,
+        lang: (t) => ((t > 200 && t < 290) || (t > 700 && t < 900) ? 'es' : 'en'),
+        msPerSec,
+        loadMs: { ...film.loadMs, [tiny]: 6000 },
+        suffix: { parakeet: ' better', [base]: ' better' },
+      };
+      const { run, log } = start(fake, { quality: 'balanced' });
+      const { text } = await settle(run);
+      expect(text.match(/ better/g)?.length).toBeGreaterThan(590);
+    });
+
+    it('has the small one leave again after a look further on', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const fake: FakeOptions = {
+        truth: lines(3600),
+        duration: 3600,
+        msPerSec: { [tiny]: 60, parakeet: 80 },
+        bad: (model, t0) =>
+          model === parakeet && ((t0 > 100 && t0 < 140) || (t0 > 3025 && t0 < 3040)) && 'lost',
+      };
+      const { run, log, media } = start(fake, { quality: 'balanced' });
+      await until(() => log.windows.some((w) => w.model === parakeet));
+      media.seek(3000);
+      await until(() => log.windows.some((w) => w.model === parakeet && w.t0 > 3050));
+      media.seek(0);
+      await settle(run);
+      // Not all that lies between, only what the English one got lost in.
+      const small = log.windows.filter((w) => w.model === tiny && w.t0 > 200 && w.t0 < 2990);
+      expect(small.length).toBeLessThan(20);
+    });
+
+    it('has the small one do a scene to the end that the viewer went back from', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const lang = (t: number) => (t > 330 && t < 370 ? 'es' : 'en');
+      const fake = { ...film, lang, loadMs: {} };
+      const { run, log, media } = start(fake, { quality: 'balanced' }, 300);
+      await until(() => log.models.length > 2);
+      const before = log.windows.length;
+      media.seek(100);
+      await settle(run);
+      const after = log.windows.slice(before);
+      const last = after.findLastIndex((w) => w.model === tiny && lang(w.t0) === 'es');
+      expect(last).toBeGreaterThan(0);
+      expect(last).toBeLessThan(after.findIndex((w) => w.t0 < 10));
+    });
+
+    describe('where the one for all languages is too slow', () => {
+      const slow = { ...film, msPerSec: { [tiny]: 170, parakeet: 226 } };
+      beforeEach(() => vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 }));
+
+      it('stays with the English one after a song when the small one cannot be had', async () => {
+        const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const bad = (model: string, t0: number) =>
+          model === parakeet && t0 > 100 && t0 < 170 && 'lost';
+        const { run, log } = start({ ...slow, bad, noMore: tiny }, { quality: 'balanced' });
+        const { text } = await settle(run);
+        told.mockRestore();
+        expect(text.match(/ better/g)?.length).toBeGreaterThan(155);
+        expect(log.models).not.toContain(base);
+      });
+
+      it('leaves a film to the small one that goes on in another language', async () => {
+        const lang = (t: number) => (t < 100 ? 'en' : 'es');
+        const bad = (model: string, t0: number) =>
+          model === parakeet && t0 > 170 && t0 < 186 && 'sure';
+        const { run, log } = start({ ...slow, lang, bad }, { quality: 'balanced' });
+        const { text } = await settle(run);
+        expect(text.match(/line at/g)).toHaveLength(film.truth.length);
+        expect(text).not.toContain(' in ');
+        expect(log.models).toEqual([tiny, parakeet, tiny]);
+      });
+    });
+
+    it.each<[string, (log: FakeLog) => boolean]>([
+      ['', (log) => log.windows.some((w) => w.model === parakeet && w.t0 > 100)],
+      [' when the small one is back for the rest', (log) => log.models.length > 2],
+    ])('gives up in three minutes on sound that cannot be read any more%s', async (_when, now) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const bad = (...w: [string, number, number]) => lost(...w) === parakeet && 'lost';
+      const fake: FakeOptions = { ...film, bad };
+      const { run, log } = start(fake, { quality: 'balanced' });
+      await until(() => now(log));
+      fake.badReads = 1e9;
+      const from = performance.now();
+      await expect(settle(run)).rejects.toThrow('Failed to fetch');
+      expect(performance.now() - from).toBeLessThan(200_000);
+    });
+
+    it('ends with the reason when none can be had any more', async () => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const lang = (t: number) => (t < 100 ? 'en' : 'es');
+      const { run, log } = start(
+        { ...film, lang, noMore: tiny, noModel: base },
+        { quality: 'balanced' },
+      );
+      await expect(settle(run)).rejects.toThrow('answered 503');
+      expect(log.terminated).toBe(log.spawned);
+      told.mockRestore();
+    });
+
+    it.each<[string, Partial<FakeOptions>, string[], number?]>([
+      [
+        'the English one gets lost again when it has come back',
+        { bad: (model, t0) => model === 'parakeet' && t0 > 200 && 'lost' },
+        [tiny, parakeet, tiny, base, tiny, parakeet, tiny, base],
+      ],
+      [
+        'there are two scenes in Spanish',
+        {
+          lang: (t) => ((t > 130 && t < 230) || (t > 500 && t < 600) ? 'es' : 'en'),
+          msPerSec: { 'tiny-q8_0': 120, parakeet: 160, 'base-q8_0': 250 },
+        },
+        [tiny, parakeet, tiny, base, tiny, parakeet, tiny, base, tiny, parakeet],
+      ],
+      [
+        'none is kept and there is a scene in Spanish',
+        { noStore: true, lang: (t) => (t > 100 && t < 300 ? 'es' : 'en') },
+        [tiny, parakeet, tiny, base],
+      ],
+      [
+        'none is kept and there is a scene in English',
+        { noStore: true, lang: (t) => (t > 100 && t < 300 ? 'en' : 'es') },
+        [tiny, base],
+      ],
+      [
+        'none is kept and there are songs',
+        { noStore: true, bad: (model, t0) => model === parakeet && t0 % 200 > 160 && 'lost' },
+        [tiny, parakeet, tiny],
+      ],
+      [
+        'somebody talks between the songs',
+        {
+          msPerSec: { 'tiny-q8_0': 8, parakeet: 20 },
+          bad: (model, t0) =>
+            model === parakeet && [8, 9, 11, 13].includes(Math.round(t0 / 14)) && 'lost',
+        },
+        [tiny, parakeet, tiny],
+      ],
+      ['only the end is in English', { lang: (t) => (t > 730 ? 'en' : 'es') }, [tiny, base]],
+      [
+        'the English one cannot be had again near the end',
+        { noMore: parakeet, lang: (t) => (t > 300 && t < 500 ? 'es' : 'en') },
+        [tiny, parakeet, tiny, base, tiny, parakeet, base],
+      ],
+      [
+        'there is a song under the credits',
+        { bad: (model, t0) => model === 'parakeet' && t0 > 780 && 'lost' },
+        [tiny, parakeet, tiny],
+      ],
+      [
+        'the English one fails near the end',
+        { bad: (model, t0) => model === 'parakeet' && t0 > 780 && 'fails' },
+        [tiny, parakeet, tiny],
+      ],
+      ['nobody says how long it is', { untold: true }, [tiny, parakeet]],
+      ['nobody does and it starts in the middle', { untold: true }, [tiny, parakeet], 450],
+    ])('loads no model in vain where %s', async (_where, fake, models, at) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const truth = lines(900);
+      const { run, log } = start({ truth, duration: 900, ...fake }, { quality: 'balanced' }, at);
+      const { text } = await settle(run);
+      told.mockRestore();
+      expect(log.models).toEqual(models);
+      expect(text.match(/line at/g)).toHaveLength(truth.length);
+    });
+
+    it.each<[string, object, Partial<FakeOptions>?, Partial<ResolvedTranscribe>?]>([
+      ['with little memory', { deviceMemory: 2 }],
+      ['with a touch screen that says nothing of its memory', { maxTouchPoints: 5 }],
+      ['that is slow', { deviceMemory: 8 }, { msPerSec: { 'tiny-q8_0': 250 } }],
+      ['too slow for the largest', { deviceMemory: 8 }, { lang: 'de' }, { quality: 'best' }],
+      ['with nothing to hear', { deviceMemory: 8 }, { truth: [] }],
+    ])('is left to the small model %s', async (_what, machine, fake = {}, over = {}) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, ...machine });
+      const { run, log } = start({ ...film, ...fake }, { quality: 'balanced', ...over });
+      const { text } = await settle(run);
+      for (const l of fake.truth ?? film.truth) expect(text).toContain(l.text);
+      // The audio and one model.
+      expect(log.spawned).toBe(2);
+    });
   });
 
   it('takes a language only once two windows with speech agree on it', async () => {
@@ -488,6 +1072,154 @@ describe('the whole file', () => {
     expect(live[0]).toMatchObject({ language: null });
     expect(live.at(-1)).toMatchObject({ language: 'en' });
     expect(live.some((s) => s.language === 'ja')).toBe(false);
+  });
+
+  it.each<[string, number, (t: number) => string, string, string]>([
+    ['goes on in English', 8, (t) => (t < 60 ? 'es' : 'en'), 'en', 'parakeet'],
+    ['goes on in English', 4, (t) => (t < 60 ? 'es' : 'en'), 'en', 'parakeet'],
+    ['goes on in German', 8, (t) => (t < 60 ? 'es' : 'de'), 'de', 'base-q8_0'],
+    ['goes back and forth', 8, (t) => (Math.floor(t / 50) % 2 ? 'en' : 'es'), 'es', 'base-q8_0'],
+    ['has a scene in Spanish', 8, (t) => (t > 95 && t < 195 ? 'es' : 'en'), 'en', 'parakeet'],
+    ['has a scene in Spanish', 4, (t) => (t > 95 && t < 195 ? 'es' : 'en'), 'en', 'parakeet'],
+  ])('writes what is said in its own language where a film %s, on %i cores', async (...args) => {
+    const [, hardwareConcurrency, lang, most, last] = args;
+    vi.stubGlobal('navigator', { hardwareConcurrency, deviceMemory: 8 });
+    const truth = lines(450);
+    const { run, log, states } = start({ truth, duration: 450, lang }, { quality: 'balanced' });
+    const { text } = await settle(run);
+    expect(text.match(/line at/g)).toHaveLength(truth.length);
+    expect(text).not.toContain(' in ');
+    // Found out twice for each change, once for each model. Not for every window.
+    expect(log.windows.filter((w) => w.opts.language !== lang(w.t0)).length).toBeLessThan(35);
+    expect(states.filter((s) => s.state === 'live').at(-1)).toMatchObject({ language: most });
+    // English has a bigger model of its own.
+    expect(log.windows.findLast((w) => w.model !== 'tiny-q8_0')?.model).toBe(last);
+  });
+
+  const answers = ({ t0 }: Truth) => (Math.floor(t0 / 16) % 2 ? t0 % 16 === 0.5 : t0 % 16 < 8);
+  it.each<[string, Truth[], number, string]>([
+    ['little is said after it', [...lines(100), ...sparse(100, 400, 8)], 0, 'en'],
+    ['some of that is like a third', [...lines(100), ...sparse(100, 400, 8)], 0, 'ja'],
+    ['the viewer is at the very end', lines(400), 400, 'en'],
+    [
+      'some still say a word in the old one',
+      [...lines(100), ...sparse(130, 400, 2).filter(answers)],
+      0,
+      'es',
+    ],
+  ])('hears that a film has changed its language where %s', async (...args) => {
+    const [, truth, at, every2nd] = args;
+    const later = (t: number) => (Math.floor(t / 16) % 2 ? every2nd : 'en');
+    const lang = (t: number) => (t < 100 ? 'es' : later(t));
+    // Not so sure that a few windows here and there would be enough.
+    const odds = () => 15;
+    const { run, log } = start({ truth, duration: 400, lang, odds }, {}, at);
+    const { text } = await settle(run);
+    expect((text.match(/ in es/g) ?? []).length).toBeLessThan(5);
+    // Whole windows, though the viewer has nothing ahead.
+    expect(log.windows.length).toBeLessThan(70);
+  });
+
+  it.each<[string, number, (t: number) => boolean]>([
+    ['one window of talk, and later on three with a short line in each', 370, () => true],
+    ['one of two short lines', 700, (t) => t % 48 > 24],
+  ])('goes on in the language of a film that has %s in another one', async (...args) => {
+    const [, duration, other] = args;
+    const lang = (t: number) => ((t > 200 && t < 214) || (t > 300 && other(t)) ? 'ja' : 'de');
+    const truth = [...lines(300), ...sparse(300, duration, 24)];
+    const { run, log } = start({ truth, duration, lang });
+    await settle(run);
+    expect(log.windows.filter((w) => lang(w.t0) === 'ja').length).toBeGreaterThan(3);
+    expect(log.windows.some((w) => w.opts.language === 'ja')).toBe(false);
+  });
+
+  it('writes a word in the old language in a scene in the new one as what it is', async () => {
+    const lang = (t: number) => (t < 100 || Math.floor(t / 16) % 2 ? 'en' : 'es');
+    const truth = [...lines(100), ...sparse(130, 400, 2).filter(answers)];
+    const odds = (t: number) => (lang(t) === 'en' ? 1000 : 30);
+    const { text } = await settle(start({ truth, duration: 400, lang, odds }).run);
+    expect(text).not.toContain(' in ');
+  });
+
+  it.each([
+    [0, 4],
+    [600, 4],
+    [600, 8],
+  ])(
+    'has the small model go over what the English one gave up, from %i on %i cores',
+    async (...args) => {
+      const [at, hardwareConcurrency] = args;
+      vi.stubGlobal('navigator', { hardwareConcurrency, deviceMemory: 8 });
+      const lang = (t: number) => (t > 150 && t < 250 ? 'es' : 'en');
+      const odds = (t: number, model: string) =>
+        model !== 'tiny-q8_0' && lang(t) === 'es' ? 1 : 30;
+      // The small one has more to do than that.
+      const bad = (model: string, t0: number) =>
+        model === 'parakeet' && ((t0 > 50 && t0 < 65) || (t0 > 700 && t0 < 715)) && 'lost';
+      const fake = { truth: lines(900), duration: 900, lang, odds, bad };
+      const { run, log } = start(fake, { quality: 'balanced' }, at);
+      const { text } = await settle(run);
+      expect(text).not.toContain(' in ');
+      // That and no more.
+      const small = log.windows.filter((w) => w.model === 'tiny-q8_0');
+      expect(small.filter((w) => w.t0 > 230 && w.t0 < 580).length).toBeLessThan(3);
+    },
+  );
+
+  it('has it finish that where the next model is on this device, and in at once', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+    const lang = (t: number) => (t > 154 && t < 254 ? 'es' : 'en');
+    const odds = (t: number, model: string) =>
+      model !== 'tiny-q8_0' && t > 149 && t < 254 ? 1 : 30;
+    const bad = (model: string, t0: number) =>
+      model === 'parakeet' && t0 > 125 && t0 < 154 && 'lost';
+    const msPerSec = { 'tiny-q8_0': 120, parakeet: 160, 'base-q8_0': 250 };
+    const loadMs = { 'tiny-q8_0': 500, parakeet: 1000, 'base-q8_0': 700 };
+    const fake = { truth: lines(900), duration: 900, lang, odds, bad, msPerSec, loadMs };
+    const { run } = start(fake, { quality: 'balanced' }, 600);
+    expect((await settle(run)).text).not.toContain(' in ');
+  });
+
+  it('does not wait for the small model where that fails', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+    const lang = (t: number) => (t > 150 && t < 250 ? 'es' : 'en');
+    const bad = (model: string, t0: number, t1: number) =>
+      model === 'tiny-q8_0' && t0 < 175 && t1 > 165 && 'fails';
+    const { run } = start({ truth: lines(400), duration: 400, lang, bad }, { quality: 'balanced' });
+    const from = performance.now();
+    await settle(run);
+    expect(performance.now() - from).toBeLessThan(60_000);
+  });
+
+  it('hears a language that comes back again and again for one window', async () => {
+    const lang = (t: number) => (t % 100 > 60 && t % 100 < 74 ? 'es' : 'en');
+    const { run, log } = start({ truth: lines(700), duration: 700, lang });
+    const { text } = await settle(run);
+    expect(log.windows.filter((w) => lang(w.t0) === 'es').length).toBeGreaterThan(6);
+    // The first ones too, which were written as English.
+    expect(text).not.toContain(' in ');
+  });
+
+  it.each<[string, (t: number) => boolean, (t: number) => number, number]>([
+    ['one window is in', (t) => t % 100 < 14 && t > 90 && t < 214, (t) => (t < 150 ? 1000 : 30), 1],
+    ['others sound a little like', (t) => t % 100 > 60 && t % 100 < 88, () => 10, 0],
+  ])('is sure before it takes a language that only %s', async (_what, there, odds, count) => {
+    const lang = (t: number) => (there(t) ? 'ja' : 'de');
+    const { run, log } = start({ truth: lines(900), duration: 900, lang, odds });
+    await settle(run);
+    expect(log.windows.filter((w) => w.opts.language === 'ja')).toHaveLength(count);
+  });
+
+  it('keeps what the small model heard in another language, however sure the English one is', async () => {
+    const lang = (t: number) => (t > 95 && t < 125 ? 'es' : 'en');
+    const msPerSec = { 'tiny-q8_0': 1, parakeet: 3 };
+    const { run, log } = start(
+      { truth: lines(300), duration: 300, lang, msPerSec, bad: () => 'sure' },
+      { quality: 'balanced' },
+    );
+    const { text } = await settle(run);
+    expect(text).not.toContain(' in ');
+    expect(log.windows.some((w) => w.model === 'base-q8_0')).toBe(false);
   });
 
   it('does not take a language from windows that gave no lines', async () => {
@@ -512,7 +1244,7 @@ describe('trouble on the way', () => {
     const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const truth = lines(80);
     const { run, states, log } = start(
-      { truth, duration: 80, ...trouble },
+      { truth, duration: 80, lang: 'de', ...trouble },
       { quality: 'balanced' },
       30,
     );
@@ -525,22 +1257,39 @@ describe('trouble on the way', () => {
     told.mockRestore();
   });
 
+  it.each<[string, Partial<FakeOptions>]>([
+    ['cannot be had', { noModel: 'parakeet' }],
+    ['fails on every window', { bad: (model) => model === 'parakeet' && 'fails' }],
+  ])('does English with the model for all languages when its own %s', async (_why, trouble) => {
+    const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { run, log } = start(
+      { truth: lines(80), duration: 80, suffix: { 'base-q8_0': ' better' }, ...trouble },
+      { quality: 'balanced' },
+    );
+    const { text } = await settle(run);
+    expect(text.match(/line at .* better\n/g)).toHaveLength(lines(80).length);
+    expect(told).toHaveBeenCalledOnce();
+    expect(log.terminated).toBe(log.spawned);
+    told.mockRestore();
+  });
+
   it('goes on without a bigger model that fails on every window', async () => {
     const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const truth = lines(80);
     const { run, states } = start(
-      { truth, duration: 80, bad: (model) => model === 'base-q8_0' && 'fails' },
+      { truth, duration: 80, bad: (model) => model !== 'tiny-q8_0' && 'fails' },
       { quality: 'balanced' },
     );
     const { text } = await settle(run);
     for (const l of truth) expect(text).toContain(l.text);
     expect(states.at(-1)?.state).toBe('complete');
-    expect(told).toHaveBeenCalledOnce();
+    // Of each of the two.
+    expect(told).toHaveBeenCalledTimes(2);
     told.mockRestore();
   });
 
   it('downloads the bigger model once, for as many workers as there are', async () => {
-    const fake = { truth: lines(60), duration: 60, msPerSec: { 'base-q8_0': 12 } };
+    const fake = { truth: lines(60), duration: 60, msPerSec: { parakeet: 12 } };
     const kept = start(fake, { quality: 'balanced' });
     const lost = start({ ...fake, noStore: true }, { quality: 'balanced' });
     await settle(Promise.all([kept.run, lost.run]));
@@ -559,6 +1308,16 @@ describe('trouble on the way', () => {
     expect(log.reads.length).toBeGreaterThan(6);
     for (const l of truth) expect(text).toContain(l.text);
     expect(states.some((s) => s.state === 'error')).toBe(false);
+  });
+
+  it('waits for audio that stays away after a silent opening', async () => {
+    const fake = { truth: sparse(30, 60, 2), duration: 60, badReads: 0 };
+    const { run, log } = start(fake);
+    await until(() => log.reads.length > 0);
+    await until(() => log.listens.length > 0);
+    fake.badReads = log.reads.length + 6;
+    const { text } = await settle(run);
+    expect(text.match(/line at/g)).toHaveLength(fake.truth.length);
   });
 
   it('gives up on audio that never comes', async () => {
@@ -584,6 +1343,22 @@ describe('trouble on the way', () => {
     await settle(run);
     expect(new Set(log.windows.map((w) => w.opts.language))).toEqual(new Set(['pt']));
   });
+
+  it.each([
+    ['de', 'en'],
+    ['en', 'es'],
+  ])(
+    'writes a film in the language the page says it is in, %s, though it sounds like %s',
+    async (language, lang) => {
+      const film = { truth: lines(300), duration: 300, lang };
+      const { run, log } = start(film, { language, quality: 'balanced' });
+      await settle(run);
+      expect(new Set(log.windows.map((w) => w.opts.language))).toEqual(new Set([language]));
+      // The English model has no part in the one, and is given up for good in the other.
+      const models = log.windows.map((w) => w.model);
+      expect(models.lastIndexOf('parakeet')).toBeLessThan(models.indexOf('base-q8_0'));
+    },
+  );
 });
 
 describe('any film', () => {
@@ -602,7 +1377,7 @@ describe('any film', () => {
         t = t1 + (rnd() < 0.3 ? 2 + 12 * rnd() : 0.1 + rnd());
       }
       const at = duration * rnd();
-      const msPerSec = { 'tiny-q8_0': 1 + 12 * rnd(), 'base-q8_0': 1 + 12 * rnd() };
+      const msPerSec = { 'tiny-q8_0': 1 + 12 * rnd(), parakeet: 1 + 12 * rnd() };
       const quality = i % 3 ? 'balanced' : 'fast';
       const { log, media, run } = start({ truth, duration, msPerSec }, { quality }, at);
       const moving =
@@ -615,7 +1390,7 @@ describe('any film', () => {
       if (moving) clearInterval(moving);
       const heard = new Intervals(SEAM);
       for (const w of log.windows)
-        if (w.done && w.model === (i % 3 ? 'base-q8_0' : 'tiny-q8_0')) heard.add(w.t0, w.t1);
+        if (w.done && (i % 3 === 0 || w.model !== 'tiny-q8_0')) heard.add(w.t0, w.t1);
       for (const l of truth) {
         if (l.t1 - l.t0 > 2 * SEAM) expect(heard.has(l.t0 + SEAM, l.t1 - SEAM)).toBe(true);
         // The stand-in says a line only to who hears its start.
@@ -657,7 +1432,8 @@ describe('captions off in the browser menu', () => {
 });
 
 describe('a seek', () => {
-  it('drops a far window that is not all but done and restarts at the new playhead', async () => {
+  it.each([true, false])('drops a window far from it (one that can be: %s)', async (can) => {
+    interrupts(can);
     const ac = new AbortController();
     const { spawn, log } = fakeSpawn({
       truth: lines(120),
@@ -673,7 +1449,8 @@ describe('a seek', () => {
     await until(() => log.windows.length === 2);
     media.seek(90);
     await until(() => log.windows.length === 3);
-    expect(log.terminated).toBe(1);
+    expect(log.windows[1]?.done).toBe(false);
+    expect(log.terminated).toBe(can ? 0 : 1);
     expect(log.windows[2]?.t0).toBeGreaterThanOrEqual(90);
     expect(log.windows[2]?.t1).toBeLessThanOrEqual(92.5);
     ac.abort();
@@ -719,6 +1496,24 @@ describe('a seek', () => {
     expect(log.reads).toHaveLength(4);
     await settle(run);
     expect(log.cancelled).toBe(0);
+  });
+
+  it('stops the read of what would have come next', async () => {
+    const { log, media, run } = start({
+      truth: lines(200),
+      duration: 200,
+      readMs: (t0) => (t0 > 0 && t0 < 60 ? 5000 : 1),
+    });
+    // The first window is done, and the sound of the second still on its way.
+    await until(() => log.windows[0]?.done === true);
+    await pass(100);
+    expect(log.reads).toHaveLength(2);
+    media.seek(120);
+    await until(() => log.windows.length > 1);
+    expect(log.windows[1]?.t0).toBeGreaterThanOrEqual(120);
+    expect(log.cancelled).toBe(1);
+    media.play('https://x.test/b.mp4');
+    await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
   });
 
   it('does not wait for audio of the place the viewer has left', async () => {
@@ -877,6 +1672,239 @@ describe('failure', () => {
     media.play('https://x.test/b.mp4');
     await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
     expect(log.terminated).toBe(log.spawned);
+  });
+
+  describe('on another soundtrack', () => {
+    /** hls.js, which the viewer picks a soundtrack in, on a film with a Spanish one. */
+    function film(fake: Partial<FakeOptions> = {}, over: Partial<TranscribeRequest> = {}) {
+      const hls = {
+        url: 'https://x.test/a.m3u8',
+        levels: [],
+        on: () => {},
+        audioTracks: [{ name: 'Original' }, { name: 'Doblaje' }, { name: 'Descriptive' }],
+        audioTrack: 0,
+      };
+      const dubs = { Doblaje: lines(120).map((l) => ({ ...l, text: `línea a ${l.t0}` })) };
+      const all: FakeOptions = { truth: lines(120), dubs, duration: 120, ...fake };
+      const { spawn, log } = fakeSpawn(all);
+      const again = vi.fn();
+      const media = fakeMedia(0, 120);
+      const bot = new Subbot(
+        { media, player: hls, config: config(), again, ...over },
+        { ...DEPS, spawn },
+      );
+      return { hls, log, again, media, fake: all, run: bot.run() };
+    }
+
+    it('reads the one the viewer listens to, and starts over when they change it', async () => {
+      const { hls, log, again, run } = film({ msPerSec: { 'tiny-q8_0': 100 } });
+      await until(() => log.windows.length > 3);
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(log.opens.map((o) => o.sound?.name)).toEqual(['Original', 'Doblaje']);
+      expect(text).toContain('línea a 0.5\n');
+      expect(text.match(/línea/g)).toHaveLength(lines(120).length);
+      // Nothing of what was heard of the first one, nor of what was on its way.
+      expect(text).not.toContain('line');
+      expect(again).not.toHaveBeenCalled();
+    });
+
+    it.each([8, 4])('has the bigger model for its language do it, on %i cores', async (cores) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: cores, deviceMemory: 8 });
+      const { hls, log, run } = film(
+        { msPerSec: { parakeet: 100 }, suffix: { 'base-q8_0': ' better' } },
+        { config: config({ quality: 'balanced' }) },
+      );
+      await until(() => log.windows.some((w) => w.model === 'parakeet' && w.done));
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(text.match(/línea a .* better\n/g)).toHaveLength(lines(120).length);
+      expect(text).not.toContain('line');
+      expect(log.terminated).toBe(log.spawned);
+    });
+
+    it('waits for the sound of the other one as long as for any', async () => {
+      const { hls, log, fake, run } = film({ msPerSec: { 'tiny-q8_0': 100 } });
+      await until(() => log.windows.length > 3);
+      hls.audioTrack = 1;
+      await until(() => log.opens.length > 1);
+      fake.badReads = log.reads.length + 6;
+      const { text } = await settle(run);
+      expect(text.match(/línea/g)).toHaveLength(lines(120).length);
+    });
+
+    it('does so too when the small model fails that came back for the old one', async () => {
+      const told = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+      const loads = () => log.models.filter((m) => m === 'tiny-q8_0').length;
+      const { hls, log, run } = film(
+        {
+          // It comes back once more for what the other bigger one gets lost in.
+          bad: (model, t0) => {
+            if (model !== 'tiny-q8_0') return t0 > 60 && t0 < 75 && 'lost';
+            return loads() === 2 && 'fails';
+          },
+        },
+        { config: config({ quality: 'balanced' }) },
+      );
+      await until(() => loads() === 2);
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(text.match(/línea/g)).toHaveLength(lines(120).length);
+      expect(told).toHaveBeenCalled();
+      expect(log.terminated).toBe(log.spawned);
+      told.mockRestore();
+    });
+
+    it('does without a model for it that would have to be downloaded again', async () => {
+      const { hls, log, run } = film(
+        { noStore: true, lang: (t) => (t < 40 ? 'en' : 'es') },
+        { config: config({ quality: 'balanced' }) },
+      );
+      await until(() => log.models.includes('base-q8_0'));
+      hls.audioTrack = 1;
+      await settle(run);
+      expect(log.models.filter((m) => m === 'parakeet')).toHaveLength(1);
+    });
+
+    it('does so too while a window of the old one is being read', async () => {
+      const { hls, log, run } = film({ readMs: (t0) => (t0 > 20 ? 4000 : 1) });
+      await until(() => log.reads.some(([t0]) => t0 > 20));
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(text.match(/línea/g)).toHaveLength(lines(120).length);
+      expect(text).not.toContain('line');
+    });
+
+    it('goes on when the other one is the same', async () => {
+      const { hls, log, run } = film({ msPerSec: { 'tiny-q8_0': 100 } });
+      await until(() => log.windows.length > 3);
+      // Not in the stream as it is read: its default one is, which it has.
+      hls.audioTrack = 2;
+      await until(() => log.opens.length === 2);
+      await pass(3000);
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(lines(120).length);
+      expect(log.windows.filter((w) => w.t0 < 1)).toHaveLength(1);
+      expect(log.opens).toHaveLength(2);
+      expect(log.terminated).toBe(log.spawned);
+    });
+
+    it('keeps the one it has when the other one cannot be read', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { hls, log, run } = film({ msPerSec: { 'tiny-q8_0': 100 }, badDub: 'Doblaje' });
+      await until(() => log.windows.length > 3);
+      hls.audioTrack = 1;
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(lines(120).length);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(log.opens).toHaveLength(2);
+    });
+
+    it('waits for the answer of a lookup, and then tells whoever has the file', async () => {
+      let answer = () => {};
+      const identify = vi.fn(async () => null);
+      identify.mockReturnValueOnce(new Promise((ok) => (answer = () => ok(null))));
+      const { hls, again, run } = film({}, { identify });
+      await pass(20_000);
+      hls.audioTrack = 1;
+      await pass(5000);
+      answer();
+      expect((await settle(run)).text.match(/line at/g)).toHaveLength(lines(120).length);
+      await pass(5000);
+      expect(again).toHaveBeenCalledTimes(1);
+    });
+
+    it('tells whoever has the file when they change it after the end, once', async () => {
+      stubCue();
+      const { hls, log, again, media, run } = film();
+      await settle(run);
+      // Its own track goes when the player had time to show the file.
+      const track = media.textTracks[0] as unknown as { mode: string; cues: unknown[] };
+      expect([track.mode, track.cues.length]).toEqual(['showing', lines(120).length]);
+      await pass(3000);
+      expect([track.mode, track.cues.length]).toEqual(['disabled', 0]);
+      await pass(5000);
+      expect(again).not.toHaveBeenCalled();
+      hls.audioTrack = 2;
+      await pass(5000);
+      expect(again).not.toHaveBeenCalled();
+      hls.audioTrack = 1;
+      await pass(5000);
+      hls.audioTrack = 0;
+      await pass(5000);
+      expect(again).toHaveBeenCalledTimes(1);
+      expect(log.terminated).toBe(log.spawned);
+      // A page that asked for nothing of the kind keeps its lines.
+      const own = film({}, { again: undefined });
+      await settle(own.run);
+      own.hls.audioTrack = 1;
+      await pass(5000);
+      expect(own.log.opens).toHaveLength(1);
+    });
+
+    it('takes the old lines away at once when they change it right after the end', async () => {
+      stubCue();
+      const { hls, again, media, run } = film();
+      await settle(run);
+      hls.audioTrack = 1;
+      while (!again.mock.calls.length) await pass(100);
+      expect(media.textTracks[0]).toMatchObject({ mode: 'disabled', cues: [] });
+    });
+
+    it("leaves a corpus file in the viewer's own language on for any soundtrack", async () => {
+      const found = (sub_id: number) => ({
+        text: 'WEBVTT\n\n00:00.500 --> 00:01.900\nhallo\n',
+        format: 'vtt' as const,
+        identified: {
+          sub_id,
+          matched_sub_id: 7,
+          imdb_id: 'tt1727587',
+          season: 0,
+          episode: 0,
+          lang: 'de',
+          shift_ms: 0,
+        },
+      });
+      for (const [shown, times] of [
+        [9, 0],
+        [7, 1],
+      ] as const) {
+        const { hls, again, run } = film({}, { identify: async () => found(shown) });
+        expect((await settle(run)).identified?.sub_id).toBe(shown);
+        hls.audioTrack = 1;
+        await pass(5000);
+        expect(again).toHaveBeenCalledTimes(times);
+      }
+    });
+
+    it('takes the one in the language the page names, whatever the viewer listens to', async () => {
+      const { hls, log, run } = film({}, { config: config({ language: 'es' }) });
+      hls.audioTrack = 1;
+      await settle(run);
+      expect(log.opens).toMatchObject([{ sound: { lang: 'es' } }]);
+    });
+  });
+
+  it('draws the lines itself under a player that turns its track off on every change', async () => {
+    stubCue();
+    const el = () => ({ style: {}, textContent: '', append() {}, setAttribute() {}, remove() {} });
+    const overlay = el();
+    vi.stubGlobal('document', { createElement: () => overlay });
+    vi.stubGlobal('getComputedStyle', () => ({ position: 'relative' }));
+    const media = Object.assign(fakeMedia(1, 10), { parentElement: el() });
+    let turned = 0;
+    media.textTracks.addEventListener('change', () => {
+      const t = media.textTracks[0];
+      if (t?.mode !== 'disabled' && turned++ < 50) (t as TextTrack).mode = 'disabled';
+    });
+    const { spawn } = fakeSpawn({ truth: lines(10), duration: 10 });
+    const bot = new Subbot({ media, config: config({ status: false }) }, { ...DEPS, spawn });
+    await settle(bot.run());
+    await pass(500);
+    expect(overlay.textContent).toBe('line at 0.5');
+    // Once when it was shown, once when the lines were drawn: not for ever.
+    expect(turned).toBe(2);
   });
 
   it('keeps its own track when no adapter takes the file, until it is told to stop', async () => {

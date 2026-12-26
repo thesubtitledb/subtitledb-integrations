@@ -64,6 +64,20 @@ describe('resample', () => {
     expect(resample(same, RATE, RATE)).toBe(same);
   });
 
+  it('hears the centre of a film above its other channels', () => {
+    const six = [6, 0, 3, 9, 9, 9].map((v) => new Float32Array([v]));
+    expect(downmix(six, 2)[0]).toBeCloseTo(0.5 + 0 + 2.5);
+    expect(downmix(six)[0]).toBeCloseTo(6);
+    expect(downmix(six.slice(0, 3), 2)[0]).toBeCloseTo(3);
+  });
+
+  it('makes a quiet window loud for the model', () => {
+    const quiet = new Int16Array([1500, -3000]);
+    expect(Array.from(toFloat32(quiet, true))).toEqual([0.5, -1]);
+    expect(toFloat32(quiet)[1]).toBeCloseTo(-0.092, 3);
+    expect(Array.from(toFloat32(new Int16Array(2), true))).toEqual([0, 0]);
+  });
+
   it('downmixes by averaging and rounds trips int16', () => {
     const m = downmix([new Float32Array([1, 0]), new Float32Array([0, 1])]);
     expect(Array.from(m)).toEqual([0.5, 0.5]);

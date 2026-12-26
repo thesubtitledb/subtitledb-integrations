@@ -1,4 +1,9 @@
-import { type SyncRequest, type SyncResult, syncResult } from '@subtitledb/core';
+import {
+  type SyncRequest,
+  type SyncResult,
+  syncResult,
+  type TranscribeRequest,
+} from '@subtitledb/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bundleSubtitle, movieBundle } from '../../core/test/fixtures.js';
 import { type AttachHandle, attachSubtitleDb, BINDINGS } from '../src/index.js';
@@ -331,33 +336,74 @@ describe('what the player ends up holding', () => {
   });
 });
 
-describe('auto sync', () => {
-  /** A track as one of the fake players keeps it. */
-  type Kept = {
-    src?: string;
-    url?: string;
-    mode?: string;
-    track?: { mode: string };
-    active?: boolean;
-    enabled?: boolean;
-  };
-  const kept = (player: unknown) => published(player) as Kept[];
-  const linesOf = (t: Kept) => blobs[Number((t.src ?? t.url ?? '').split(':')[1])];
-  /** What the viewer sees. */
-  const onScreen = (player: unknown) => {
-    const { show } = (player as { subtitle?: { show: boolean } }).subtitle ?? {};
-    return kept(player)
-      .filter((t) => show || (t.track ?? t).mode === 'showing' || t.active || t.enabled)
-      .map(linesOf);
-  };
-  /** The player's own button. */
-  function turnOff(player: unknown): void {
-    for (const t of kept(player)) {
-      Object.assign(t.track ?? t, { mode: 'disabled' });
-      Object.assign(t, { active: false, enabled: false });
-    }
-    Object.assign((player as { subtitle?: object }).subtitle ?? {}, { show: false });
+/** A track as one of the fake players keeps it. */
+type Kept = {
+  src?: string;
+  url?: string;
+  mode?: string;
+  track?: { mode: string };
+  active?: boolean;
+  enabled?: boolean;
+};
+const kept = (player: unknown) => published(player) as Kept[];
+const linesOf = (t: Kept) => blobs[Number((t.src ?? t.url ?? '').split(':')[1])];
+/** What the viewer sees. */
+const onScreen = (player: unknown) => {
+  const { show } = (player as { subtitle?: { show: boolean } }).subtitle ?? {};
+  return kept(player)
+    .filter((t) => show || (t.track ?? t).mode === 'showing' || t.active || t.enabled)
+    .map(linesOf);
+};
+/** The player's own button. */
+function turnOff(player: unknown): void {
+  for (const t of kept(player)) {
+    Object.assign(t.track ?? t, { mode: 'disabled' });
+    Object.assign(t, { active: false, enabled: false });
   }
+  Object.assign((player as { subtitle?: object }).subtitle ?? {}, { show: false });
+}
+/** Those that keep more than one, or take another one without loading the film again. */
+const OWN = BINDINGS.filter((b) => b.api && !b.api.reloads).map((b) => b.name);
+
+describe('a transcription, when the viewer changes the soundtrack', () => {
+  it.each(OWN)('%s: is made again when it is on, and else goes', async (name) => {
+    installDom();
+    const player = FAKES[name]?.();
+    let answer = (_: { text: string; format: 'vtt' }) => {};
+    const transcriber = vi.fn(
+      (_: TranscribeRequest) => new Promise<{ text: string; format: 'vtt' }>((ok) => (answer = ok)),
+    );
+    const done = (text: string) => answer({ text, format: 'vtt' });
+    const change = () => transcriber.mock.lastCall?.[0].again?.();
+    const film = { languages: ['en'], hint: { imdbId: 'tt0133093' }, client: client().client };
+    const transcribe = { when: 'always' as const };
+    const handle = attachSubtitleDb(player, { ...film, transcribe, transcriber });
+    await handle.refresh();
+    const ai = handle.tracks().find((c) => c.synthetic);
+    if (!ai) throw new Error('expected a synthetic candidate');
+    const chosen = handle.select(ai);
+    done('one');
+    await chosen;
+    expect(onScreen(player)).toEqual(['one']);
+
+    change();
+    await vi.waitFor(() => expect(transcriber).toHaveBeenCalledTimes(2));
+    expect(onScreen(player).at(-1)).toBe('WEBVTT\n\n');
+    done('two');
+    await vi.waitFor(() => expect(onScreen(player)).toEqual(['two']));
+
+    turnOff(player);
+    change();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(transcriber).toHaveBeenCalledTimes(2);
+    expect(onScreen(player)).toEqual([]);
+    // Shaka cannot take it out.
+    if (name !== 'shaka') expect(kept(player).map(linesOf)).not.toContain('two');
+    handle.destroy();
+  });
+});
+
+describe('auto sync', () => {
   const moved = (text: string, { format }: SyncRequest) => syncResult('moved', { text, format });
   const film = { languages: ['en', 'fr'], hint: { imdbId: 'tt0133093' } };
   const french = '1\n00:00:01,000 --> 00:00:02,000\nBonjour.\n';
@@ -378,7 +424,6 @@ describe('auto sync', () => {
     return { asked, sync: true, syncer };
   }
 
-  const OWN = BINDINGS.filter((b) => b.api && !b.api.reloads).map((b) => b.name);
   it.each(OWN)('%s: changes the lines of one subtitle, on or off as it is', async (name) => {
     installDom();
     const player = FAKES[name]?.();

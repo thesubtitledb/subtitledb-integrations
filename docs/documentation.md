@@ -168,11 +168,16 @@ attachSubtitleDb(video, {
 });
 ```
 
-| `quality`  | Models                                              |
-| ---------- | --------------------------------------------------- |
-| `fast`     | tiny (43 MB)                                        |
-| `balanced` | tiny, then base (82 MB) where the device can run it |
-| `best`     | base, then small (264 MB)                           |
+| `quality`  | Models                                                             |
+| ---------- | ------------------------------------------------------------------ |
+| `fast`     | tiny (43 MB)                                                       |
+| `balanced` | tiny, then Parakeet (90 MB) for English, base (82 MB) for the rest |
+| `best`     | base, then Parakeet for English, small (264 MB) for the rest       |
+
+- A film with minutes of both English and another language downloads both second models.
+- The first model runs alone with under 4 GB of memory, or with under five cores on a slow device, a touch screen that does not tell its memory (iPhone), or a browser older than Chrome 137, Firefox 153 or Safari 27.
+- Your own `models` directory needs `ggml-tiny-q8_0.bin`, `ggml-base-q8_0.bin`, `ggml-small-q8_0.bin` (`best` only) and `parakeet-tdt_ctc-110m-Q4_K_M.gguf`. Without the last, English uses the same models as other languages.
+- Parakeet is NVIDIA's [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) in [Handy Computer's smaller file](https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf), both [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Credit it where your page names what it is built with.
 
 Your CSP needs [extra directives](cdn.md#on-device-transcription-and-auto-sync).
 
@@ -180,13 +185,19 @@ Your CSP needs [extra directives](cdn.md#on-device-transcription-and-auto-sync).
 the transcription, in the viewer's language when there is one. Uses up to five of
 `maxRequests`. Off while translating.
 
+**Language.** `auto` follows the film: a minute or more in another language is written in that
+language, and many shorter exchanges once there have been a few. A set `language` holds for the
+whole film.
+
 **Audio.**
 
 - Reads MP4, Matroska, WebM, MPEG-TS, HLS (also AES-128) and DASH, with AAC, Opus, FLAC, MP3 or Vorbis.
 - AC-3, E-AC-3, DTS and DRM give `unsupported_codec`. Live streams give `unsupported_container`.
 - A plain file needs a server with byte ranges.
-- Pass the player object to `attachSubtitleDb`. For dash.js, Plyr with hls.js, or Video.js, pass the streaming library as `owner`, or set `source`.
-- The default soundtrack is heard, or the one in `language`.
+- Pass the player object to `attachSubtitleDb`. Read directly: hls.js, Shaka, Video.js, Vidstack, ArtPlayer, DPlayer, Clappr, MediaElement, OpenPlayerJS, xgplayer, Flowplayer, Bitmovin, JW Player and THEOplayer.
+- dash.js: pass the `<video>`, and dash.js as `owner`.
+- Plyr or a plain `<video>` with your own hls.js, dash.js or Shaka: pass that library as `owner`, or set `source`. Not needed when it is `window.hls` or `window.player`.
+- The soundtrack the viewer listens to is heard, or the default one if the player does not tell. When they change it, the transcription starts over. With `language` set, it is the one in that language.
 
 **Requests** come from a worker, without `Referer`, cookies or your player's headers. If
 the host refuses them, they are repeated from the page:
@@ -213,6 +224,7 @@ If the file has no CORS header, point `source` at a copy that does. On archive.o
 
 - `covered`: seconds done.
 - `heard`: the `[from, to]` pairs done, then a second list for the bigger model if one runs.
+- `language`: the one most of the film so far is in. `null` until known.
 - `identified`: `sub_id`, `imdb_id`, `season`, `episode`, `lang`, `shift_ms` (added to its times) and `matched_sub_id` (the file that matched the speech).
 
 ### Auto sync
@@ -271,21 +283,21 @@ interface SyncResult {
 - Playback is not touched.
 - With a `reference` no sound is read. It is faster and finds cuts better.
 - Audio formats and limits are the same as for [transcription](#transcription). A plain file over 64 MB needs byte ranges.
-- It needs the same [CSP directives](cdn.md#on-device-transcription-and-auto-sync).
+- It needs the same [CSP directives](cdn.md#on-device-transcription-and-auto-sync), except HuggingFace.
 - Shaka's menu lists a moved file again for each move; the last is right. THEOplayer shows the file only after it is compared.
 
 Tested on 613 files. Right means 9 lines in 10 are within half a second. Of 98 files for
-another film, 4 were moved, and none with a `reference`.
+another film, 2 were moved, and none with a `reference`.
 
 | The file                         | Right before | Right after | Sure but wrong |
 | -------------------------------- | ------------ | ----------- | -------------- |
-| as found                         | 93%          | 96%         | 0.5%           |
-| seconds or minutes off           | 0%           | 96%         | 1%             |
-| at another speed                 | 0%           | 100%        | 0%             |
-| with a scene cut or added        | 0%           | 87%         | 6%             |
+| as found                         | 93%          | 96%         | 0%             |
+| seconds or minutes off           | 0%           | 97%         | 1%             |
+| at another speed                 | 0%           | 98%         | 1%             |
+| with a scene cut or added        | 0%           | 87%         | 10%            |
 | any of these, with a `reference` | 40%          | 98%         | 1%             |
 
-Cost: 1.3 MB on first use, then 40 to 70 s of the film's sound (about 200 s with a cut),
+Cost: 0.9 MB on first use, then 40 to 70 s of the film's sound (about 200 s with a cut),
 and up to 250 MB of memory while it runs. On 10 Mbit/s it takes 2 to 5 s when the sound is
 a separate stream, and 4 to 12 s in MP4 and MPEG-TS.
 

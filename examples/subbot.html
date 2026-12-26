@@ -12,8 +12,8 @@
       <p>
         The transcription row, selected. The loader comes from the CDN like any other page
         (<code>?cdn=http://localhost:4174</code> points it at a local build). Pick a player: the
-        same minute of Sintel as a plain file, through hls.js, dash.js and Shaka. Or drop a video
-        file of your own on the last one.
+        same minute of Sintel as a plain file, through hls.js, dash.js, Shaka and Video.js, which
+        has a second soundtrack in Spanish. Or drop a video file of your own on the last one.
       </p>
     </header>
 
@@ -24,6 +24,7 @@
           <button type="button" data-player="hlsjs">hls.js</button>
           <button type="button" data-player="dashjs">dash.js</button>
           <button type="button" data-player="shaka">Shaka</button>
+          <button type="button" data-player="videojs">Video.js</button>
           <label class="file">
             <input type="file" id="file" accept="video/*,audio/*,.mkv,.mp4,.webm,.ts,.mp3" />
             a file
@@ -38,6 +39,12 @@
             </select>
           </label>
           <label>language <input id="language" value="auto" size="5" /></label>
+          <label>soundtrack
+            <select id="sound">
+              <option value="0" selected>first</option>
+              <option value="1">second</option>
+            </select>
+          </label>
           <label><input type="checkbox" id="translate" /> translate to English</label>
           <label><input type="checkbox" id="notice" checked /> notice on the video</label>
         </div>
@@ -69,6 +76,7 @@
         hlsjs: 'vendor/subbot/hls-opus/audio.m3u8',
         dashjs: 'vendor/subbot/dash-opus/manifest.mpd',
         shaka: 'vendor/subbot/dash-opus/manifest.mpd',
+        videojs: 'vendor/subbot/dub/master.m3u8',
       };
 
       function script(src) {
@@ -95,8 +103,9 @@
       }
 
       /**
-       * Mounts the player and answers what to hand attach(), with the element. With `key` the
-       * player sends it as a header with every request, for a host that wants to see one.
+       * Mounts the player and answers what to hand attach(), with the element, and `sound`,
+       * which changes to another soundtrack. With `key` the player sends it as a header with
+       * every request, for a host that wants to see one.
        */
       const PLAYERS = {
         async native(src) {
@@ -112,7 +121,8 @@
           );
           hls.attachMedia(v);
           hls.loadSource(new URL(src, location.href).href);
-          return { target: hls, video: v };
+          const sound = (n) => { hls.audioTrack = n; };
+          return { target: hls, video: v, sound };
         },
         async dashjs(src, key) {
           await script('./vendor/dashjs/dash.all.min.js');
@@ -142,10 +152,25 @@
           await player.load(new URL(src, location.href).href);
           return { target: player, video: v };
         },
+        async videojs(src) {
+          await script('./vendor/videojs/video.min.js');
+          const style = document.createElement('link');
+          Object.assign(style, { rel: 'stylesheet', href: './vendor/videojs/video-js.css' });
+          document.head.append(style);
+          const v = video();
+          v.className = 'video-js';
+          const player = window.videojs(v, { fluid: true });
+          player.src({ src, type: 'application/x-mpegURL' });
+          await new Promise((r) => player.one('loadedmetadata', r));
+          const sound = (n) => { player.audioTracks()[n].enabled = true; };
+          return { target: player, video: player.el().querySelector('video'), sound };
+        },
       };
 
       let handle = null;
       let seekTo = null;
+      let soundTo = null;
+      let media = null;
       let report = { player: null, state: 'idle', firstCueMs: null, firstCueLead: null, marks: {}, lines: [], complete: false, error: null, vtt: null, warm: null, notice: [], identified: null };
       let selectedAt = 0;
 
@@ -231,8 +256,11 @@
         el('lines').replaceChildren();
         el('count').textContent = '';
         setState('mounting');
-        const { target, video: v, owner, seek } = await PLAYERS[name](src ?? MEDIA[name], key);
+        const { target, video: v, owner, seek, sound } = await PLAYERS[name](src ?? MEDIA[name], key);
         seekTo = seek ?? ((t) => { v.currentTime = t; });
+        soundTo = sound;
+        media = v;
+        el('sound').value = '0';
         el('hint').textContent = `${name}: ${src ?? MEDIA[name]}`;
         v.addEventListener('loadedmetadata', () => row('duration', `${v.duration.toFixed(1)} s`), { once: true });
 
@@ -288,7 +316,7 @@
 
       /** Select the transcription row and start the clock; `at` seeks there first. */
       async function select(at) {
-        const v0 = el('player');
+        const v0 = media;
         if (at != null) {
           // Playing first: every player keeps a seek made during playback, and a seek
           // that a player swallows cannot hold the page forever.
@@ -300,7 +328,7 @@
         const result = await handle.refresh();
         const synthetic = result.candidates.find((c) => c.synthetic);
         if (!synthetic) throw new Error('no transcription row offered');
-        const v = el('player');
+        const v = media;
         const startedAt = performance.now();
         selectedAt = startedAt;
         const stop = watchCues(v, startedAt);
@@ -319,6 +347,7 @@
           await select();
         });
       }
+      el('sound').addEventListener('change', (e) => soundTo?.(Number(e.target.value)));
       el('file').addEventListener('change', async (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -331,7 +360,7 @@
         mount,
         select,
         report: () => ({ ...report, lines: report.lines.slice() }),
-        video: () => el('player'),
+        sound: (n) => soundTo(n),
         setNotice: (on) => {
           el('notice').checked = on;
         },

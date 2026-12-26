@@ -6,8 +6,10 @@
  * them for a seekable file; ffmpeg puts them at the end and points the SeekHead at
  * them). Without Cues the clusters are indexed by walking their headers once.
  */
+import type { Sound } from '../asr/protocol.js';
 import { be, type Reader } from './bytes.js';
 import { type AudioCodec, type EncodedChunk, parseAacConfig } from './codec.js';
+import { pickSound } from './soundtrack.js';
 
 const ID = {
   EBML: 0x1a45dfa3,
@@ -476,14 +478,11 @@ export function chunksOfCluster(
   return out;
 }
 
-/** The audio track to transcribe. The default-flagged one, by language if asked. */
-export function pickAudio(h: MkvHeader, language?: string): MkvTrack | null {
+/** The audio track to transcribe: the one that is wanted, or the default-flagged one. */
+export function pickAudio(h: MkvHeader, want?: Sound): MkvTrack | null {
   const audio = h.tracks.filter((t) => t.type === 2 && t.codec);
-  if (language) {
-    const want = audio.find((t) => t.language.toLowerCase().startsWith(language.slice(0, 2)));
-    if (want) return want;
-  }
-  return audio.find((t) => t.isDefault) ?? audio[0] ?? null;
+  const wanted = pickSound(audio, want, (t) => ({ lang: t.language }));
+  return wanted ?? audio.find((t) => t.isDefault) ?? audio[0] ?? null;
 }
 
 export { ID as EBML_ID, UNKNOWN as EBML_UNKNOWN };

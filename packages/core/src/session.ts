@@ -575,6 +575,11 @@ export class SubtitleSession {
           ...(ctx?.player !== undefined ? { player: ctx.player } : {}),
           config: cfg,
           signal: this.live.signal,
+          again: () => {
+            this.textCache.delete(key);
+            // A player that was taken down meanwhile, say.
+            Promise.resolve(ctx?.again?.()).catch((e) => this.report(e));
+          },
           ...(onProgress ? { onProgress } : {}),
           ...(cfg.identify === false || cfg.task !== 'transcribe'
             ? {}

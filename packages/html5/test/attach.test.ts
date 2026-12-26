@@ -1,9 +1,11 @@
 import {
+  type Candidate,
   createSession,
   SubtitleDbClient,
   type SyncRequest,
   type SyncResult,
   syncResult,
+  type TranscribeRequest,
 } from '@subtitledb/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bundleSubtitle, movieBundle, stubFetch } from '../../core/test/fixtures.js';
@@ -172,6 +174,8 @@ describe('html5 track adapter', () => {
     await handle.refresh();
 
     expect(video.children.map((t) => t.label)).toEqual(['AI subtitles', 'English - 1386 lines']);
+    // Not known yet, in the way a browser takes it.
+    expect(video.children.map((t) => t.srclang)).toEqual(['und', 'en']);
     handle.destroy();
   });
 
@@ -188,6 +192,37 @@ describe('html5 track adapter', () => {
     if (ai) ai.track.mode = 'showing';
     video.textTracks.emitChange();
     await vi.waitFor(() => expect(transcriber).toHaveBeenCalledTimes(1));
+    handle.destroy();
+  });
+
+  it('transcribes again when the viewer changes the soundtrack, when it is on', async () => {
+    const { video } = installDom();
+    const transcriber = vi.fn(async (_: TranscribeRequest) => ({
+      text: `WEBVTT ${transcriber.mock.calls.length}\n`,
+      format: 'vtt' as const,
+    }));
+    const { handle } = attach(video, { transcribe: { when: 'always' }, transcriber });
+    await handle.refresh();
+    const [row] = video.children as [FakeTrack];
+    const lines = () => blobs[Number(row.src.split(':')[1])];
+    const ai = handle.tracks()[0] as Candidate;
+    const change = () => transcriber.mock.lastCall?.[0].again?.();
+    await handle.select(ai);
+    expect(lines()).toBe('WEBVTT 1\n');
+
+    change();
+    // None of the old ones while the new ones are written.
+    expect(lines()).toBe('WEBVTT\n\n');
+    await vi.waitFor(() => expect(lines()).toBe('WEBVTT 2\n'));
+
+    // Turned off, it waits until it is chosen again, in the captions menu too.
+    row.track.mode = 'disabled';
+    change();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(transcriber).toHaveBeenCalledTimes(2);
+    row.track.mode = 'showing';
+    video.textTracks.emitChange();
+    await vi.waitFor(() => expect(lines()).toBe('WEBVTT 3\n'));
     handle.destroy();
   });
 

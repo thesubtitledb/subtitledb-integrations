@@ -5,11 +5,11 @@ import { type BrowserContext, chromium, expect, test } from '@playwright/test';
 
 /**
  * Drives examples/subbot.html: the transcription row selected on a real element in a
- * real browser, with the real worker, the real whisper.cpp build and a real model.
+ * real browser, with the real worker, the real engine and the real models.
  *
- * Serial on one page on purpose. The model is 43 MB from HuggingFace and the Cache
- * API that keeps it is per context, so one context carries it across the four
- * players rather than fetching it four times.
+ * Serial on one page on purpose. The models are 43 and 90 MB from HuggingFace, and 82 for
+ * the one in Spanish. The Cache API that keeps them is per context, so one context carries
+ * them across the players rather than fetching them for each.
  *
  * Two things are proved per player: a cue is on the element's own track within the
  * budget, and the run ends with a complete WebVTT handed to the adapter. The budget
@@ -50,7 +50,7 @@ const CORS = { 'access-control-allow-origin': '*' };
 test.describe.configure({ mode: 'serial', timeout: 300_000 });
 
 let context: BrowserContext;
-/** The Chrome profile: ~400 MB once the models are cached in it, removed after. */
+/** The Chrome profile: ~500 MB once the models are cached in it, removed after. */
 let profile = '';
 let page: import('@playwright/test').Page;
 
@@ -61,6 +61,12 @@ test.beforeAll(async () => {
   profile = await mkdtemp(join(tmpdir(), 'subbot-'));
   context = await chromium.launchPersistentContext(profile, {
     headless: true,
+  });
+  // A GitHub runner has four cores. From five on both models are at work at once.
+  await context.addInitScript(() => {
+    const { hardwareConcurrency } = navigator;
+    const get = () => (window as { cores?: number }).cores ?? Math.max(5, hardwareConcurrency);
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get });
   });
   // The corpus lookup answers no match unless a test says otherwise, so the runs
   // below transcribe the whole minute whatever the live index holds.
@@ -128,7 +134,7 @@ async function run(player: string, warm: boolean, at?: number, key?: string) {
 
   // The cue is on the element's own track, where the browser renders it.
   const onTrack = await page.evaluate(() => {
-    const v = document.getElementById('player') as HTMLVideoElement;
+    const v = document.querySelector('#stage video') as HTMLVideoElement;
     return [...v.textTracks].some((t) => t.mode === 'showing' && (t.cues?.length ?? 0) > 0);
   });
   expect(onTrack).toBe(true);
@@ -151,12 +157,35 @@ async function run(player: string, warm: boolean, at?: number, key?: string) {
 }
 
 test('plain video: the first cue within budget, then the whole file', async () => {
-  // Cold: the model is downloaded on this run and cached for the ones after.
+  // Cold: the models are downloaded on this run and cached for the ones after. On four cores,
+  // where the bigger one does the rest of the work alone.
+  const cores = (n?: number) =>
+    page.evaluate((c) => {
+      (window as { cores?: number }).cores = c;
+    }, n);
+  await cores(4);
   await run('native', false);
+  await cores();
+  // The small one, and of the bigger ones that for English alone.
+  const kept = await page.evaluate(async () =>
+    (await (await caches.open('subtitledb-subbot')).keys()).map((r) => r.url.split('/').pop()),
+  );
+  expect(kept).toEqual(['ggml-tiny-q8_0.bin', expect.stringMatching(/^parakeet.*\.gguf$/)]);
 });
 
 test('plain video again, model cached: the budget holds', async () => {
   await run('native', true, 17);
+});
+
+/** Ten seconds of a battle in Tears of Steel. In the average of its channels nobody hears the line. */
+test('5.1 sound: the talk in the centre is heard over the others', async () => {
+  await page.evaluate(() =>
+    (window as unknown as Driver).__subbot.mount('native', 'vendor/subbot/tears-51.webm'),
+  );
+  await page.evaluate(() => (window as unknown as Driver).__subbot.select(0));
+  await expect
+    .poll(async () => (await report()).vtt, { timeout: 60_000 })
+    .toMatch(/broke my heart/i);
 });
 
 test('dash.js, reading the MPD the element does not know', async () => {
@@ -170,6 +199,54 @@ test('Shaka, reading the asset it loaded', async () => {
 test('hls.js, reading the playlist', async () => {
   // Opus in fMP4: Playwright's Chromium carries no AAC decoder.
   await run('hlsjs', true, 17);
+});
+
+test('Video.js, whose own engine plays the stream and tells nobody but by its source', async () => {
+  await run('videojs', true, 17);
+});
+
+const spanish = /espacio|compartim|caminata|izquierda|módulo/i;
+const english = /dragon|scales|sintel|gatekeeper|strange/i;
+const text = async () => (await report()).vtt ?? '';
+
+/** The minute of Sintel again, with a second soundtrack: a tour of the ISS in Spanish. */
+test('two soundtracks: the lines are of the one the viewer listens to', async () => {
+  const listenTo = (n: number) =>
+    page.evaluate((n) => (window as unknown as Driver).__subbot.sound(n), n);
+  const heard = async () => (await report()).lines.join(' ');
+
+  await page.evaluate(() =>
+    (window as unknown as Driver).__subbot.mount('hlsjs', 'vendor/subbot/dub/master.m3u8'),
+  );
+  // Before that hls.js has no soundtracks to choose from.
+  await page.waitForFunction(() => document.querySelector('video')?.readyState);
+  await listenTo(1);
+  await page.evaluate(() => (window as unknown as Driver).__subbot.select(17));
+  await expect.poll(heard, { timeout: 60_000 }).toMatch(/[áéíóú¿¡]/i);
+  // Another one during the run: it starts over, and nothing of the first is in the file.
+  await listenTo(0);
+  await expect.poll(text, { timeout: 180_000 }).toMatch(english);
+  expect(await text()).not.toMatch(spanish);
+  // And after its end, when the player has the file.
+  await listenTo(1);
+  await expect.poll(text, { timeout: 180_000 }).toMatch(spanish);
+  expect(await text()).not.toMatch(english);
+  expect((await report()).error).toBeNull();
+});
+
+/** Half a minute of the tour and then that of Sintel, in one playlist. */
+test('a film that goes on in another language: each part is in its own', async () => {
+  await page.evaluate(() =>
+    (window as unknown as Driver).__subbot.mount('hlsjs', 'vendor/subbot/dub/turns.m3u8'),
+  );
+  await page.evaluate(() => (window as unknown as Driver).__subbot.select(0));
+  await expect.poll(text, { timeout: 180_000 }).toMatch(/^WEBVTT/);
+  const all = await text();
+  const change = all.search(/^00:00:[3-9]/m);
+  expect(all.slice(0, change)).toMatch(spanish);
+  expect(all.slice(0, change)).not.toMatch(english);
+  expect(all.slice(change)).toMatch(english);
+  expect(all.slice(change)).not.toMatch(/[áéíóúñ¿¡]/i);
 });
 
 /**
@@ -203,6 +280,7 @@ type Driver = {
   __subbot: {
     mount: (p: string, src?: string) => Promise<void>;
     select: (at?: number) => Promise<void>;
+    sound: (n: number) => void;
     setNotice: (on: boolean) => void;
   };
 };

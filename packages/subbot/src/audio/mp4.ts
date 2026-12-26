@@ -9,8 +9,10 @@
  *
  * Nothing here decodes. The output is codec config and encoded frames with times.
  */
+import type { Sound } from '../asr/protocol.js';
 import { be } from './bytes.js';
 import { type AudioCodec, type EncodedChunk, parseAacConfig } from './codec.js';
+import { pickSound } from './soundtrack.js';
 
 export interface Box {
   type: string;
@@ -500,14 +502,10 @@ export function parseSidx(u8: Uint8Array, sidx: Box): Sidx {
   return { timescale, earliest, firstOffset, refs };
 }
 
-/** The audio track to transcribe: the first `soun` track with a codec, by language if asked. */
-export function pickAudio(movie: Movie, language?: string): Mp4Track | null {
+/** The audio track to transcribe: the `soun` track with a codec that is wanted, or the first. */
+export function pickAudio(movie: Movie, want?: Sound): Mp4Track | null {
   const audio = movie.tracks.filter((t) => t.handler === 'soun' && t.codec);
-  if (language) {
-    const want = audio.find((t) => t.language.toLowerCase().startsWith(language.slice(0, 2)));
-    if (want) return want;
-  }
-  return audio[0] ?? null;
+  return pickSound(audio, want, (t) => ({ lang: t.language })) ?? audio[0] ?? null;
 }
 
 /** Samples of a track whose decode time falls in `[t0, t1)` seconds. */

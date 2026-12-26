@@ -35,6 +35,14 @@ export class Intervals {
     this.spans = out;
   }
 
+  remove(a: number, b: number): void {
+    const left = this.spans.flatMap(([x, y]): Span[] => [
+      [x, Math.min(y, a)],
+      [Math.max(x, b), y],
+    ]);
+    this.spans = left.filter(([x, y]) => y > x);
+  }
+
   has(a: number, b: number): boolean {
     return this.spans.some(([x, y]) => x <= a + 1e-6 && y >= b - 1e-6);
   }
@@ -102,14 +110,14 @@ export const POOL_LEAD = 30;
 export const FAR = 30;
 const work = ([a, b]: Span) => b - a >= SEAM;
 
-/** Whether every window of a file this long has been done. */
-export function finished(done: Intervals, duration: number): boolean {
-  return !done.gaps(0, duration).some(work);
+/** Whether every window of a file this long has been done, or of a part of it. */
+export function finished(done: Intervals, to: number, from = 0): boolean {
+  return !done.gaps(from, to).some(work);
 }
 
 /**
  * The next window of a tier: the first gap at or after the playhead, within the lead,
- * and with `behind` the first in the file after that.
+ * and with `behind` the first in the file after that. One in what goes `first` before any.
  */
 export function nextWindow(
   playhead: number,
@@ -117,11 +125,15 @@ export function nextWindow(
   duration: number,
   plan: WindowPlan,
   behind = false,
+  first: readonly Span[] = [],
 ): Window | null {
   const end = duration || Number.POSITIVE_INFINITY;
+  const until = Math.min(end, playhead + plan.lead);
+  // The second time with the playhead's own: it may cut that into two that are no work.
   const gap =
-    done.gaps(playhead, Math.min(end, playhead + plan.lead)).find(work) ??
-    (behind ? done.gaps(0, playhead).find(work) : undefined);
+    first.flatMap(([a, b]) => done.gaps(a, b)).find(work) ??
+    done.gaps(playhead, until).find(work) ??
+    (behind ? done.gaps(0, until).find(work) : undefined);
   if (!gap) return null;
   const t0 = gap[0] === playhead ? Math.max(done.since(playhead), playhead - BACK) : gap[0];
   const full = gap[0] + plan.size;
@@ -181,3 +193,15 @@ export function qualityWorkers(cores: number, memoryGb: number | undefined): num
   if (memoryGb !== undefined && memoryGb < 4) return 0;
   return Math.max(0, Math.min(3, Math.floor((cores - 2) / 3)));
 }
+
+/**
+ * Whether the bigger model may take the small one's place on a machine without a pool. Where
+ * nobody says how much memory there is, a touch screen is taken for a phone: Safari gives
+ * every iPhone four cores.
+ */
+export function takesTurns(memoryGb: number | undefined, touch: boolean): boolean {
+  return memoryGb === undefined ? !touch : memoryGb >= 4;
+}
+
+/** The most milliseconds a second of sound may take a model that does all of the work alone. */
+export const ALONE_MS = 300;

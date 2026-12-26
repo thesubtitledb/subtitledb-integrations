@@ -110,6 +110,9 @@ export function attach(
         .catch(() => {});
     };
     opts.transcriber = run;
+    // Sure to be offered, and so to be warmed: no need to wait for the engine chunk to say it.
+    if (typeof options.transcribe === 'object' && options.transcribe.when === 'always')
+      chunk('subbot', moduleUrl).catch(() => {});
   }
 
   // Auto sync, for the `sync` option and for `handle.sync()`. Nothing of it is fetched

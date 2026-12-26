@@ -48,6 +48,7 @@ export class Notice {
   private root: HTMLDivElement | null = null;
   private label: HTMLSpanElement | null = null;
   private pct: HTMLSpanElement | null = null;
+  private ring: SVGElement | null = null;
   private arc: SVGElement | null = null;
   private spin: Animation | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -93,7 +94,6 @@ export class Notice {
       'stroke-linecap': 'round',
       'stroke-dasharray': `0 ${RING}`,
     });
-    arc.style.cssText = 'transition:stroke-dasharray .4s ease;transform-origin:6px 6px;';
     ring.append(arc);
 
     const label = document.createElement('span');
@@ -133,7 +133,7 @@ export class Notice {
 
     root.append(ring, label, pct, close);
     parent.append(root);
-    Object.assign(this, { root, label, pct, arc });
+    Object.assign(this, { root, label, pct, ring, arc });
     requestAnimationFrame(() => {
       root.style.opacity = '1';
     });
@@ -145,19 +145,23 @@ export class Notice {
     if (this.closed) return;
     clearTimeout(this.timer);
     if (!this.build()) return;
-    const { root, label, pct, arc } = this;
-    if (!root || !label || !pct || !arc) return;
+    const { root, label, pct, ring, arc } = this;
+    if (!root || !label || !pct || !ring || !arc) return;
     root.style.opacity = '1';
     if (label.textContent !== text) label.textContent = text;
     if (progress === null) {
       if (pct.textContent) pct.textContent = '';
       pct.style.display = 'none';
       arc.setAttribute('stroke-dasharray', `${RING * 0.25} ${RING}`);
-      if (!this.spin && !still() && typeof arc.animate === 'function') {
-        this.spin = arc.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], {
-          duration: 900,
-          iterations: Number.POSITIVE_INFINITY,
-        });
+      // The picture as a whole: what turns inside of it is painted again for every frame.
+      if (!this.spin && !still() && typeof ring.animate === 'function') {
+        this.spin = ring.animate(
+          [{ transform: 'rotate(-90deg)' }, { transform: 'rotate(270deg)' }],
+          {
+            duration: 900,
+            iterations: Number.POSITIVE_INFINITY,
+          },
+        );
       }
       return;
     }
@@ -166,7 +170,9 @@ export class Notice {
     const n = Math.max(0, Math.min(100, Math.round(progress * 100)));
     pct.style.display = '';
     const text2 = `${n}%`;
-    if (pct.textContent !== text2) pct.textContent = text2;
+    if (pct.textContent === text2) return;
+    pct.textContent = text2;
+    // Without a transition, which would keep the page drawing while the model comes in.
     arc.setAttribute('stroke-dasharray', `${(RING * n) / 100} ${RING}`);
   }
 
@@ -188,7 +194,7 @@ export class Notice {
     if (!root) return;
     this.spin?.cancel();
     this.spin = null;
-    this.root = this.label = this.pct = this.arc = null;
+    this.root = this.label = this.pct = this.ring = this.arc = null;
     if (!fade || still()) {
       root.remove();
       return;
