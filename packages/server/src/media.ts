@@ -36,8 +36,10 @@ function run(
   });
   const over = new Promise<void>((resolve, reject) => {
     child.on('close', (code, by) => {
-      if (code === 0) resolve();
-      else reject(wrong ?? new Error(said.trim() || `${name} ended with ${code ?? by}`));
+      if (code === 0) return resolve();
+      // It begins with the film as `named` below, and not as the caller wrote it.
+      const why = said.trim().replace(/^file:/, '');
+      reject(wrong ?? new Error(why || `${name} ended with ${code ?? by}`));
     });
   });
   // Whoever reads what it writes asks for it at the end.

@@ -37,16 +37,17 @@ it('puts a file in time by a film in which somebody really speaks', async () => 
   expect(status).toBe('moved');
   expect(Math.abs(offsetMs + 9500)).toBeLessThan(300);
   expect(await readFile(out, 'utf8')).toMatch(/^1\n00:00:(19,[6-9]|20,[0-3])/);
-}, 30_000);
+});
 
 it('says how it is used, and why it failed', async () => {
   const { stdout } = await cli('--help');
   expect(stdout).toMatch(/subtitledb sync <film> <subtitle>/);
   await expect(cli('sync', 'film.mkv')).rejects.toMatchObject({ code: 2 });
+  await expect(cli('identify', 'film.mkv', '--lang')).rejects.toMatchObject({ code: 2 });
   // The name of a file, and no address of a kind that ffmpeg does not know.
   await expect(cli('identify', 'Alien: Romulus.mkv')).rejects.toMatchObject({
     code: 1,
-    stderr: expect.stringMatching(/^subtitledb: .*No such file/),
+    stderr: expect.stringMatching(/^subtitledb: Alien: Romulus\.mkv: No such file/),
   });
 });
 

@@ -82,6 +82,6 @@ main().then(
   (e) => {
     show('');
     console.error(`subtitledb: ${e instanceof Error ? e.message : e}`);
-    process.exitCode = 1;
+    process.exitCode = String(e?.code).startsWith('ERR_PARSE_ARGS') ? 2 : 1;
   },
 );
