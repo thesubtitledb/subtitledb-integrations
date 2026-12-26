@@ -1,0 +1,62 @@
+{
+  "name": "@subtitledb/server",
+  "version": "0.1.0",
+  "description": "Subtitles on your own server: puts a file in time with its film, tells which film or episode a video is from what is said in it, and writes subtitles from the sound. Needs Node 22 or newer and ffmpeg.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "subtitledb": "./dist/cli.js"
+  },
+  "files": [
+    "dist/*.js",
+    "dist/index.d.ts",
+    "dist/types.d.ts",
+    "dist/engine",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "subtitles",
+    "subtitle",
+    "sync",
+    "srt",
+    "whisper",
+    "transcription",
+    "speech-to-text",
+    "imdb",
+    "media-server",
+    "ffmpeg"
+  ],
+  "homepage": "https://api.thesubtitledb.org/docs/server-sdk",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thesubtitledb/subtitledb-integrations.git",
+    "directory": "packages/server"
+  },
+  "bugs": {
+    "url": "https://github.com/thesubtitledb/subtitledb-integrations/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json && node build.mjs",
+    "typecheck": "tsc -b tsconfig.json --force"
+  },
+  "devDependencies": {
+    "@subtitledb/autosync": "0.1.0",
+    "@subtitledb/core": "0.5.13",
+    "@subtitledb/subbot": "0.1.0"
+  }
+}

@@ -12,8 +12,8 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "tsc -b packages/core packages/artplayer packages/html5 packages/players packages/subbot packages/autosync packages/debug packages/loader",
-    "typecheck": "node scripts/check-no-stray-build.mjs && tsc -b packages/core packages/artplayer packages/html5 packages/players packages/subbot packages/autosync packages/debug packages/loader --force",
+    "build": "tsc -b packages/core packages/artplayer packages/html5 packages/players packages/subbot packages/autosync packages/debug packages/loader packages/server",
+    "typecheck": "node scripts/check-no-stray-build.mjs && tsc -b packages/core packages/artplayer packages/html5 packages/players packages/subbot packages/autosync packages/debug packages/loader packages/server --force",
     "lint": "biome ci --error-on-warnings .",
     "lint:fix": "biome check --write .",
     "test": "vitest run",

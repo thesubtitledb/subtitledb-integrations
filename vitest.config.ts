@@ -16,11 +16,13 @@ export default defineConfig({
       // a file that does not exist.
       { find: '@subtitledb/players/marks', replacement: src('players/src/marks.ts') },
       { find: '@subtitledb/players', replacement: src('players/src/index.ts') },
+      { find: '@subtitledb/autosync/server', replacement: src('autosync/src/server.ts') },
       { find: '@subtitledb/autosync', replacement: src('autosync/src/index.ts') },
       { find: '@subtitledb/core', replacement: src('core/src/index.ts') },
       { find: '@subtitledb/debug', replacement: src('debug/src/index.ts') },
       { find: '@subtitledb/html5', replacement: src('html5/src/index.ts') },
       { find: '@subtitledb/subbot/listen', replacement: src('subbot/src/listen.ts') },
+      { find: '@subtitledb/subbot/server', replacement: src('subbot/src/server.ts') },
       { find: '@subtitledb/subbot/worker', replacement: src('subbot/src/asr/worker.ts') },
       { find: '@subtitledb/subbot', replacement: src('subbot/src/index.ts') },
     ],

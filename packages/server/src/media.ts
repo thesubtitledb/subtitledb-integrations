@@ -1,0 +1,156 @@
+/** The sound of any file or address that ffmpeg reads. */
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import type { Readable } from 'node:stream';
+import { pickSound, RATE } from '@subtitledb/subbot/server';
+
+export interface Film {
+  source: string;
+  /** In seconds, and 0 where nobody says. */
+  duration: number;
+  /** ffmpeg's number of the soundtrack that is listened to, and how many channels it has. */
+  track: number;
+  channels: number;
+}
+
+type Running = ChildProcessByStdio<null, Readable, Readable>;
+
+/** `ffmpeg` or `ffprobe`. `over` is when it is gone, and has what it said if it went wrong. */
+function run(
+  name: 'ffmpeg' | 'ffprobe',
+  args: string[],
+  signal?: AbortSignal,
+): { child: Running; over: Promise<void> } {
+  const at = process.env[`${name.toUpperCase()}_PATH`] || name;
+  const child = spawn(at, ['-v', 'error', ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    signal,
+    windowsHide: true,
+  });
+  let said = '';
+  child.stderr.on('data', (b) => {
+    said = (said + b).slice(-1000);
+  });
+  let wrong: Error | undefined;
+  child.on('error', (e: NodeJS.ErrnoException) => {
+    wrong = e.code === 'ENOENT' ? new Error(`${at} is not installed`) : e;
+  });
+  const over = new Promise<void>((resolve, reject) => {
+    child.on('close', (code, by) => {
+      if (code === 0) resolve();
+      else reject(wrong ?? new Error(said.trim() || `${name} ended with ${code ?? by}`));
+    });
+  });
+  // Whoever reads what it writes asks for it at the end.
+  over.catch(() => {});
+  return { child, over };
+}
+
+async function all({ child, over }: ReturnType<typeof run>): Promise<Buffer> {
+  const out: Buffer[] = [];
+  for await (const b of child.stdout) out.push(b);
+  await over;
+  return Buffer.concat(out);
+}
+
+interface Probed {
+  streams?: Array<{
+    index: number;
+    channels: number;
+    tags?: { language?: string; title?: string };
+    disposition?: { default?: number; comment?: number; visual_impaired?: number };
+  }>;
+  format?: { duration?: string };
+}
+
+const ASKED =
+  'stream=index,channels:stream_tags=language,title:stream_disposition=default,comment,visual_impaired:format=duration';
+
+/** Looks at a film, and picks the soundtrack in `language`, or else its default one. */
+export async function open(source: string, language?: string, signal?: AbortSignal): Promise<Film> {
+  const args = ['-select_streams', 'a', '-show_entries', ASKED, '-of', 'json', '-i', source];
+  const probed: Probed = JSON.parse(String(await all(run('ffprobe', args, signal))));
+  const { streams = [], format } = probed;
+  // Nobody writes subtitles for a commentary or a description for the blind.
+  const plain = streams.filter(
+    ({ disposition: d, tags }) =>
+      !d?.comment && !d?.visual_impaired && !/comment/i.test(tags?.title ?? ''),
+  );
+  const sound =
+    (language && pickSound(plain, { lang: language }, ({ tags }) => ({ lang: tags?.language }))) ||
+    (plain.find((s) => s.disposition?.default) ?? plain[0] ?? streams[0]);
+  if (!sound) throw new Error(`${source} has no sound`);
+  return {
+    source,
+    duration: Number(format?.duration) || 0,
+    track: sound.index,
+    channels: sound.channels,
+  };
+}
+
+/** Mostly the centre, where a film has its talk: as SubBot's `downmix`. */
+const FILM = 'pan=mono|c0=0.8333*FC+0.0833*FL+0.0833*FR,';
+
+/** One channel, and silence where there is no sound: a soundtrack may begin after the picture. */
+const sound = ({ source, track, channels }: Film, from: number, seconds?: number): string[] => [
+  '-nostdin',
+  ...(from ? ['-ss', String(from)] : []),
+  ...['-i', source, '-map', `0:${track}`],
+  ...(seconds ? ['-t', String(seconds)] : []),
+  ...['-af', `${channels > 4 ? FILM : ''}aresample=${RATE}:async=1:first_pts=0`],
+  ...['-ac', '1', '-f', 's16le', '-'],
+];
+
+const samples = (b: Buffer): Int16Array =>
+  new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~1)));
+
+/** A stretch of a film's sound. */
+export async function read(
+  film: Film,
+  from: number,
+  to: number,
+  signal?: AbortSignal,
+): Promise<Int16Array> {
+  return samples(await all(run('ffmpeg', sound(film, from, to - from), signal)));
+}
+
+/** All of a film's sound, or its first `seconds`, from the start on as it is asked for. */
+export class Sound {
+  private readonly ffmpeg: ReturnType<typeof run>;
+  private readonly out: AsyncIterator<Buffer>;
+  private held: Buffer = Buffer.alloc(0);
+  /** Where `held` begins, in bytes. */
+  private from = 0;
+
+  constructor(film: Film, seconds?: number) {
+    this.ffmpeg = run('ffmpeg', sound(film, 0, seconds));
+    this.out = this.ffmpeg.child.stdout[Symbol.asyncIterator]();
+  }
+
+  /** `seconds` from `at` on, or what is left. What comes before `at` is not kept. */
+  async read(at: number, seconds: number): Promise<Int16Array> {
+    const from = 2 * Math.round(at * RATE);
+    const to = from + 2 * Math.round(seconds * RATE);
+    const parts = [this.held.subarray(from - this.from)];
+    let have = this.from + this.held.length;
+    while (have < to) {
+      const { value, done } = await this.out.next();
+      if (done) {
+        await this.ffmpeg.over;
+        break;
+      }
+      parts.push(value);
+      have += value.length;
+    }
+    this.held = Buffer.concat(parts);
+    this.from = from;
+    return samples(this.held.subarray(0, to - from));
+  }
+
+  /** Once this is done nothing has the film open, and it can be renamed. */
+  async close(): Promise<void> {
+    const { child, over } = this.ffmpeg;
+    child.stdout.destroy();
+    child.kill('SIGKILL');
+    await over.catch(() => {});
+  }
+}
