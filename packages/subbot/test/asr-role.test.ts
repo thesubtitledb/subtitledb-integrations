@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AsrRole } from '../src/asr/asr-role.js';
 import { layoutOf, MODELS, modelUrl } from '../src/asr/models.js';
 import type { FromAsr, ToAsr } from '../src/asr/protocol.js';
+import { steppedClock, until } from './clock.js';
 
 /** An engine that keeps what it was told, and writes what it is told to. */
 const engine = vi.hoisted(() => ({
@@ -25,7 +26,10 @@ vi.mock('../wasm/dist/subbot.js', () => {
     vad: () => '[[1,2]]',
     load_vad: (b: Uint8Array) => b.length === 9,
   };
-  const make = async ({ rest }: { rest: () => Promise<number> }) => {
+  type Made = (imports: object, done: (instance: unknown) => void) => void;
+  const make = async (o: { rest: () => Promise<number>; instantiateWasm: Made }) => {
+    const { rest } = o;
+    await new Promise((done) => o.instantiateWasm({}, done));
     let window = { samples: 0, heard: false, audio_ctx: 0 };
     let came = '';
     const rested = async () => {
@@ -56,6 +60,9 @@ vi.mock('../wasm/dist/subbot.js', () => {
   return { default: make };
 });
 
+/** The smallest engine there is. */
+const wasm = () => new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
+const web = (own: object) => Object.assign(Object.create(WebAssembly), own);
 const url = 'https://m.test/ggml-tiny-q8_0.bin';
 const { size, head, words, row, ears } = layoutOf(url) as NonNullable<ReturnType<typeof layoutOf>>;
 let posted: FromAsr[] = [];
@@ -79,9 +86,10 @@ beforeEach(() => {
   const open = new Map<number, () => void>();
   const gates = PARTS.map((at) => new Promise<void>((resolve) => open.set(at, resolve)));
   vi.stubGlobal('caches', undefined);
-  vi.stubGlobal('WebAssembly', { ...WebAssembly, promising: (f: () => void) => async () => f() });
+  vi.stubGlobal('WebAssembly', web({ promising: (f: () => void) => async () => f() }));
   vi.stubGlobal('fetch', async (at: string, init?: RequestInit) => {
-    if (at === 'https://m.test/subbot-vad.bin') return new Response(new Uint8Array(9));
+    if (at.endsWith('/subbot-vad.bin')) return new Response(new Uint8Array(9));
+    if (at.endsWith('.wasm')) return wasm();
     const [from = 0, to = 0] =
       new Headers(init?.headers).get('range')?.match(/\d+/g)?.map(Number) ?? [];
     await gates[PARTS.filter((at) => at <= from).length - 1];
@@ -216,9 +224,10 @@ it('takes the English model in one, from the page or its makers, and keeps it', 
   const kept: string[] = [];
   const cache = { match: async () => undefined, put: async (at: string) => kept.push(at) };
   vi.stubGlobal('caches', { open: async () => cache });
-  vi.stubGlobal('fetch', async (at: string) =>
-    at === own ? new Response('GGUF, and more') : new Response(new Uint8Array(9)),
-  );
+  vi.stubGlobal('fetch', async (at: string) => {
+    if (at === own) return new Response('GGUF, and more');
+    return at.endsWith('.wasm') ? wasm() : new Response(new Uint8Array(9));
+  });
   const wasmUrl = 'https://m.test/subbot.wasm';
   const said: FromAsr[] = [];
   role = new AsrRole((m) => said.push(m));
@@ -234,4 +243,40 @@ it('loads a file whose parts are not what they should be like any other', async 
   await vi.waitFor(() => expect(told('ready')).toHaveLength(1));
   expect(engine.calls.at(-1)).toBe(`model ${size}`);
   expect(told('early')).toHaveLength(0);
+});
+
+describe('on a connection that goes silent', () => {
+  steppedClock();
+
+  it('asks again for the engine and the voice detector, each on its own', async () => {
+    const code = new WebAssembly.Module(await wasm().arrayBuffer());
+    const d = (a: number, b: number) => 4 * a * b;
+    // At once: the stepped clock would run past the real ones.
+    const instantiate = async () => ({ instance: { exports: { d } } });
+    const compileStreaming = (res: Response) => res.arrayBuffer().then(() => code);
+    vi.stubGlobal('WebAssembly', web({ instantiate, compileStreaming }));
+    const from = performance.now();
+    const asked: Array<[string, number, RequestCache?]> = [];
+    const [vad, relaxed, plain] = ['subbot-vad.bin', 'subbot-relaxed.wasm', 'subbot.wasm'];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const [, name = ''] = url.split('https://n.test/');
+      const before = asked.filter(([n]) => n === name).length;
+      asked.push([name, (performance.now() - from) / 1000, init?.cache]);
+      if (name === relaxed && !before) return new Response(new ReadableStream());
+      if (name === relaxed || (name === vad && !before)) return new Promise(() => {});
+      return name === vad ? new Response(new Uint8Array(9)) : wasm();
+    });
+    const said: FromAsr[] = [];
+    const wasmUrl = `https://n.test/${plain}`;
+    void new AsrRole((m) => said.push(m)).handle({ type: 'init', wasmUrl, cacheName: 'c' });
+    await until(() => said.some((m) => m.type === 'listening'));
+    // The build that every host has comes last.
+    expect(asked.filter(([name]) => name)).toEqual([
+      [vad, 0, undefined],
+      [relaxed, 0, undefined],
+      [relaxed, 60, 'reload'],
+      [vad, 60.7, 'reload'],
+      [plain, 90, undefined],
+    ]);
+  });
 });

@@ -1,3 +1,5 @@
+import { limitedFetch } from '../silence.js';
+
 /** `d(a, b)`: four products of the bytes `a` and `b`, summed by relaxed SIMD's dot product. */
 const DOT = 'AGFzbQEAAAABBwFgAn9/AX8DAgEABwUBAWQAAAoWARQAIAD9DyAB/Q9BAP0R/ZMC/RsACw==';
 
@@ -28,4 +30,22 @@ export async function engineUrl(url: string): Promise<string> {
   const nan = new Float32Array([Number.POSITIVE_INFINITY - Number.POSITIVE_INFINITY]);
   const arm = new Uint8Array(nan.buffer)[3] === 127;
   return url.replace(/subbot\.wasm$/, buildFor(dot, arm));
+}
+
+/**
+ * The engine at `url`, compiled as it comes. Chromium keeps what it made of it, so the next
+ * run starts on fast code, but it goes by the answer itself: the time limit is on a copy.
+ */
+export async function engineAt(url: string, again?: boolean): Promise<WebAssembly.Module> {
+  let answer = new Response();
+  const copy = await limitedFetch(url, {}, again, async (...request) => {
+    answer = await fetch(...request);
+    return answer.clone();
+  });
+  if (!answer.ok) throw new Error(`${url} answered ${answer.status}`);
+  const engine = WebAssembly.compileStreaming(answer);
+  engine.catch(() => {});
+  const bytes = await copy.arrayBuffer();
+  // Not every host says what kind of file it is.
+  return engine.catch(() => WebAssembly.compile(bytes));
 }

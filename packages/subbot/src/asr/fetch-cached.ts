@@ -7,6 +7,9 @@
  * browser under pressure rather than by us. A browser without it (a private window
  * in some builds) just fetches.
  */
+import { SubbotError } from '../errors.js';
+import { limitedFetch } from '../silence.js';
+
 export type Progress = (loaded: number, total: number) => void;
 
 /**
@@ -71,11 +74,12 @@ export async function fetchCached(
   };
   const no = () => false;
   const bytes = new Uint8Array(order?.size ?? 0);
-  const parts = order && inOrder(url, order, bytes, onProgress);
+  const file: File = { url };
+  const parts = order && inOrder(file, order, bytes, onProgress);
   // A host that gives whole files only says so to the first request, and is asked for that.
-  if (parts && (await parts[0]?.then(() => true, no))) {
-    const all = Promise.all(parts);
-    return { bytes, parts, store: () => all.then(() => store(bytes)).catch(no) };
+  if (parts && ((await parts[0]?.then(() => true, no)) || file.there)) {
+    const all = Promise.all(parts).then(() => true, no);
+    return { bytes, parts, store: async () => (await all) && store(bytes).catch(no) };
   }
   const got = await download({ url }, onProgress);
   return {
@@ -84,24 +88,21 @@ export async function fetchCached(
   };
 }
 
-/** Each part of `url` into its place in `into`, a piece at a time. */
+/** Each part of `file` into its place in `into`, a piece at a time. */
 function inOrder(
-  url: string,
+  file: File,
   { size, parts, first, piece }: Order,
   into: Uint8Array<ArrayBuffer>,
   onProgress?: Progress,
 ): Array<Promise<Uint8Array>> {
-  const file: File = { url };
   const queue: Array<() => void> = [];
   let free = LANES;
   let sum = 0;
-  let failed: unknown;
   const get = async (from: number, to: number): Promise<void> => {
     if (free) free--;
     else await new Promise<void>((resolve) => queue.push(resolve));
     let here = 0;
     try {
-      if (failed) throw failed;
       const { whole } = await download(
         file,
         (loaded) => {
@@ -111,9 +112,9 @@ function inOrder(
         },
         { into: into.subarray(from, to), from, size },
       );
-      if (!whole) throw new Error(`${url} ends before its time`);
+      if (!whole) throw new SubbotError(`${file.url} ends before its time`, 'model_download');
     } catch (e) {
-      failed ??= e;
+      file.failed ??= e;
       throw e;
     } finally {
       const next = queue.shift();
@@ -142,13 +143,18 @@ function inOrder(
 interface File {
   url: string;
   at?: string | undefined;
+  /** Some of it came, so what goes wrong is the connection. False where it has no parts. */
+  there?: boolean;
+  /** Why a piece of it is not to be had: the others are of no use then. */
+  failed?: unknown;
 }
 
 /**
  * All of `file`, or `part` of it, and whether that is as much as was promised. A connection
- * that drops on the way goes on from where it was, for as long as each new one brings more.
+ * that drops on the way, or goes silent, goes on from where it was, for as long as each new
+ * one brings more.
  */
-async function download(
+export async function download(
   file: File,
   onProgress?: Progress,
   part?: { into: Uint8Array<ArrayBuffer>; from: number; size: number },
@@ -161,30 +167,39 @@ async function download(
   let most = 0;
   let tries = 0;
   let refused = false;
+  const there = () => file.there || Boolean(part?.from);
   const all = () => ({ bytes: buffer.subarray(0, loaded), whole: loaded >= total });
   for (;;) {
+    if (file.failed) throw file.failed;
     try {
       const range = part
         ? `bytes=${part.from + loaded}-${part.from + total - 1}`
         : `bytes=${loaded}-`;
-      const res = await fetch(file.at ?? url, {
+      const init: RequestInit = {
         // The browser's own cache makes requests for one address wait for each other.
         ...(part ? { cache: 'no-store' } : {}),
         ...(part || loaded ? { headers: { range } } : {}),
-      });
+      };
+      const res = await limitedFetch(file.at ?? url, init, tries > 0);
       // Nothing after what is here: a wrong length was told.
       if (loaded && res.status === 416) return all();
-      if (!res.ok || !res.body) throw new Error(`${url} answered ${res.status}`);
+      if (!res.ok || !res.body) {
+        refused = !there();
+        throw new Error(`${url} answered ${res.status}`);
+      }
       if (part) {
         const of = res.headers.get('content-range')?.split('/')[1];
         if (res.status !== 206 || (of && Number(of) !== part.size)) {
           refused = true;
+          file.there = false;
           res.body.cancel().catch(() => {});
           throw new Error(`${url} is not to be had in these parts`);
         }
       } else if (res.status !== 206) {
         loaded = 0;
-        total = Number(res.headers.get('content-length') ?? 0);
+        // Of an encoded body that is the size on the wire, not of what is read here.
+        const packed = res.headers.has('content-encoding');
+        total = packed ? 0 : Number(res.headers.get('content-length'));
         // One buffer of the size promised, not the pieces and then a copy of them.
         buffer = new Uint8Array(total || 1 << 20);
       }
@@ -199,6 +214,7 @@ async function download(
           throw new Error(`${url} ended after ${loaded} of ${total} bytes`);
         }
         if (done) return all();
+        file.there ??= true;
         if (loaded + value.length > buffer.length) {
           const more = new Uint8Array(Math.max(buffer.length * 2, loaded + value.length));
           more.set(buffer.subarray(0, loaded));
@@ -215,7 +231,9 @@ async function download(
         most = loaded;
         tries = 0;
       }
-      if (refused || !(most || part?.from) || ++tries > RETRIES) throw e;
+      // A host that was never heard of may not be there at all.
+      if (refused || ++tries > (there() ? RETRIES : 1))
+        throw new SubbotError((e as Error).message, 'model_download', { cause: e });
       await new Promise((r) => setTimeout(r, tries * RETRY_MS));
     }
   }

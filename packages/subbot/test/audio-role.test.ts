@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Answer, FromAudio } from '../src/asr/protocol.js';
 import { AudioRole } from '../src/audio/audio-role.js';
+import { settle, steppedClock } from './clock.js';
 import { media } from './fixtures.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -176,5 +177,20 @@ describe('AudioRole', () => {
     const alone: FromAudio[] = [];
     await new AudioRole((m) => alone.push(m)).handle({ type: 'init', role: 'audio', source });
     expect(alone).toMatchObject([{ type: 'error', code: 'audio_unreadable' }]);
+  });
+});
+
+describe('AudioRole, on a connection that goes silent', () => {
+  steppedClock();
+
+  it('says that the film does not come', async () => {
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream()));
+    const said: FromAudio[] = [];
+    const source = { kind: 'url' as const, url: 'https://x.test/film.mp4' };
+    await settle(
+      new AudioRole((m) => said.push(m)).handle({ type: 'init', role: 'audio', source }),
+    );
+    const message = 'https://x.test/film.mp4 brought nothing for 60 seconds';
+    expect(said).toEqual([{ type: 'error', id: undefined, code: 'audio_unreadable', message }]);
   });
 });

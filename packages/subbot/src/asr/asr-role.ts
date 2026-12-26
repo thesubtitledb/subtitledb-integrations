@@ -12,8 +12,8 @@ import createSubbot, { type SubbotModule } from '../../wasm/dist/subbot.js';
 import { toFloat32 } from '../audio/resample.js';
 import type { Segment } from '../cues.js';
 import { SubbotError } from '../errors.js';
-import { engineUrl } from './engine.js';
-import { type Fetched, fetchCached, type Order } from './fetch-cached.js';
+import { engineAt, engineUrl } from './engine.js';
+import { download, type Fetched, fetchCached, type Order } from './fetch-cached.js';
 import { type Layout, layoutOf } from './models.js';
 import type { AsrOptions, FromAsr, ToAsr } from './protocol.js';
 
@@ -183,33 +183,24 @@ export class AsrRole {
 
   /** The engine, and next to it the voice detector, which needs no model to tell who speaks. */
   private async compile({ wasmUrl }: Init): Promise<void> {
-    const vad = fetch(wasmUrl.replace(/subbot\.wasm$/, 'subbot-vad.bin')).then((res) => {
-      if (!res.ok) throw new Error(`${res.url} answered ${res.status}`);
-      return res.arrayBuffer();
-    });
+    const vad = download({ url: wasmUrl.replace(/subbot\.wasm$/, 'subbot-vad.bin') });
     vad.catch(() => {});
-    // The engine is not fetched by hand: given its URL the glue streams it through
-    // WebAssembly.instantiateStreaming, which compiles as the bytes arrive and, in
-    // Chromium, keeps the optimised code in the code cache against the URL. The next
-    // run then starts on fast code rather than on the baseline tier for its first
-    // seconds, which is most of the first window. The HTTP cache holds the file.
     const engine = this.progress('wasm');
     engine(0, 1);
-    const load = (url: string) =>
-      createSubbot({
-        // Never let the glue look for the .wasm next to a blob: URL.
-        locateFile: () => url,
+    const load = async (url: string, again?: boolean) => {
+      const code = await engineAt(url, again);
+      return createSubbot({
+        instantiateWasm: (imports, done) => done(new WebAssembly.Instance(code, imports)),
         print: () => {},
         printErr: () => {},
         rest: this.rest,
       });
+    };
     const url = await engineUrl(wasmUrl);
-    const mod = await load(url).catch((e) => {
-      if (url === wasmUrl) throw e;
-      return load(wasmUrl);
-    });
-    if (!mod.load_vad(new Uint8Array(await vad)))
-      throw new Error('the voice detector could not be read');
+    const mod = await load(url)
+      .catch(() => load(url, true))
+      .catch(() => load(wasmUrl, url === wasmUrl));
+    if (!mod.load_vad((await vad).bytes)) throw new Error('the voice detector could not be read');
     engine(1, 1);
     this.mod = mod;
     this.post({ type: 'listening' });

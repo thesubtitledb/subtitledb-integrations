@@ -132,6 +132,14 @@ and comes back, and the lines so far stay on screen. Seven seconds when nothing 
 read yet, or when it is a bigger model that fails and not the sound. A seek tries at once, and
 does not count as one of the tries.
 
+A connection can also stay open and bring nothing, which a browser may wait for without end. What
+the workers ask for (the models, the engine, the voice detector and the sound) is given up after 30
+seconds without a byte, or 60 without a first one (120 where those have been slow to come), and
+asked for again (`src/silence.ts`): a model from where it was, up to seven times in a row without a
+byte more, and once at a host that was never heard of. A request can be waiting for its turn behind
+those made before it, so what they bring counts for it as well: a slow line is not a silent one. If
+the small model never comes the page gets the error `model_download`.
+
 A window is decoded in one pass, whole, and cut into lines where the model wrote a
 timestamp. It is given two seconds of silence after its last word (`ROOM` in
 `src/asr/models.ts`): cut off right after it, Whisper goes on making words up. A line it

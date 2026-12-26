@@ -26,8 +26,10 @@ export interface SubbotModule {
 }
 
 export interface SubbotInit {
-  wasmBinary?: ArrayBuffer | Uint8Array;
-  locateFile?: (path: string, prefix: string) => string;
+  instantiateWasm?: (
+    imports: WebAssembly.Imports,
+    done: (instance: WebAssembly.Instance) => void,
+  ) => void;
   print?: (text: string) => void;
   printErr?: (text: string) => void;
   rest?: () => Promise<number>;

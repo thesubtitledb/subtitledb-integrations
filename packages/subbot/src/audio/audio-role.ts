@@ -7,6 +7,7 @@
  */
 import type { FromAudio, ToAudio, Wanted } from '../asr/protocol.js';
 import { SubbotError } from '../errors.js';
+import { limitedFetch } from '../silence.js';
 import { type Fetch, partOnly } from './bytes.js';
 import type { AudioCodec, EncodedChunk } from './codec.js';
 import {
@@ -83,7 +84,7 @@ export class AudioRole {
     // fetch is a method of the global: handed over bare and called as a property of
     // a source it throws "Illegal invocation". A wrapper keeps the receiver.
     const fetchFn: Fetch = async (url, init, what) => {
-      const res = await (ask ? this.ask(url, init, what) : fetch(url, init));
+      const res = await (ask ? this.ask(url, init, what) : limitedFetch(url, init));
       if (spec.parts && new Headers(init?.headers).has('range')) await partOnly(res);
       return res;
     };
