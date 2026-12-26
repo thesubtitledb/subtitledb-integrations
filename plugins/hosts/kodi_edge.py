@@ -120,6 +120,16 @@ def sid_for(q: str) -> int:
     return zlib.crc32(q.encode("utf-8")) % 90000 + 10000
 
 
+def code_for(rid: int) -> str:
+    """The code a download_url carries in place of the id. Made of the characters a
+    host could trip on: Jellyfin and Emby put their own prefix and a _ before an id."""
+    return ("_-%d-_" % rid).ljust(22, "_")
+
+
+def rid_of(path: str) -> int:
+    return int(path.rsplit("/", 1)[1].strip("_-"))
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -149,7 +159,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if S.delay:
             time.sleep(S.delay)
         if url.path.startswith("/get/"):
-            return self.download(int(url.path.rsplit("/", 1)[1]))
+            return self.download(rid_of(url.path))
         if S.mode == "hang":
             S.release.wait(600)
             return None
@@ -168,7 +178,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # it asked: a server in a container reaches it by another name than Kodi does.
         base = "http://" + (self.headers.get("Host") or "127.0.0.1:%d" % PORT)
         if url.path.startswith("/v1/by-subid/"):
-            rid = int(url.path.rsplit("/", 1)[1])
+            rid = rid_of(url.path)
             name = S.names.get(rid // 10, "The Matrix")
             return self.send(200, json.dumps({
                 "title": {"name": name, "year": YEARS.get(name, 1999), "kind": "movie"},
@@ -189,7 +199,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def row(base, sid, i, lang):
         return {"id": sid * 10 + i, "language": lang, "format": "srt", "cues": 900 - i,
                 "downloads": 10, "release_name": S.release_name if i == 0 else "",
-                "hearing_impaired": False, "download_url": "%s/get/%d" % (base, sid * 10 + i)}
+                "hearing_impaired": False,
+                "download_url": "%s/get/%s" % (base, code_for(sid * 10 + i))}
 
     def download(self, sid):
         if S.dl == "404":

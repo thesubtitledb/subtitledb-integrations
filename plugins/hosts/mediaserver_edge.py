@@ -164,7 +164,7 @@ def asked_for(key, since):
     for _, path in F.S.requests[since:]:
         url = urllib.parse.urlsplit(path)
         if url.path.startswith(("/v1/by-subid/", "/get/")):
-            name = F.S.names.get(int(url.path.rsplit("/", 1)[1]) // 10)
+            name = F.S.names.get(F.rid_of(url.path) // 10)
         else:
             name = dict(urllib.parse.parse_qsl(url.query)).get("q")
         if is_film(key, name):

@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace SubtitleDb.Core
@@ -30,6 +32,22 @@ namespace SubtitleDb.Core
 
         /// <summary>Stable URL on the API host. It 302s to the files host.</summary>
         [JsonPropertyName("download_url")] public string? DownloadUrl { get; set; }
+
+        /// <summary>
+        /// What the API's own addresses call this file: the last part of its download_url,
+        /// a code or a number, and the number when there is no such address.
+        /// </summary>
+        [JsonIgnore]
+        public string FileId
+        {
+            get
+            {
+                var path = (DownloadUrl ?? string.Empty).Split('?', '#')[0];
+                var at = path.LastIndexOf("/get/", StringComparison.Ordinal);
+                var id = at < 0 ? string.Empty : path.Substring(at + 5).Split('.')[0];
+                return SubtitleDbClient.IsFileId(id) ? id : Id.ToString(CultureInfo.InvariantCulture);
+            }
+        }
     }
 
     /// <summary>The title a bundle resolved to, film or episode.</summary>
