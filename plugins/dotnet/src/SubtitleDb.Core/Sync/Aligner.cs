@@ -146,10 +146,16 @@ namespace SubtitleDb.Core.Sync
 
         private readonly List<(Span At, double[] Starts)> _lines = new List<(Span At, double[] Starts)>();
         private readonly List<(Heard H, double[][] Likely)> _heard = new List<(Heard H, double[][] Likely)>();
+        private readonly bool _part;
+
+        /// <summary>The speeds that are still in question.</summary>
+        private (double Rate, double Often)[] _rates = Rates;
 
         /// <param name="lines">Start and end of each line, as the file has them.</param>
-        public Aligner(IEnumerable<Span> lines)
+        /// <param name="part">They may be only a part of what is said.</param>
+        public Aligner(IEnumerable<Span> lines, bool part = false)
         {
+            _part = part;
             var before = double.NegativeInfinity;
             foreach (var at in lines.OrderBy(l => l.From))
             {
@@ -168,21 +174,22 @@ namespace SubtitleDb.Core.Sync
             }
 
             var i = _heard.FindIndex(x => x.H.From > h.From);
-            _heard.Insert(i < 0 ? _heard.Count : i, (h, Rates.Select(r => Likelihood(h, r.Rate)).ToArray()));
+            _heard.Insert(i < 0 ? _heard.Count : i, (h, _rates.Select(r => Likelihood(h, r.Rate)).ToArray()));
         }
 
         /// <summary>The answer after all that was added so far.</summary>
         public Placed Place()
         {
-            var likely = Rates.Select((_, r) => _heard.Select(x => x.Likely[r]).ToArray()).ToArray();
+            var rates = _rates;
+            var likely = rates.Select((_, r) => _heard.Select(x => x.Likely[r]).ToArray()).ToArray();
             var fits = likely.Select(Forward).ToArray();
             var none = Math.Log(NoShift);
-            var logs = fits.Select((f, r) => f.Log + Math.Log(Rates[r].Often)).ToArray();
+            var logs = fits.Select((f, r) => f.Log + Math.Log(rates[r].Often)).ToArray();
             var top = Math.Max(logs.Max(), none);
             var total = logs.Sum(l => Math.Exp(l - top)) + Math.Exp(none - top);
             var chance = logs.Select(l => Math.Exp(l - top) / total).ToArray();
             var best = Array.IndexOf(logs, logs.Max());
-            var rate = Rates[best].Rate;
+            var rate = rates[best].Rate;
 
             // A speed that is out of the question has no say in where a stretch belongs.
             var shifts = fits.Select((f, r) => r == best || chance[r] > 1e-3 ? Backward(likely[r], f.Ahead) : null).ToArray();
@@ -193,11 +200,11 @@ namespace SubtitleDb.Core.Sync
             {
                 var t = (_heard[k].H.From + _heard[k].H.To) / 2;
                 var sum = 0d;
-                for (var r = 0; r < Rates.Length; r++)
+                for (var r = 0; r < rates.Length; r++)
                 {
                     if (shifts[r] is { } a)
                     {
-                        sum += chance[r] * Around(a[k], t - (Rates[r].Rate * (t - shift) / rate)).Mass;
+                        sum += chance[r] * Around(a[k], t - (rates[r].Rate * (t - shift) / rate)).Mass;
                     }
                 }
 
@@ -205,8 +212,12 @@ namespace SubtitleDb.Core.Sync
             }
 
             var sure = 0d;
+            var count = 0;
             for (var k = 0; k < found.Length; k++)
             {
+                var within = _lines.Count(l => (rate * l.At.To) + found[k] > _heard[k].H.From && (rate * l.At.From) + found[k] < _heard[k].H.To);
+                count += within;
+
                 // Next to a cut, which side a stretch is on is a question of where the cut is.
                 var sides = new List<double> { found[k] };
                 foreach (var j in new[] { k - 1, k + 1 })
@@ -217,8 +228,10 @@ namespace SubtitleDb.Core.Sync
                     }
                 }
 
-                sure += sides.Sum(x => Mass(k, x)) / found.Length;
+                sure += within * sides.Sum(x => Mass(k, x));
             }
+
+            sure /= Math.Max(1, count);
 
             // Only stretches that tell by themselves where they belong make a part; the rest follow.
             var tells = found.Select((shift, k) => Around(likely[best][k], shift).Peak).ToArray();
@@ -255,6 +268,14 @@ namespace SubtitleDb.Core.Sync
             if (parts.Count == 0)
             {
                 parts.Add((0, found.FirstOrDefault()));
+            }
+
+            // A speed that is as far behind as this is not looked at again.
+            var left = Enumerable.Range(0, rates.Length).Where(r => logs[r] > logs[best] - 25).ToArray();
+            _rates = left.Select(r => rates[r]).ToArray();
+            for (var k = 0; k < _heard.Count; k++)
+            {
+                _heard[k] = (_heard[k].H, left.Select(r => _heard[k].Likely[r]).ToArray());
             }
 
             return new Placed(rate, parts, sure, Math.Exp(none - top) / total, Open(rate, parts, clear, cuts));
@@ -324,11 +345,12 @@ namespace SubtitleDb.Core.Sync
                     all += back[m];
                 }
 
-                var jump = Cut * all / Size;
+                // Kept near 1: after a hundred stretches it would not fit in a number.
+                var stay = (1 - Cut) * Size / all;
                 for (var m = 0; m < Size; m++)
                 {
                     a[m] /= sum;
-                    back[m] = ((1 - Cut) * back[m]) + jump;
+                    back[m] = (stay * back[m]) + Cut;
                 }
             }
 
@@ -353,8 +375,9 @@ namespace SubtitleDb.Core.Sync
 
         /// <summary>
         /// For every shift, how much likelier the stretch is there than at a shift taken at
-        /// random. In a file of few lines most shifts have none in the stretch: one that has
-        /// is then compared with the others that do.
+        /// random. In a file of few lines most shifts have none in the stretch, which tells
+        /// nothing: a shift that has one is then compared with the others that do. The same
+        /// goes for a file that may be a part.
         /// </summary>
         private double[] Likelihood(Heard h, double rate)
         {
@@ -466,10 +489,12 @@ namespace SubtitleDb.Core.Sync
                 }
             }
 
-            var few = n < Size / 2d;
+            // Thousands of lines at one time, and those shifts may be left with nothing.
+            var few = some > 0 && (_part || n < Size / 2d);
+            var mean = few ? some / n : sum / Size;
             for (var m = 0; m < Size; m++)
             {
-                o[m] = Odd + ((1 - Odd) * o[m] / (few && within[m] != 0 ? some / n : sum / Size));
+                o[m] = few && within[m] == 0 ? 1 : Odd + ((1 - Odd) * o[m] / mean);
             }
 
             return o;

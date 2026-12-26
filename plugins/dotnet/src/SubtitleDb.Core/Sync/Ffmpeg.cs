@@ -126,6 +126,9 @@ namespace SubtitleDb.Core.Sync
             IEnumerable<string> Args(bool centre) => new[]
             {
                 "-nostdin", "-v", "error",
+
+                // Or the first sound of a recording that has none at its start is put there.
+                "-dts_delta_threshold", "100000",
                 "-ss", start.ToString("0.###", CultureInfo.InvariantCulture),
                 "-t", seconds.ToString("0.###", CultureInfo.InvariantCulture),
                 "-i", video,
@@ -134,15 +137,30 @@ namespace SubtitleDb.Core.Sync
             .Concat(new[] { "-af", (centre ? "pan=mono|c0=FC," : string.Empty) + "aresample=16000:async=1:first_pts=0" })
             .Concat(new[] { "-ac", "1", "-f", "s16le", "-" });
 
-            byte[] pcm;
-            try
+            var pcm = Array.Empty<byte>();
+            if (stream.Channels >= 5)
             {
-                pcm = await RunAsync(_ffmpeg, Args(stream.Channels >= 5), BytesAsync, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    pcm = await RunAsync(_ffmpeg, Args(true), BytesAsync, cancellationToken).ConfigureAwait(false);
+                }
+                catch (IOException)
+                {
+                    // A layout with no centre channel; the plain mix will do.
+                }
             }
-            catch (IOException) when (stream.Channels >= 5)
+
+            // Nothing at all in the centre: some old films have their stereo in a 5.1 track.
+            if (pcm.All(b => b == 0))
             {
-                // A layout with no centre channel; the plain mix will do.
                 pcm = await RunAsync(_ffmpeg, Args(false), BytesAsync, cancellationToken).ConfigureAwait(false);
+            }
+
+            // Longer than asked: the sound went from stereo to 5.1 in here, as in recordings, and
+            // the filter began its clock again. Nothing after that is where it belongs.
+            if (pcm.Length > (seconds + 0.5) * 2 * Silero.SampleRate)
+            {
+                return Array.Empty<float>();
             }
 
             var o = new float[pcm.Length / 2];
@@ -172,7 +190,7 @@ namespace SubtitleDb.Core.Sync
                 },
                 output => RowsAsync(output, stream.Index.ToString(CultureInfo.InvariantCulture) + ","),
                 cancellationToken).ConfigureAwait(false);
-            var lines = packets
+            var lines = SubtitleDoc.OneAtATime(packets
                 .Select(row => row.Split(','))
 
                 // In MP4 a packet of two bytes is the pause between two lines.
@@ -180,9 +198,7 @@ namespace SubtitleDb.Core.Sync
                 .Select(p => (From: Seconds(p[1]) - info.Start, For: Seconds(p[2])))
                 .Where(l => l.From != null && l.For > 0)
                 .Select(l => (From: l.From!.Value, To: l.From.Value + l.For!.Value))
-                .Distinct()
-                .OrderBy(l => l.From)
-                .ToList();
+                .OrderBy(l => l.From));
             return stretches.Select(s => new Heard(
                 s.From,
                 s.To,
@@ -221,13 +237,22 @@ namespace SubtitleDb.Core.Sync
                 // Not allowed here; it runs at the normal priority.
             }
 
-            using (cancellationToken.Register(() => Kill(process)))
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (cancellationToken.Register(() =>
             {
+                Kill(process);
+                cancelled.TrySetResult(true);
+            }))
+            {
+                // Not waited for once it is cancelled: a program may leave another one behind
+                // that keeps its output open.
                 var errors = process.StandardError.ReadToEndAsync();
-                var output = await read(process.StandardOutput.BaseStream).ConfigureAwait(false);
+                var reading = read(process.StandardOutput.BaseStream);
+                await Task.WhenAny(Task.WhenAll(reading, errors), cancelled.Task).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                var output = await reading.ConfigureAwait(false);
                 await errors.ConfigureAwait(false);
                 process.WaitForExit();
-                cancellationToken.ThrowIfCancellationRequested();
                 if (process.ExitCode != 0)
                 {
                     var said = errors.Result.Trim();

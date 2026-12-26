@@ -21,11 +21,17 @@ namespace SubtitleDb.Core.Sync
 
         public int Least { get; set; } = 16;
 
+        /// <summary>The least with a cut in the film: where there is one there may be more.</summary>
+        public int WithCuts { get; set; } = 40;
+
         /// <summary>Stretches after which it gives up, not counting those that look for a cut.</summary>
         public int Most { get; set; } = 80;
 
         /// <summary>Stretches that look for the place of a cut.</summary>
         public int Closer { get; set; } = 30;
+
+        /// <summary>The file may have only a part of what is said.</summary>
+        public bool Part { get; set; }
 
         /// <summary>As sure as this, and it stops asking where the file belongs.</summary>
         public double Sure { get; set; } = 0.99;
@@ -36,15 +42,21 @@ namespace SubtitleDb.Core.Sync
         /// <summary>
         /// For a film of which the lines of another file are looked at and not its sound: 30 s,
         /// up to a minute for four lines of a file that has few, and at least six stretches of
-        /// a short video. The same as packages/autosync/src/beside.ts.
+        /// a short video.
         /// </summary>
-        public static Limits ForLines(int lines, double duration) => new Limits
+        public static Limits ForLines(IReadOnlyList<Span> lines, double duration)
         {
-            Length = Math.Max(5, Math.Floor(Math.Min(Math.Min(60, Math.Max(30, 4 * duration / Math.Max(1, lines))), duration / 6))),
-            First = 8,
-            Least = 8,
-            Most = 40,
-        };
+            var gaps = lines.Skip(1).Select((l, k) => l.From - lines[k].From).OrderBy(g => g).ToList();
+            var gap = gaps.ElementAtOrDefault(gaps.Count / 2);
+            return new Limits
+            {
+                Length = Math.Max(5, Math.Floor(Math.Min(Math.Min(60, Math.Max(30, 4 * gap)), duration / 6))),
+                First = 12,
+                Least = 12,
+                Most = 40,
+                Part = true,
+            };
+        }
     }
 
     /// <summary>
@@ -60,13 +72,13 @@ namespace SubtitleDb.Core.Sync
         /// <param name="limits">How long to look.</param>
         public static async Task<Placed> RunAsync(IReadOnlyList<Span> lines, double duration, Func<IReadOnlyList<Span>, Task<IReadOnlyList<Heard>>> hear, Limits limits)
         {
-            var aligner = new Aligner(lines);
+            var aligner = new Aligner(lines, limits.Part);
             var taken = new List<Span>();
             Placed? now = null;
             int asked = 0, close = 0;
             while (true)
             {
-                var few = asked < Math.Min(limits.Least, limits.Most);
+                var few = asked < Math.Min(now?.Parts.Count > 1 ? limits.WithCuts : limits.Least, limits.Most);
                 if (now != null && !few && (now.Strange >= limits.Sure || (now.Sure >= limits.Sure && now.Open.Count == 0)))
                 {
                     return now;

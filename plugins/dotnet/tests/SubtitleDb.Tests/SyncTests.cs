@@ -40,6 +40,25 @@ namespace SubtitleDb.Tests
         }
 
         [Fact]
+        public void An_srt_with_no_blank_rows_and_short_times_is_read_cue_by_cue()
+        {
+            var doc = SubtitleDoc.Parse("1\n0:0:1,5 --> 0:0:2,0\nOne\n2\n0:01:31,391 --> 0:01:33,0\nTwo\n", "srt");
+
+            Assert.Equal(new[] { (1.5, 2d, "One\n2"), (91.391, 93d, "Two") }, doc.Cues.Select(c => (c.Start, c.End, c.Text)));
+            Assert.Equal("1\n00:00:02,500 --> 00:00:03,000\nOne\n2\n00:01:32,391 --> 00:01:34,000\nTwo\n", doc.Retime(By(1)).Stringify());
+        }
+
+        [Fact]
+        public void One_line_is_on_at_a_time_however_many_cues_draw_it()
+        {
+            string Row(double from, double to) => $"Dialogue: 0,{SubtitleDoc.FormatAssTime(from)},{SubtitleDoc.FormatAssTime(to)},x\n";
+            var sign = Enumerable.Range(0, 100).Select(i => Row(1 + (0.04 * i), 1.04 + (0.04 * i)));
+            var rows = sign.Append(Row(1, 5)).Append(Row(8, 12)).Append(Row(10, 14));
+
+            Assert.Equal(new[] { (1d, 5d), (8, 10), (10, 14) }, SubtitleDoc.Parse("[Events]\nFormat: Layer, Start, End, Text\n" + string.Concat(rows)).Spoken());
+        }
+
+        [Fact]
         public void Sounds_and_songs_are_not_spoken_unless_there_is_little_else()
         {
             string Line(int i, string text) => $"{i}\n00:00:0{i},000 --> 00:00:0{i},900\n{text}\n\n";
@@ -119,8 +138,19 @@ namespace SubtitleDb.Tests
                     .ToList();
 
                 // The browser's limits, which are not the plugin's.
-                var limits = new Limits { Length = Get("length", 10), First = 2, Least = 0, Most = 20, Closer = 14, Sure = 0.97, Enough = 0.95 };
-                var found = await Search.RunAsync(lines, minutes * 60, stretches => Task.FromResult(MadeUp.Hear(speech, stretches)), limits);
+                var length = Get("length", 10);
+                var limits = new Limits { Length = length, First = 2, Least = 0, WithCuts = 0, Most = 20, Closer = 14, Sure = 0.97, Enough = 0.95 };
+                Placed Some(int pieces)
+                {
+                    var aligner = new Aligner(lines, true);
+                    var from = Enumerable.Range(0, pieces).Select(i => i * minutes * 60 / pieces);
+                    MadeUp.Hear(speech, from.Select(t => (t, t + length)).ToList()).ToList().ForEach(aligner.Add);
+                    return aligner.Place();
+                }
+
+                var found = c.TryGetProperty("pieces", out var n)
+                    ? Some(n.GetInt32())
+                    : await Search.RunAsync(lines, minutes * 60, stretches => Task.FromResult(MadeUp.Hear(speech, stretches)), limits);
 
                 var answer = c.GetProperty("answer");
                 double[] Numbers(JsonElement e) => new[] { "rate", "sure", "strange" }.Select(n => e.GetProperty(n).GetDouble())
@@ -132,9 +162,9 @@ namespace SubtitleDb.Tests
         }
 
         [Theory]
-        [InlineData("film.mkv", "srt")]
-        [InlineData("film.mp4", "mov_text")]
-        public async Task A_subtitle_is_lined_up_against_a_text_track_inside_the_video(string name, string codec)
+        [InlineData("film.mkv", "srt", "100")]
+        [InlineData("film.mp4", "mov_text", "0")]
+        public async Task A_subtitle_is_lined_up_against_a_text_track_inside_the_video(string name, string codec, string start)
         {
             var dir = Scratch();
             var lines = MadeUp.LinesFor(MadeUp.Film(20));
@@ -147,7 +177,7 @@ namespace SubtitleDb.Tests
             var video = Path.Combine(dir, name);
             Run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-i", forced, "-i", reference,
                 "-map", "0", "-map", "1", "-map", "2", "-t", "1200", "-c:a", "aac", "-c:s", codec,
-                "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=eng", video);
+                "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=eng", "-output_ts_offset", start, video);
             var ffmpeg = new Ffmpeg("ffmpeg", "ffprobe");
 
             // The file is 3.2 s late, and has a scene of 30 s that the video does not have.
@@ -172,7 +202,7 @@ namespace SubtitleDb.Tests
             // And one of another film does not come back.
             var other = await Syncer.RunAsync(ffmpeg, video, Encoding.UTF8.GetBytes(Srts(MadeUp.LinesFor(MadeUp.Film(20, 9)))), "srt", "eng", true, false, CancellationToken.None);
             Assert.Null(other.Bytes);
-            Assert.Matches("^subtitle stream 1 .eng. has . lines in 8 places, subtitle stream 2 .eng. is of another film or cut", other.Said);
+            Assert.Matches("^subtitle stream 1 .eng. has lines in . of 12 places, subtitle stream 2 .eng. is of another film or cut", other.Said);
         }
 
         [Fact]
@@ -192,6 +222,36 @@ namespace SubtitleDb.Tests
             var own = (await Sync(srt)).Parts.Single().Shift;
             Assert.InRange(own, -0.5, 0.5);
             Assert.InRange((await Sync(late)).Parts.Single().Shift - own, -2.1, -1.9);
+        }
+
+        [Fact]
+        public async Task A_track_with_nothing_in_its_centre_channel_is_heard()
+        {
+            var video = Path.Combine(Scratch(), "stereo.mkv");
+            Run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=d=2", "-af", "pan=5.1|FL=c0|FR=c0", "-c:a", "ac3", video);
+            var ffmpeg = new Ffmpeg("ffmpeg", "ffprobe");
+            var audio = Syncer.AudioTrack(await ffmpeg.ProbeAsync(video, CancellationToken.None))!;
+
+            Assert.Equal(6, audio.Channels);
+            Assert.Contains(await ffmpeg.AudioAsync(video, audio, 0, 2, CancellationToken.None), x => Math.Abs(x) > 0.01);
+        }
+
+        [Fact]
+        public async Task A_cancelled_sync_does_not_wait_for_what_its_program_left_behind()
+        {
+            var windows = OperatingSystem.IsWindows();
+            var program = Path.Combine(Scratch(), windows ? "slow.cmd" : "slow.sh");
+            File.WriteAllText(program, windows ? "@ping -n 30 127.0.0.1\r\n" : "#!/bin/sh\nsleep 30\ntrue\n");
+            if (!windows)
+            {
+                Run("chmod", "+x", program);
+            }
+
+            using var soon = new CancellationTokenSource(500);
+            var watch = Stopwatch.StartNew();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new Ffmpeg(program, program).ProbeAsync("video.mkv", soon.Token));
+            Assert.InRange(watch.Elapsed.TotalSeconds, 0, 15);
         }
 
         [Fact]

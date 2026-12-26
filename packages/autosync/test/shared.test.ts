@@ -7,7 +7,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
-import type { Span } from '../src/align.js';
+import { Aligner, type Span } from '../src/align.js';
 import { LIMITS, search } from '../src/search.js';
 import { film, linesFor, sound } from './film.js';
 
@@ -25,6 +25,8 @@ interface Case {
   other?: number;
   /** Seconds of a stretch. */
   length?: number;
+  /** Compared with so many stretches of the film, by one that may have a part of the lines only. */
+  pieces?: number;
   answer?: {
     rate: number;
     parts: Array<[from: number, shift: number]>;
@@ -45,9 +47,18 @@ describe('the answers that the C# code gives too', () => {
     const lines = linesFor(c.other ? film(60, c.other).speech : speech)
       .filter((_, i) => i % every === 0)
       .map(([a, b]): Span => [at(a), at(b)]);
+    const { length = 10 } = c;
+    const some = async (pieces: number) => {
+      const aligner = new Aligner(lines, true);
+      for (let t = 0; t < duration; t += duration / pieces)
+        aligner.add(await sound(speech, duration).hear(t, t + length));
+      return aligner.place();
+    };
     // Without the early answer, which only somebody who watches needs.
-    const limits = { ...LIMITS, agree: Number.POSITIVE_INFINITY, length: c.length ?? 10 };
-    const p = await search(lines, sound(speech, duration), undefined, limits);
+    const limits = { ...LIMITS, agree: Number.POSITIVE_INFINITY, length };
+    const p = await (c.pieces
+      ? some(c.pieces)
+      : search(lines, sound(speech, duration), undefined, limits));
     const answer = {
       rate: round(p.rate),
       parts: p.parts.map((x): [number, number] => [round(x.from), round(x.shift)]),

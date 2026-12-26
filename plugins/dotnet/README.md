@@ -46,13 +46,16 @@ the start of every cue, and refreshes the video so it is listed. One job at a ti
 lines it up with Jellyfin's own ffmpeg:
 
 - Other subtitle tracks: against a text subtitle inside the video (not forced, the same
-  language first), in eight pieces of 30 seconds spread over the film, more when those do
-  not settle it. ffprobe reads those pieces and nothing between them. A track titled
-  "Forced" counts as forced, and one with hardly a line in eight pieces is left for the
-  next.
-- Audio: against the speech in 16 pieces of 10 seconds of the default audio track, more
-  when those do not settle it, found with Silero VAD v5 run in C# (no ONNX Runtime). From
-  5 channels up only the centre channel is read.
+  language first), in twelve pieces of 30 seconds spread over the film. ffprobe reads those
+  pieces and nothing between them. A track titled "Forced" counts as forced, and one with no
+  line in more than four of the twelve is left for the next.
+- Audio: against the speech in 16 pieces of 10 seconds of the default audio track, found with
+  Silero VAD v5 run in C# (no ONNX Runtime). From 5 channels up only the centre channel is
+  read, unless there is nothing in it.
+
+Where a scene was cut there may be more, so it looks at 40 pieces then. It also takes more when
+the first ones do not settle it: up to 40 of a track and 80 of the audio, and 30 for the places
+of the cuts.
 
 How the file is found its place is the browser's [auto sync](../../packages/autosync/README.md)
 in C#, held to the same answers by `plugins/shared/sync-cases.json`: a shift of up to five
@@ -71,16 +74,16 @@ second:
 | The file                  | Right before | Against a track | Against the audio |
 | ------------------------- | ------------ | --------------- | ----------------- |
 | as found                  | 93%          | 98%             | 97%               |
-| seconds or minutes off    | 0%           | 98%             | 98%               |
-| at another speed          | 0%           | 99%             | 99%               |
-| with a scene cut or added | 0%           | 98%             | 94%               |
+| seconds or minutes off    | 0%           | 98%             | 99%               |
+| at another speed          | 0%           | 100%            | 100%              |
+| with a scene cut or added | 0%           | 97%             | 96%               |
 
-Nearly all of the others were deleted. Kept with a part still in the wrong place were 2
-against a track and 4 against the audio. Of 98 files for another film none was kept.
+Nearly all of the others were deleted. Kept with a part still in the wrong place were 1
+against a track and 2 against the audio. Of 98 files for another film none was kept.
 
-A film of 100 minutes on a local disk takes 1 second against a track and 5 against the audio
-on one processor core, and one without any speech 11. It needs at most 70 MB of memory, and
-ffmpeg another 26.
+A film of 100 minutes on a local disk takes 1 second against a track and 6 against the audio
+on one processor core. With three cuts it is 5 and 14, and 17 when nobody speaks in it. It
+needs up to 150 MB of memory, and ffmpeg another 26.
 
 Jellyfin lists the result as "SYNCED - TSDb - English - SUBRIP - External".
 

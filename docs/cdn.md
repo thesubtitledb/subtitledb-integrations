@@ -88,7 +88,7 @@ page turns out to need it.
 | the element engine                              | the target is a plain `<video>`, or a query          | ~2 KB   |
 | the player bindings                             | the target is a player, or a player owns the element | ~7 KB   |
 | the debugger                                    | a page passes a [debugger key](#playback-debugger)   | ~7 KB   |
-| auto sync                                       | a subtitle is to be [put in time](#auto-sync)        | ~11 KB  |
+| auto sync                                       | a subtitle is to be [put in time](#auto-sync)        | ~12 KB  |
 
 So a page with a bare `<video>` costs about 20 KB and never downloads the sixteen
 bindings or the resolver that picks between them. A page with a player costs about

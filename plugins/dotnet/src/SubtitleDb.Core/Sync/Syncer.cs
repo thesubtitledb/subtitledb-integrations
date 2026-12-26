@@ -134,30 +134,41 @@ namespace SubtitleDb.Core.Sync
 
                 foreach (var track in tracks.Take(MaxReferenceTracks))
                 {
-                    int read = 0, seen = 0;
+                    // Of the first stretches, all of which a whole track would have lines in.
+                    int read = 0, some = 0;
                     async Task<IReadOnlyList<Heard>> Hear(IReadOnlyList<Span> stretches)
                     {
-                        // Hardly a line in the first stretches: a forced track nobody flagged.
-                        if (seen < read)
+                        // A forced track nobody flagged, or one of a part of the film.
+                        if (some * 3 < read * 2)
                         {
                             return Array.Empty<Heard>();
                         }
 
                         var heard = await ffmpeg.LinesAsync(video, info, track, stretches, cancellationToken).ConfigureAwait(false);
-                        read += heard.Count;
-                        seen += heard.Sum(h => h.Speech.Count);
+                        if (read == 0)
+                        {
+                            read = heard.Count;
+                            some = heard.Count(h => h.Speech.Count > 0);
+                        }
+
                         return heard;
                     }
 
-                    var limits = Limits.ForLines(lines.Count, info.Duration);
+                    var limits = Limits.ForLines(lines, info.Duration);
                     var found = await Search.RunAsync(lines, info.Duration, Hear, limits).ConfigureAwait(false);
                     var against = "subtitle stream " + track.Index + (track.Language != null ? " (" + track.Language + ")" : string.Empty);
-                    if (found.Sure >= limits.Enough)
+                    if (some * 3 < read * 2)
+                    {
+                        said.Add(against + " has lines in " + some + " of " + read + " places");
+                    }
+                    else if (found.Sure >= limits.Enough)
                     {
                         return Done(subtitle, doc, encoding, found, against);
                     }
-
-                    said.Add(seen < read ? against + " has " + seen + " lines in " + read + " places" : against + Unsure(found, limits));
+                    else
+                    {
+                        said.Add(against + Unsure(found, limits));
+                    }
                 }
             }
 
