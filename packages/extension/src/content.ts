@@ -6,9 +6,10 @@
  *
  * Injecting twice is harmless: the second run finds the first instance and stops.
  */
+import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
 import type { Cue } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
-import { align, MATCHED, together } from './align.js';
+import { together } from './cues.js';
 import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
 import { Overlay } from './overlay.js';
@@ -35,14 +36,14 @@ import {
 
 export interface ContentApi {
   scan(): FrameScan;
-  load(req: LoadRequest): Loaded | null;
+  load(req: LoadRequest): Promise<Loaded | null>;
   offset(ms: number): Loaded | null;
   hide(hidden: boolean): Loaded | null;
   clear(): void;
   /** Put a second subtitle with the one on screen, timed to it. */
-  loadSecond(req: SecondRequest): Loaded | null;
-  /** How well these cues can be timed to the subtitle on screen, 0 to 1; see align.ts. */
-  timing(cues: Cue[]): number;
+  loadSecond(req: SecondRequest): Promise<Loaded | null>;
+  /** How sure it is where these cues belong beside the subtitle on screen, 0 to 1. */
+  timing(cues: Cue[]): Promise<number>;
   offsetSecond(ms: number): Loaded | null;
   hideSecond(hidden: boolean): Loaded | null;
   clearSecond(): Loaded | null;
@@ -143,11 +144,21 @@ function create(): ContentApi {
     return state();
   };
 
-  const loadSecond = (req: SecondRequest) => {
-    if (!loaded || !overlay || loaded.vid !== req.vid) return null;
+  const besideFirst = (c: Cue[]) => beside(spoken(c), spoken(cues));
+
+  const loadSecond = async (req: SecondRequest) => {
+    if (loaded?.vid !== req.vid) return null;
+    const first = cues;
     second = req;
-    const got = align(cues, req.cues);
-    timed = together(cues, got.cues);
+    const p = await besideFirst(req.cues);
+    // Another was picked in the meantime, for either of them.
+    if (!loaded || second !== req || cues !== first) return state();
+    const sure = p.sure >= LIMITS.enough;
+    const moved = req.cues.flatMap((c) => {
+      const at = put(p, [c.start / 1000, c.end / 1000]);
+      return at ? [{ ...c, start: Math.round(at[0] * 1000), end: Math.round(at[1] * 1000) }] : [];
+    });
+    timed = together(first, sure ? moved : req.cues);
     loaded.second = {
       label: req.label,
       language: req.language,
@@ -155,7 +166,7 @@ function create(): ContentApi {
       count: req.cues.length,
       offsetMs: 0,
       hidden: false,
-      timed: got.score >= MATCHED,
+      timed: sure,
     };
     return syncSecond();
   };
@@ -220,7 +231,7 @@ function create(): ContentApi {
       };
     },
 
-    load(req) {
+    async load(req) {
       const video = byId.get(req.vid)?.deref();
       if (!video?.isConnected) return null;
       globalThis.__tsdbAi?.stop();
@@ -275,7 +286,7 @@ function create(): ContentApi {
     clear,
     loadSecond,
     hideSecond,
-    timing: (c) => align(cues, c).score,
+    timing: async (c) => (await besideFirst(c)).sure,
 
     offsetSecond(ms) {
       if (loaded?.second) loaded.second.offsetMs = Math.round(ms);

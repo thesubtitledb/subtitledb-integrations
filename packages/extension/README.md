@@ -35,8 +35,8 @@ start of the line being said, or of the one before when pressed again. Netflix's
 stops when it is seeked from outside, so that last button is left out there. AI subtitles
 cannot be paired: starting them takes both off.
 
-Files for two languages are often made from different releases, so `src/align.ts` times
-the second by when its lines begin: it finds the shift, the frame rate (film, PAL and
+Files for two languages are often made from different releases, so the second is put in time
+by the first with [auto sync](../autosync/README.md): the shift, the frame rate (film, PAL and
 NTSC) and any place where the shift changes part way through. The popup says "check the
 timing" when the two files do not agree, and shows the second one as its file has it.
 
@@ -66,7 +66,6 @@ call it.
 | `src/popup.ts`                | the popup: video picker, search and suggestions, seasons and episodes, results, sync, style, settings, AI subtitles                                 |
 | `src/titles.ts`               | suggestions (`/app/search/suggest`), a show's seasons (`/v1/by-imdb`), poster addresses                                                             |
 | `src/fit.ts`                  | the match score; pure                                                                                                                               |
-| `src/align.ts`                | times one subtitle to another in a different language; pure                                                                                         |
 | `src/hi.ts`                   | hearing-impaired text out of a line; pure                                                                                                           |
 | `src/i18n.ts`                 | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
 | `src/content.ts`              | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
@@ -104,5 +103,5 @@ npm run icons             # static/icons from scripts/icons.mjs
 ```
 
 `e2e:firefox` takes `FIREFOX_BIN` and `GECKODRIVER` (geckodriver 0.36 or newer). CI runs
-all of it in `.github/workflows/extension.yml`, only when the extension, `packages/core/src`
-or `packages/subbot` changes.
+all of it in `.github/workflows/extension.yml`, only when the extension, `packages/core/src`,
+`packages/autosync/src` or `packages/subbot` changes.

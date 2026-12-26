@@ -14,7 +14,7 @@ const srt = (name: string, lines: [string, string, string][]) => ({
 const rest = (by: number): [string, string, string][] =>
   [24, 26.1, 27.3, 30.8, 32, 36.7, 38.1, 39.2, 43.9, 45, 49.6, 51.3, 56.2].map((t, i) => [
     (t + by).toFixed(3).replace('.', ','),
-    (t + 0.9).toFixed(3).replace('.', ','),
+    (t + by + 0.9).toFixed(3).replace('.', ','),
     `${i}`,
   ]);
 const FIRST = srt('first.srt', [
@@ -23,9 +23,9 @@ const FIRST = srt('first.srt', [
   ...rest(0),
 ]);
 const SECOND = srt('second.srt', [
-  ['00,200', '06,000', 'Uno'],
-  ['12,200', '20,300', 'Dos'],
-  ...rest(0.2),
+  ['03,200', '09,000', 'Uno'],
+  ['15,200', '23,300', 'Dos'],
+  ...rest(3.2),
 ]);
 
 /** The two blocks in the closed shadow root: their classes and where they are drawn. */
@@ -67,7 +67,7 @@ test('two files are drawn together, moved together and moved apart', async ({ op
   await both(popup);
   await expect(popup.locator('#meta2')).toContainText('timed to the first');
   await page.bringToFront();
-  // The second file's line starts 0.2 s late and is made to start with the first's.
+  // The second file is 3.2 s late: its lines start with the first's.
   await expect.poll(() => showing(popup)).toBe('One / Uno');
 
   // The second line ends first: the first stays where it was, not a line lower.

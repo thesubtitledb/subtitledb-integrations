@@ -1,92 +1,9 @@
 import type { Cue } from '@subtitledb/core';
 import { describe, expect, it } from 'vitest';
-import { align, MATCHED, together } from '../src/align.js';
-import { repeatFrom, stacked } from '../src/cues.js';
+import { repeatFrom, stacked, together } from '../src/cues.js';
 import { DEFAULT_DUAL, DEFAULT_STYLE, readDual, secondColor } from '../src/shared.js';
 
 const cue = (start: number, end: number, text = `${start}`): Cue => ({ start, end, text });
-
-/** A film's worth of lines at uneven times, the same for the same seed. */
-function film(n: number, seed: number): Cue[] {
-  let x = seed;
-  const rnd = () => {
-    x = (x * 1103515245 + 12345) % 2147483648;
-    return x / 2147483648;
-  };
-  let at = 20_000;
-  return Array.from({ length: n }, () => {
-    at += 1200 + rnd() ** 2 * 9000;
-    return cue(Math.round(at), Math.round(at + 900 + rnd() * 1500));
-  });
-}
-
-const moved = (cues: Cue[], f: (t: number, i: number) => number) =>
-  cues.map((c, i) => ({ ...c, start: Math.round(f(c.start, i)), end: Math.round(f(c.end, i)) }));
-const worst = (a: Cue[], b: Cue[]) =>
-  Math.max(...a.map((c, i) => Math.abs(c.start - (b[i] as Cue).start)));
-
-describe('align', () => {
-  const first = film(900, 7);
-
-  it('takes out a shift', () => {
-    const got = align(
-      first,
-      moved(first, (t) => t + 42_300),
-    );
-    expect(got.score).toBeGreaterThan(0.9);
-    expect(worst(first, got.cues)).toBeLessThan(120);
-  });
-
-  it('takes out a PAL speed-up, minutes apart by the end', () => {
-    const pal = moved(first, (t) => (t * 23.976) / 25 - 3000);
-    expect(worst(first, pal)).toBeGreaterThan(120_000);
-    const got = align(first, pal);
-    expect(got.score).toBeGreaterThan(0.9);
-    expect(worst(first, got.cues)).toBeLessThan(400);
-  });
-
-  it('follows a cut part way through', () => {
-    const got = align(
-      first,
-      moved(first, (t, i) => (i < 430 ? t + 2000 : t - 25_000)),
-    );
-    const off = got.cues.filter((c, i) => Math.abs(c.start - (first[i] as Cue).start) > 350);
-    expect(got.score).toBeGreaterThan(0.9);
-    expect(off.length).toBeLessThan(10);
-  });
-
-  it('leaves another film’s file as it was, and says it does not fit', () => {
-    const other = film(900, 99);
-    const got = align(first, other);
-    expect(got.score).toBeLessThan(MATCHED);
-    expect(got.cues).toEqual(other);
-  });
-
-  it('does not take luck for a match in a file of a few lines', () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      const few = film(1000, seed + 100)
-        .filter((_, i) => i % 40 === 0)
-        .slice(0, 5 + (seed % 20));
-      const got = align(first, few);
-      expect(got.score, `seed ${seed}`).toBe(0);
-      expect(got.cues).toEqual(few);
-    }
-  });
-
-  it('keeps both of two cuts close together', () => {
-    const got = align(
-      first,
-      moved(first, (t, i) => (i < 316 ? t : i < 390 ? t - 20_000 : t - 45_000)),
-    );
-    const off = got.cues.filter((c, i) => Math.abs(c.start - (first[i] as Cue).start) > 350);
-    expect(off.length).toBeLessThan(12);
-  });
-
-  it('copes with empty files', () => {
-    expect(align([], first)).toEqual({ cues: first, score: 0 });
-    expect(align(first, [])).toEqual({ cues: [], score: 0 });
-  });
-});
 
 describe('together', () => {
   it('makes edges that nearly meet meet, and leaves the rest', () => {

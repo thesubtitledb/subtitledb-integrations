@@ -108,7 +108,7 @@ sources() {
     kodi) echo plugins/kodi/service.subtitles.subtitledb plugins/kodi/build.py plugins/python/subtitledb ;;
     vlc) echo plugins/vlc/subtitledb.lua ;;
     bazarr) echo plugins/bazarr/provider.py plugins/bazarr/install.py plugins/python/subtitledb ;;
-    extension) echo packages/extension/src packages/extension/static packages/extension/build.mjs packages/core/src packages/subbot/src packages/subbot/wasm/dist ;;
+    extension) echo packages/extension/src packages/extension/static packages/extension/build.mjs packages/core/src packages/autosync/src packages/subbot/src packages/subbot/wasm/dist ;;
   esac
 }
 
