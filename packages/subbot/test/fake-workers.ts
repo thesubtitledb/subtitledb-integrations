@@ -80,6 +80,8 @@ export interface FakeOptions {
   listenMs?: number;
   /** English, and Spanish on the other soundtracks, when nothing is said here. */
   lang?: string | ((t0: number) => string);
+  /** How many times likelier that is than another one it is told. 30, as for Spanish and English. */
+  odds?: (t0: number) => number;
   /** The language each window in turn comes back in; `lang` after the list. */
   langs?: string[];
 }
@@ -261,7 +263,7 @@ class FakeWorker implements WorkerLike {
           nsp: 0.1,
           p: 0.9,
         }));
-      const likely: [string, number] = [own, 30];
+      const likely: [string, number] = [own, this.o.odds?.(m.t0) ?? 30];
       const more = {
         ...(cut ? { cut } : {}),
         ...(early ? { early } : {}),

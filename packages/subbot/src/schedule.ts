@@ -110,9 +110,9 @@ export const POOL_LEAD = 30;
 export const FAR = 30;
 const work = ([a, b]: Span) => b - a >= SEAM;
 
-/** Whether every window of a file this long has been done. */
-export function finished(done: Intervals, duration: number): boolean {
-  return !done.gaps(0, duration).some(work);
+/** Whether every window of a file this long has been done, or of a part of it. */
+export function finished(done: Intervals, to: number, from = 0): boolean {
+  return !done.gaps(from, to).some(work);
 }
 
 /**

@@ -98,10 +98,10 @@ in is left to the live tier.
 With under five cores there is no pool, and the bigger model takes the small one's place. One
 worker with it starts when a pool would, and the live one is stopped once it is ready. From
 then on it does what the viewer waits for too, the phrase at the playhead first after a seek.
-The small model comes back for another soundtrack, when the bigger one fails or makes way for
-another, and at the end for what that one got lost in. If it cannot be had any more the bigger
-one goes on alone, and what that gets lost in is left out. The small one does the whole file
-alone with under 4 GB of memory, on a touch screen that does not say how much there is (Safari
+The small model comes back for another soundtrack, when the bigger one fails, is in doubt or
+makes way for another, and at the end for what that one got lost in. If it cannot be had any more
+the bigger one goes on alone, and what that gets lost in is left out. The small one does the whole
+file alone with under 4 GB of memory, on a touch screen that does not say how much there is (Safari
 gives every iPhone four cores), where a window cannot be interrupted, and where the bigger one
 would take over 0.3 s for a second of sound, going by what the small one took
 (`takesTurns` and `ALONE_MS` in `src/schedule.ts`, `MODEL_MS` in `src/asr/models.ts`).
@@ -134,7 +134,8 @@ was not sure of is dropped, by Whisper's own mark for a failed decode (`SURE` in
 A decoder that goes round in circles is stopped at more characters than anyone says in the
 time. One that runs out of room, as Whisper's 224 tokens are for fast talk in Bengali or
 Burmese, says where, and the next window starts there. A window with speech in it and no
-line to show for it is heard again in two halves.
+line to show for it is heard again in two halves. Not by the English model once it has been lost
+for more than a window: it is another language then, or a song, in the halves as well.
 
 The English model writes when each word begins and ends, and no lines: a new one starts
 after a pause of a second, and too long ones are cut as Whisper's are. It writes numbers in
@@ -144,14 +145,16 @@ to the live tier, and so is one where that has heard another language. That is h
 other languages: 70 of 72 windows of a German and a Spanish film are such, and 13 of 231 of
 seven English ones. When they outweigh the others by 45 seconds (`DOUBT` in `src/subbot.ts`)
 the film goes on in another language, or is sung. The model for all languages takes over then.
-It does all of that stretch again, and the window before, as the English one is sure of a part of
-it, and wrong. The English model comes back where two minutes more are in English than in other
+It does all of that stretch again, and the last windows before, as the English one is sure of a part
+of it, and wrong. The English model comes back where two minutes more are in English than in other
 languages (`GOES_ON`), as after a long scene. If it gets lost again before it has been sure of two
 minutes, the film stays with the other. Where nothing can be kept it does not come back, as it
 would be downloaded again. No other model is fetched with less than five minutes to go, or less
 than half of a short film (`WORTH`): a song under the credits is left to the live tier. With under
 five cores the model for all languages may be too slow to do it alone, and the small one would have
-to, to the end. The English one is given up after two minutes there, and not after 45 seconds.
+to, to the end. The English one is given up after two minutes there. The small one comes in
+beside it once that has been lost for more than a window, and leaves when the film is in English
+again.
 
 A film may change its language. The first step of Whisper's decoder has the odds of every
 language in it, so each window comes back with the one it sounds like most, and how many times
@@ -161,10 +164,14 @@ three nearest to it. Those next to each other that sound like the same other one
 again in it when together that is 500 times likelier (`OTHER` in `src/subbot.ts`). Whisper hears
 a language in music too, but is not that sure of it: in 18 films in one language this happens
 once in 2669 windows. One window of clear English is enough, and Spanish takes two or three, as
-Whisper takes it to be only 30 to 50 times likelier than English. A window with less than three
-seconds of speech counts for less, by how much is said in it, so a word in the old language does not
-hide a scene in the new one. One with two languages in it is written in one of them. Languages that
-Whisper mixes up stay mixed up: a film in Urdu may be partly in Hindi.
+Whisper takes it to be only 30 to 50 times likelier than English. A language that the film is
+known to have takes only 20 times: two windows are in it already, or those that sound like it, 20
+times or more each, are a million times likelier over the whole film. All of those are written
+again then, so an exchange of a few seconds here and there is heard too, if not the first time. A
+window with less than three seconds of speech counts for less, by how much is said in it, so a word
+in the old language does not hide a scene in the new one. One with two languages in it is written
+in one of them. Languages that Whisper mixes up stay mixed up: a film in Urdu may be partly in
+Hindi.
 
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and

@@ -268,9 +268,10 @@ made of it, both under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)
 names what it is built with should name it too.
 
 `language` is detected by default, all through the film: what is said in another language for
-a minute or more is written in that one. Shorter than that it may come out in the language
-around it. Set it when you know it, and all of the film is written in that language; `pt-BR`
-is heard as `pt`, and a language Whisper does not know is detected.
+a minute or more is written in that one, and so are shorter exchanges once there have been a
+few. Until then those may come out in the language around them. Set it when you know it, and all
+of the film is written in that language; `pt-BR` is heard as `pt`, and a language Whisper does
+not know is detected.
 `translate` is Whisper's own and only ever targets English, so `autoSelect: 'locale'` on a
 foreign film is not satisfied by it.
 
