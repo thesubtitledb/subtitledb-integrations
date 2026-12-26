@@ -53,9 +53,9 @@
       "length": 60,
       "answer": {
         "rate": 1,
-        "parts": [[0, 8.897839]],
-        "sure": 0.996115,
-        "strange": 0.000674
+        "parts": [[0, 8.897673]],
+        "sure": 0.99707,
+        "strange": 0.00034
       }
     },
     {
@@ -64,9 +64,20 @@
       "shift": -3,
       "answer": {
         "rate": 1,
-        "parts": [[0, -3.089196]],
-        "sure": 0.999777,
-        "strange": 0.000009
+        "parts": [[0, -3.089235]],
+        "sure": 0.999846,
+        "strange": 0
+      }
+    },
+    {
+      "why": "a video of ten minutes, with a scene that it does not have",
+      "minutes": 10,
+      "cut": [360, 30],
+      "answer": {
+        "rate": 1,
+        "parts": [[0, -0.104891], [371.25, -30.100955]],
+        "sure": 0.999995,
+        "strange": 0
       }
     },
     {

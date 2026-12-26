@@ -490,7 +490,10 @@ namespace SubtitleDb.Core.Sync
             }
 
             // Thousands of lines at one time, and those shifts may be left with nothing.
-            var few = some > 0 && (_part || n < Size / 2d);
+            // Before its first line and after its last any file has none, so those shifts do not count.
+            var start = Math.Max(-Reach, h.From - (rate * (_lines.Count > 0 ? _lines[_lines.Count - 1].At.To : 0)));
+            var end = Math.Min(Reach, h.To - (rate * (_lines.Count > 0 ? _lines[0].At.From : 0)));
+            var few = some > 0 && (_part || n * Step < (end - start) / 2);
             var mean = few ? some / n : sum / Size;
             for (var m = 0; m < Size; m++)
             {

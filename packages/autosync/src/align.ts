@@ -224,7 +224,10 @@ function likelihood(h: Heard, lines: readonly Line[], rate: number, part: boolea
   }
   const { odd } = MODEL;
   // Thousands of lines at one time, and those shifts may be left with nothing.
-  const few = some > 0 && (part || n < SIZE / 2);
+  // Before its first line and after its last any file has none, so those shifts do not count.
+  const start = Math.max(-REACH, h.from - rate * (lines[lines.length - 1]?.at[1] ?? 0));
+  const end = Math.min(REACH, h.to - rate * (lines[0]?.at[0] ?? 0));
+  const few = some > 0 && (part || n * STEP < (end - start) / 2);
   const mean = few ? some / n : sum / SIZE;
   for (let m = 0; m < SIZE; m++)
     out[m] = few && !within[m] ? 1 : odd + ((1 - odd) * (out[m] as number)) / mean;

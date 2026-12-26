@@ -6,7 +6,7 @@
     <!-- A warning in a plugin is a bug a user meets months later, in a log nobody
          reads. Cheaper to fail the build. -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.5.4</Version>
+    <Version>0.5.5</Version>
     <!-- What changed in this version, in a sentence or two, for both hosts. Stamped
          into the assemblies; change it with the version. -->
     <PackageReleaseNotes>Jellyfin: a SYNCED copy is now also right when scenes were cut or added or the file was made for another speed, and less of the video is read for it. Emby: no changes.</PackageReleaseNotes>
