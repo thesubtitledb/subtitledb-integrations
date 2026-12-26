@@ -65,7 +65,12 @@ export async function runSync(req: SyncRequest, deps: EarsDeps): Promise<SyncRes
 
 const ms = (seconds: number) => Math.round(seconds * 1000);
 
-function answer(req: SyncRequest, p: Placed, how: Partial<SyncResult>): SyncResult {
+/** The result for a file that belongs at `p`, with its lines moved there. */
+export function answer(
+  req: Pick<SyncRequest, 'text' | 'format'>,
+  p: Placed,
+  how: Partial<SyncResult>,
+): SyncResult {
   if (p.strange >= LIMITS.sure)
     return syncResult('other-film', req, { ...how, confidence: p.strange });
   const known = { ...how, confidence: p.sure };
