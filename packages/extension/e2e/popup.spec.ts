@@ -95,6 +95,52 @@ test('sync, hide and remove act on what is on screen', async ({ open }) => {
   await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
 });
 
+test('an ad or the next video in the same player is left without the lines of the film', async ({
+  open,
+}) => {
+  const { page, popup } = await open('/plain.html');
+  /** Puts another video into the element, under an address of its own, and waits for a frame. */
+  const play = (file: string, path?: string) =>
+    page.evaluate(
+      async ([file, path]) => {
+        const src = URL.createObjectURL(await (await fetch(`/media/${file}`)).blob());
+        const frames = async () => {
+          for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+        };
+        // A site changes its address first, and has the next video a moment later.
+        if (path) history.pushState(null, '', path);
+        await frames();
+        const v = document.querySelector('video') as HTMLVideoElement;
+        v.src = src;
+        await new Promise((ok) => v.addEventListener('loadedmetadata', ok, { once: true }));
+        await frames();
+      },
+      [file, path] as const,
+    );
+  const [film, ad] = ['sintel-excerpt.webm', 'sintel-opus.webm'];
+  await page.bringToFront();
+
+  // Picked while an ad plays, it is for the film after it.
+  await play(ad);
+  await popup.locator('#file').setInputFiles(SRT);
+  await expect.poll(() => showing(popup)).toBe('Hello from a file');
+  await play(film);
+  expect(await showing(popup)).toBe('Hello from a file');
+
+  await play(ad);
+  expect(await showing(popup)).toBe('');
+  const during = await openPopup(popup.context(), page.url());
+  await expect(during.locator('#now')).toBeHidden();
+  await during.close();
+  await page.bringToFront();
+  await play(film);
+  expect(await showing(popup)).toBe('Hello from a file');
+
+  // The next episode is as long to the second.
+  await play(film, '/plain.html?episode=2');
+  expect(await showing(popup)).toBe('');
+});
+
 test('appearance is saved and redrawn in the page', async ({ open }) => {
   const { page, popup } = await open('/plain.html');
   await popup.locator('#file').setInputFiles(SRT);

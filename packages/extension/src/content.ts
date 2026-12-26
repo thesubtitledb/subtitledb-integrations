@@ -122,7 +122,7 @@ function create(): ContentApi {
     timed = [];
   };
 
-  const state = (): Loaded | null => (loaded && overlay ? { ...loaded } : null);
+  const state = (): Loaded | null => (loaded && overlay?.here() ? { ...loaded } : null);
 
   const offset = (ms: number) => {
     if (!loaded || !overlay) return null;
@@ -235,6 +235,8 @@ function create(): ContentApi {
       const video = byId.get(req.vid)?.deref();
       if (!video?.isConnected) return null;
       globalThis.__tsdbAi?.stop();
+      // An ad or the next video took its place.
+      if (!state()) clear();
       // Another file for the same video keeps the second subtitle, timed to the new one.
       // One found under another title is another film's, and goes.
       const same =
@@ -266,7 +268,6 @@ function create(): ContentApi {
         removeHi: settings.hi === 'remove',
         bar: settings.bar ? req.bar : null,
         rtl: req.rtl,
-        onGone: clear,
         actions: {
           shift: (d) => offset((loaded?.offsetMs ?? 0) + d),
           size: resize,

@@ -40,6 +40,10 @@ by the first with [auto sync](../autosync/README.md): the shift, the frame rate 
 NTSC) and any place where the shift changes part way through. The popup says "check the
 timing" when the two files do not agree, and shows the second one as its file has it.
 
+A subtitle belongs to the video it was picked for. When the page puts an ad or the next
+video in the same player, nothing is drawn. The film is known again after the ad by its
+length, on the same page address. A file picked while an ad plays is for the film after it.
+
 AI subtitles run SubBot, the same code as the site and the CDN loader, inside the
 extension. They need a video served as a file over http(s): a stream a site plays
 through its own player (YouTube, Netflix and most paid services) cannot be read.
