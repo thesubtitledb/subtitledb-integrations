@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.IO;
 using MediaBrowser.Controller.Subtitles;
+using SubtitleDb.Core;
 
 namespace SubtitleDb.Emby
 {
@@ -45,11 +46,22 @@ namespace SubtitleDb.Emby
         /// The provider's own id. Emby's subtitle manager puts its key for the provider
         /// and the language in front of it, each followed by an underscore
         /// (<c>4c29aabd01ed42af4e8ee437834ff0ba_en_860400</c>), and takes them off before
-        /// asking. This provider's ids are numbers, so the id is what follows the last
-        /// underscore.
+        /// asking. A code may hold underscores of its own, so it is told by its length; a
+        /// number is what follows the last underscore.
         /// </summary>
         internal static string Bare(string id)
         {
+            if (SubtitleDbClient.IsFileId(id))
+            {
+                return id;
+            }
+
+            var code = id.Length - 22;
+            if (code > 0 && id[code - 1] == '_' && SubtitleDbClient.IsFileId(id.Substring(code)))
+            {
+                return id.Substring(code);
+            }
+
             var cut = id.LastIndexOf('_');
             return cut < 0 ? id : id.Substring(cut + 1);
         }

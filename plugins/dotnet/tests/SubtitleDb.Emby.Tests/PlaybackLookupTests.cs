@@ -128,6 +128,20 @@ namespace SubtitleDb.Emby.Tests
         }
 
         [Fact]
+        public void TwoCodesThatEndAlikeAreHeldApart()
+        {
+            const string key = "4c29aabd01ed42af4e8ee437834ff0ba_en_";
+            const string one = "a_Bcdefghijklmnopqrst_";
+            const string two = "_-123-_____abcdefghij_";
+            using (Prefetched.Hold(key + one, Fetched(), new byte[] { 1 }))
+            using (Prefetched.Hold(key + two, Fetched(), new byte[] { 2 }))
+            {
+                Assert.Equal(new byte[] { 1 }, ((MemoryStream)Prefetched.Take(one)!.Stream).ToArray());
+                Assert.Equal(new byte[] { 2 }, ((MemoryStream)Prefetched.Take(two)!.Stream).ToArray());
+            }
+        }
+
+        [Fact]
         public async Task TheSaveAfterALookupOnPlayAsksTheApiNothing()
         {
             // Emby's save asks the provider again. What the lookup fetched is handed back
@@ -135,9 +149,9 @@ namespace SubtitleDb.Emby.Tests
             // an id the API does not have would fail the call if one did.
             var provider = new SubtitleDbSubtitleProvider(DispatchProxy.Create<ILogManager, Nothing>());
             var bytes = new byte[] { 4, 5, 6 };
-            using (Prefetched.Hold("999999999999", Fetched(), bytes))
+            using (Prefetched.Hold("9999999999", Fetched(), bytes))
             {
-                var response = await provider.GetSubtitles("999999999999", CancellationToken.None);
+                var response = await provider.GetSubtitles("9999999999", CancellationToken.None);
                 Assert.Equal("ass", response.Format);
                 Assert.Equal("eng", response.Language);
                 Assert.True(response.IsHearingImpaired);
