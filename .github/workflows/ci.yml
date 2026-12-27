@@ -79,6 +79,9 @@ jobs:
       - name: ffmpeg
         run: command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
 
+      # Its build takes the others as they are built.
+      - run: npx tsc -b packages/server
+
       - name: The server package on Node 22
         run: npx vitest run packages/server
 
