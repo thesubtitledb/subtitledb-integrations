@@ -15,6 +15,7 @@
 - [Failure modes](#failure-modes)
 - [Playback debugger](#playback-debugger)
 - [Limits](#limits)
+- [Server SDK](#server-sdk)
 
 ## Words used here
 
@@ -31,8 +32,8 @@
 
 No build step? Use the script tag: [cdn.md](cdn.md).
 
-The API client is on npm: `npm i @subtitledb/core`. The player bindings are not yet, so
-build them:
+The API client is on npm: `npm i @subtitledb/core`. So is the package for a
+[server of your own](#server-sdk). The player bindings are not yet, so build them:
 
 ```bash
 git clone https://github.com/thesubtitledb/subtitledb-integrations
@@ -689,3 +690,59 @@ page.stop();
 - **OpenPlayerJS** needs one line of CSS: [players.md](players.md).
 - **Shaka** keeps our track after `destroy()` until its manifest unloads.
 - **Captions in the player's own manifest** can show beside ours. Hide them through the player.
+
+## Server SDK
+
+[`@subtitledb/server`](../packages/server/README.md) does [auto sync](#auto-sync) and
+[transcription](#transcription) without a browser, and tells which film or episode a file is.
+It needs Node 22 or newer and [ffmpeg](https://ffmpeg.org), and no GPU. Its README has the
+calls, options, models and command line.
+
+- A film is a path, or an address ffmpeg can open, in any format ffmpeg reads.
+- Of several soundtracks it hears the one in `language`, or else the default one.
+- No call throws over a film or a file: `status` says what became of it and `error` why it failed. Only an aborted `signal` throws.
+
+### Auto sync on a server
+
+`sync` gives the [result](#auto-sync) a page gets, without `by`. It hears more of the film than
+a page does: 160 s, or about 8 minutes with a cut. A film of two hours takes 2 to 4 s, one with a
+cut up to 10 s, and 200 MB of memory. The same 613 files as on a page; of the 98 for another film,
+none was moved.
+
+| The file                  | Right before | Right after | Sure but wrong |
+| ------------------------- | ------------ | ----------- | -------------- |
+| as found                  | 93%          | 97%         | 0%             |
+| seconds or minutes off    | 0%           | 99%         | 0%             |
+| at another speed          | 0%           | 100%        | 0%             |
+| with a scene cut or added | 0%           | 96%         | 2%             |
+
+Write `text` with `encoding`: a file in neither UTF-8 nor UTF-16 then keeps every byte but its
+times.
+
+### Which film it is
+
+`identify` writes down what is said from the start of the film and asks SubtitleDB which of its
+files begins like that, after 30, 60, 120 and 240 words. The file has to go on as the film does,
+so an episode is not taken for another one with the same opening. It gives up after 15 minutes.
+The words are sent, the sound is not.
+
+Tried on 20 films and 5 episodes, 24 of them in English: `tiny` found 21, `base` 23, `small` and
+`parakeet` 24. None was taken for another title. Most needed two minutes of sound, none more than
+six. A film that opens with a song may not be found.
+
+### Transcription on a server
+
+`transcribe` goes over the whole film once, in windows of up to half a minute that begin and end
+where nobody speaks. What is said in another language for a while is written in that language, by
+every model but `parakeet`, which knows only English.
+
+| `model`    | Wrong words: English | German | Spanish | A minute of sound | Memory |
+| ---------- | -------------------- | ------ | ------- | ----------------- | ------ |
+| `tiny`     | 12%                  | 25%    | 20%     | 2.6 s             | 0.6 GB |
+| `base`     | 10%                  | 15%    | 11%     | 5.4 s             | 0.8 GB |
+| `small`    | 8%                   | 8%     | 7%      | 20 s              | 1.7 GB |
+| `parakeet` | 7%                   |        |         | 3.4 s             | 0.7 GB |
+
+Measured on seven English films, a German one and a Spanish one, against their own subtitles. The
+seconds are for one core of a server processor from 2021; `workers` share them out. Memory is with
+three workers.

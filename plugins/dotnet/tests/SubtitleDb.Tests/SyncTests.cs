@@ -137,9 +137,9 @@ namespace SubtitleDb.Tests
                     .Select(l => (At(l.From), At(l.To)))
                     .ToList();
 
-                // The browser's limits, which are not the plugin's.
+                // The browser's limits, or the plugin's own.
                 var length = Get("length", 10);
-                var limits = new Limits { Length = length, First = 2, Least = 0, WithCuts = 0, Most = 20, Closer = 14, Sure = 0.97, Enough = 0.95 };
+                var limits = c.TryGetProperty("patient", out _) ? new Limits { Length = length } : new Limits { Length = length, First = 2, Least = 0, WithCuts = 0, Most = 20, Closer = 14, Sure = 0.97, Enough = 0.95 };
                 Placed Some(int pieces)
                 {
                     var aligner = new Aligner(lines, true);

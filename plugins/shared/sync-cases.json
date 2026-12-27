@@ -115,6 +115,18 @@
         "sure": 0.999608,
         "strange": 0
       }
+    },
+    {
+      "why": "with a scene that the film does not have, heard as a server does",
+      "shift": -4.2,
+      "cut": [1800, 45],
+      "patient": true,
+      "answer": {
+        "rate": 1,
+        "parts": [[0, -4.3], [1789.5, -49.3]],
+        "sure": 1,
+        "strange": 0
+      }
     }
   ]
 }

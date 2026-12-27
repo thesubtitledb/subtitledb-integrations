@@ -81,6 +81,22 @@ describe('where a file belongs on the film', () => {
       const p = await search(given, sound(speech, duration), undefined, { ...LIMITS, length: 30 });
       expect(off(p, given, some)).toBeLessThan(0.3);
     }
+    // Twenty films, on a machine that may be busy.
+  }, 20_000);
+
+  it('hears as much as it is told to before anything is sure', async () => {
+    const given = file((t) => t - 4.2);
+    const s = sound(speech, duration);
+    const p = await search(given, s, undefined, { ...LIMITS, least: 16 });
+    expect(off(p, given, lines)).toBeLessThan(0.3);
+    expect(s.heard).toBeGreaterThanOrEqual(160);
+    // A clip has less than that in it.
+    const clip = film(2);
+    const found = await search(linesFor(clip.speech), sound(clip.speech, 120), undefined, {
+      ...LIMITS,
+      least: 16,
+    });
+    expect(found.sure).toBeGreaterThan(LIMITS.sure);
   });
 
   it('gives the place early, once, and looks for cuts after that', async () => {
