@@ -2,4 +2,4 @@
 export { linesOf, readFile } from './file.js';
 export { answer } from './index.js';
 export type { Sound } from './search.js';
-export { LIMITS, search } from './search.js';
+export { PATIENT, search } from './search.js';

@@ -12,6 +12,8 @@ export const LIMITS = {
   first: 2,
   /** Stretches before which nothing is sure. Until then they are asked for together too. */
   least: 0,
+  /** The same with a cut in the film: where there is one there may be more. */
+  withCuts: 0,
   /** Stretches after which it gives up, not counting those that look for a cut. */
   most: 20,
   /** As sure as this, and it stops asking where the file belongs. */
@@ -22,6 +24,21 @@ export const LIMITS = {
   agree: 2,
   /** Stretches that look for the place of a cut. */
   closer: 14,
+};
+
+/**
+ * Where sound costs next to nothing and nobody looks at the file before it is written: more is
+ * heard, and it has to be surer. The Jellyfin plugin has the same.
+ */
+export const PATIENT = {
+  ...LIMITS,
+  first: 4,
+  least: 16,
+  withCuts: 40,
+  most: 80,
+  closer: 30,
+  sure: 0.99,
+  enough: 0.98,
 };
 
 /** The film, as far as the search needs it. */
@@ -42,7 +59,7 @@ export async function search(
   lines: readonly Span[],
   sound: Sound,
   early?: (p: Placed) => void,
-  { length, first, least, most, sure, enough, agree, closer } = LIMITS,
+  { length, first, least, withCuts, most, sure, enough, agree, closer } = LIMITS,
 ): Promise<Placed> {
   const { known = [] } = sound;
   const aligner = new Aligner(lines);
@@ -67,7 +84,7 @@ export async function search(
       asked++;
     }
     const now = had.size ? aligner.place() : null;
-    const few = asked < Math.min(least, most);
+    const few = asked < Math.min(now && now.parts.length > 1 ? withCuts : least, most);
     if (now && !few && now.strange >= sure) return now;
     if (now && !few && now.sure >= sure && !now.open.length) return last(now);
     if (now && !said && now.sure >= sure && now.parts.length === 1 && now.agree >= agree) {

@@ -693,49 +693,48 @@ page.stop();
 
 ## Server SDK
 
-[`@subtitledb/server`](../packages/server/README.md) is [auto sync](#auto-sync) and
-[transcription](#transcription) without a browser, and it tells which film or episode a file is.
-It runs on the processor, and needs Node 22 or newer and [ffmpeg](https://ffmpeg.org). Its
-README has the calls, the options, the models and the command line.
+[`@subtitledb/server`](../packages/server/README.md) does [auto sync](#auto-sync) and
+[transcription](#transcription) without a browser, and tells which film or episode a file is.
+It needs Node 22 or newer and [ffmpeg](https://ffmpeg.org), and no GPU. Its README has the
+calls, options, models and command line.
 
-A film is a path, or an address that ffmpeg can open, in any format that ffmpeg reads. Of several
-soundtracks the one in `language` is heard, and else the default one. None of the calls rejects
-over a film or a file: `status` says what became of it, and `error` why it failed. Only a
-`signal` that is aborted makes one reject.
+- A film is a path, or an address ffmpeg can open, in any format ffmpeg reads.
+- Of several soundtracks it hears the one in `language`, or else the default one.
+- No call throws over a film or a file: `status` says what became of it and `error` why it failed. Only an aborted `signal` throws.
 
 ### Auto sync on a server
 
-`sync` gives the [result](#auto-sync) that a page gets, without `by`, and needs no model. Sound
-costs little here, so it hears more of it before it answers: 160 s for most files, and about 300 s
-for one with a cut. A film of two hours takes 2 to 4 s and 200 MB of memory. On the 613 files that
-the page was measured on:
+`sync` gives the [result](#auto-sync) a page gets, without `by`. It hears more of the film than
+a page does: 160 s, or about 8 minutes with a cut. A film of two hours takes 2 to 4 s, one with a
+cut up to 10 s, and 200 MB of memory. The same 613 files as on a page; of the 98 for another film,
+none was moved.
 
-| The file                  | Right before | Right after | Wrong, though it was sure |
-| ------------------------- | ------------ | ----------- | ------------------------- |
-| as found                  | 93%          | 96%         | 0%                        |
-| seconds or minutes off    | 0%           | 98%         | 0%                        |
-| at another speed          | 0%           | 99%         | 0%                        |
-| with a scene cut or added | 0%           | 93%         | 4%                        |
+| The file                  | Right before | Right after | Sure but wrong |
+| ------------------------- | ------------ | ----------- | -------------- |
+| as found                  | 93%          | 97%         | 0%             |
+| seconds or minutes off    | 0%           | 99%         | 0%             |
+| at another speed          | 0%           | 100%        | 0%             |
+| with a scene cut or added | 0%           | 96%         | 2%             |
 
-Of 98 files of another film none was moved. Write `text` with `encoding`: a file that is in
-neither UTF-8 nor UTF-16 then keeps every byte but its times.
+Write `text` with `encoding`: a file in neither UTF-8 nor UTF-16 then keeps every byte but its
+times.
 
 ### Which film it is
 
-`identify` writes down what is said from the start of the film on, and asks SubtitleDB which of its
-files begins like that, after 30 words and again after 60, 120 and 240. The file it gets has to go
-on as the film does, so an episode is not taken for another one with the same opening. It gives up
-after 15 minutes. The words are sent, and the sound is not.
+`identify` writes down what is said from the start of the film and asks SubtitleDB which of its
+files begins like that, after 30, 60, 120 and 240 words. The file has to go on as the film does,
+so an episode is not taken for another one with the same opening. It gives up after 15 minutes.
+The words are sent, the sound is not.
 
-Tried on 20 films and 5 episodes that it knew nothing about, 24 of them in English: `tiny` found
-21, `base` 23, `small` and `parakeet` 24. None was taken for another title. About two minutes of
-most were enough, and six of any. A film that opens with a song may not be found.
+Tried on 20 films and 5 episodes, 24 of them in English: `tiny` found 21, `base` 23, `small` and
+`parakeet` 24. None was taken for another title. Most needed two minutes of sound, none more than
+six. A film that opens with a song may not be found.
 
 ### Transcription on a server
 
-`transcribe` goes over the whole film once with the model it is given, in windows of up to half a
-minute that begin and end where nobody speaks. What is said in another language for a while is
-written in that one, by every model but `parakeet`, which knows English alone.
+`transcribe` goes over the whole film once, in windows of up to half a minute that begin and end
+where nobody speaks. What is said in another language for a while is written in that language, by
+every model but `parakeet`, which knows only English.
 
 | `model`    | Wrong words: English | German | Spanish | A minute of sound | Memory |
 | ---------- | -------------------- | ------ | ------- | ----------------- | ------ |
@@ -744,6 +743,6 @@ written in that one, by every model but `parakeet`, which knows English alone.
 | `small`    | 8%                   | 8%     | 7%      | 20 s              | 1.7 GB |
 | `parakeet` | 7%                   |        |         | 3.4 s             | 0.7 GB |
 
-The words are those of seven English films, a German one and a Spanish one, compared with their own
-subtitles. The seconds are of one core of a server processor of 2021; `workers` share them out, and
-the memory is with three.
+Measured on seven English films, a German one and a Spanish one, against their own subtitles. The
+seconds are for one core of a server processor from 2021; `workers` share them out. Memory is with
+three workers.

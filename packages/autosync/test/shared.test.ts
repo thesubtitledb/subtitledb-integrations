@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Aligner, type Span } from '../src/align.js';
-import { LIMITS, search } from '../src/search.js';
+import { LIMITS, PATIENT, search } from '../src/search.js';
 import { film, linesFor, sound } from './film.js';
 
 interface Case {
@@ -27,6 +27,8 @@ interface Case {
   length?: number;
   /** Compared with so many stretches of the film, by one that may have a part of the lines only. */
   pieces?: number;
+  /** Heard as a server and the plugin do, and not as a page does. */
+  patient?: boolean;
   answer?: {
     rate: number;
     parts: Array<[from: number, shift: number]>;
@@ -55,7 +57,7 @@ describe('the answers that the C# code gives too', () => {
       return aligner.place();
     };
     // Without the early answer, which only somebody who watches needs.
-    const limits = { ...LIMITS, agree: Number.POSITIVE_INFINITY, length };
+    const limits = { ...(c.patient ? PATIENT : LIMITS), agree: Number.POSITIVE_INFINITY, length };
     const p = await (c.pieces
       ? some(c.pieces)
       : search(lines, sound(speech, duration), undefined, limits));

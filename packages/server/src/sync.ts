@@ -1,26 +1,11 @@
 /** Auto sync: a film and a subtitle file in, the file in time with the film out. */
 import { readFile as readBytes } from 'node:fs/promises';
-import { answer, LIMITS, linesOf, readFile, search } from '@subtitledb/autosync/server';
+import { answer, linesOf, PATIENT, readFile, search } from '@subtitledb/autosync/server';
 import { decodeBytes, syncFailed } from '@subtitledb/core';
 import { RATE } from '@subtitledb/subbot/server';
 import { type Deps, HERE, start } from './engine.js';
 import { open, read } from './media.js';
 import type { Synced, SyncOptions } from './types.js';
-
-/**
- * Sound costs next to nothing here, and nobody looks at the file before it is written: more of
- * it is heard than on a page, and it has to be surer. Of 613 files with a known answer it was
- * sure of the wrong one for four, and for twelve with the limits of a page.
- */
-const PATIENT = {
-  ...LIMITS,
-  first: 4,
-  least: 16,
-  most: 80,
-  closer: 30,
-  sure: 0.99,
-  enough: 0.98,
-};
 
 /**
  * A file's text. One that is not in UTF-8 or UTF-16 keeps its bytes, each as a character: only

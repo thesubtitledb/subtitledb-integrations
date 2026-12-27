@@ -10,6 +10,8 @@ export interface Film {
   /** ffmpeg's number of the soundtrack that is listened to, and how many channels it has. */
   track: number;
   channels: number;
+  /** How long after the start its sound begins, in seconds: in a recording often later. */
+  late: number;
 }
 
 type Running = ChildProcessByStdio<null, Readable, Readable>;
@@ -61,11 +63,11 @@ interface Probed {
     tags?: { language?: string; title?: string };
     disposition?: { default?: number; comment?: number; visual_impaired?: number };
   }>;
-  format?: { duration?: string };
+  format?: { duration?: string; start_time?: string };
 }
 
 const ASKED =
-  'stream=index,channels:stream_tags=language,title:stream_disposition=default,comment,visual_impaired:format=duration';
+  'stream=index,channels:stream_tags=language,title:stream_disposition=default,comment,visual_impaired:format=duration,start_time';
 
 /** ffmpeg takes what is before a colon for a protocol, in the name of a file too. */
 const named = (media: string) => (/^[a-z][\w+.-]*:\/\//i.test(media) ? media : `file:${media}`);
@@ -85,7 +87,11 @@ export async function open(media: string, language?: string, signal?: AbortSigna
     (language && pickSound(plain, { lang: language }, ({ tags }) => ({ lang: tags?.language }))) ||
     (plain.find((s) => s.disposition?.default) ?? plain[0] ?? streams[0]);
   if (!sound) throw new Error(`${media} has no sound`);
+  const only = ['-select_streams', String(sound.index), '-read_intervals', '%+#1'];
+  const first = ['-show_entries', 'packet=pts_time', '-of', 'csv=p=0', '-i', source];
+  const begins = Number.parseFloat(String(await all(run('ffprobe', [...only, ...first], signal))));
   return {
+    late: Math.max(0, begins - (Number(format?.start_time) || 0)) || 0,
     source,
     duration: Number(format?.duration) || 0,
     track: sound.index,
@@ -96,39 +102,47 @@ export async function open(media: string, language?: string, signal?: AbortSigna
 /** Mostly the centre, where a film has its talk: as SubBot's `downmix`. */
 const FILM = 'pan=mono|c0=0.8333*FC+0.0833*FL+0.0833*FR,';
 
-/** One channel, and silence where there is no sound: a soundtrack may begin after the picture. */
-const sound = ({ source, track, channels }: Film, from: number, seconds?: number): string[] => [
+/**
+ * One channel, and silence in a gap. The filter begins anew where the sound goes from stereo to
+ * 5.1, as in recordings: with `fill` it puts silence there for all the time since `from`.
+ */
+const sound = (film: Film, from: number, seconds: number | undefined, fill: string): string[] => [
   '-nostdin',
+  // Or sound that begins late is put at the start.
+  ...['-dts_delta_threshold', '100000'],
   ...(from ? ['-ss', String(from)] : []),
-  ...['-i', source, '-map', `0:${track}`],
+  ...['-i', film.source, '-map', `0:${film.track}`],
   ...(seconds ? ['-t', String(seconds)] : []),
-  ...['-af', `${channels > 4 ? FILM : ''}aresample=${RATE}:async=1:first_pts=0`],
+  ...['-af', `${film.channels > 4 ? FILM : ''}aresample=${RATE}:async=1${fill}`],
   ...['-ac', '1', '-f', 's16le', '-'],
 ];
 
 const samples = (b: Buffer): Int16Array =>
   new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~1)));
 
-/** A stretch of a film's sound. */
+/** A stretch of a film's sound, or nothing where that changes to 5.1 in it. */
 export async function read(
   film: Film,
   from: number,
   to: number,
   signal?: AbortSignal,
 ): Promise<Int16Array> {
-  return samples(await all(run('ffmpeg', sound(film, from, to - from), signal)));
+  const args = sound(film, from, to - from, ':first_pts=0');
+  const pcm = samples(await all(run('ffmpeg', args, signal)));
+  return pcm.length > (to - from + 0.5) * RATE ? pcm.subarray(0, 0) : pcm;
 }
 
 /** All of a film's sound, or its first `seconds`, from the start on as it is asked for. */
 export class Sound {
   private readonly ffmpeg: ReturnType<typeof run>;
   private readonly out: AsyncIterator<Buffer>;
-  private held: Buffer = Buffer.alloc(0);
+  private held: Buffer;
   /** Where `held` begins, in bytes. */
   private from = 0;
 
   constructor(film: Film, seconds?: number) {
-    this.ffmpeg = run('ffmpeg', sound(film, 0, seconds));
+    this.held = Buffer.alloc(2 * Math.round(film.late * RATE));
+    this.ffmpeg = run('ffmpeg', sound(film, 0, seconds, ''));
     this.out = this.ffmpeg.child.stdout[Symbol.asyncIterator]();
   }
 
