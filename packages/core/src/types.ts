@@ -303,6 +303,8 @@ export interface SpeechCue {
 /** The file that holds the words, and the shift that puts it on the video. */
 export interface SpeechMatch {
   sub_id: number;
+  /** Where the file is; absent on an API from before 2026-12-26. */
+  download_url?: string;
   imdb_id: string;
   season: number;
   episode: number;
@@ -315,7 +317,13 @@ export interface SpeechMatch {
 /** POST /v1/subbot/identify. `match` is null when nothing stood out. */
 export interface SpeechMatchResponse {
   match: SpeechMatch | null;
-  files: Array<{ sub_id: number; lang: string; shift_ms: number; hits: number }>;
+  files: Array<{
+    sub_id: number;
+    download_url?: string;
+    lang: string;
+    shift_ms: number;
+    hits: number;
+  }>;
   probes: number;
   runner_up: number;
 }

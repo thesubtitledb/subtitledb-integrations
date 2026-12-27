@@ -31,10 +31,10 @@ async function cuesOf(d: SpeechDeps, sub: BundleSubtitle): Promise<Cue[] | null>
   return cues.length ? cues : null;
 }
 
-/** The spoken-language file the API matched, by its id. */
-async function matched(d: SpeechDeps, subId: number): Promise<BundleSubtitle | null> {
+/** The spoken-language file the API matched, by its address or its number. */
+async function matched(d: SpeechDeps, id: string | number): Promise<BundleSubtitle | null> {
   if (!d.budget(1)) return null;
-  const bundle = await d.client.bySubid(subId, { limit: 1, signal: d.signal });
+  const bundle = await d.client.bySubid(id, { limit: 1, signal: d.signal });
   return bundle.subtitle ?? null;
 }
 
@@ -74,7 +74,7 @@ export async function identifySpeech(
   const r = await d.client.identifySpeech({ lang, cues }, { signal: d.signal });
   const m = r.match;
   if (!m) return null;
-  const spokenSub = await matched(d, m.sub_id);
+  const spokenSub = await matched(d, m.download_url || m.sub_id);
   const spoken = spokenSub && (await cuesOf(d, spokenSub));
   if (!spokenSub || !spoken) return null;
 

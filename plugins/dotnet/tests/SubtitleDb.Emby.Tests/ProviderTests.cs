@@ -154,6 +154,22 @@ namespace SubtitleDb.Emby.Tests
         }
 
         [Fact]
+        public void ARowGoesByTheCodeInItsDownloadUrl()
+        {
+            var row = new SubtitleRow
+            {
+                Id = 481207,
+                Language = "en",
+                Format = "srt",
+                DownloadUrl = "https://api.thesubtitledb.org/get/_kOVeBbnPC32-At3j4PI7_",
+            };
+
+            Assert.Equal(
+                "_kOVeBbnPC32-At3j4PI7_",
+                SubtitleDbSubtitleProvider.Describe(new Candidate(row, 100, "en"), "SubtitleDB").Id);
+        }
+
+        [Fact]
         public void ARowIsLabelledWithSomethingThatTellsItFromTheNextOne()
         {
             var row = new SubtitleRow

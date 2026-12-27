@@ -662,10 +662,14 @@ describe('every lookup verb, id by id', () => {
     await c.byTmdb('603', { type: 'movie' });
     await c.byTmdb('1396', { type: 'tv', season: 1, episode: 2 });
     await c.bySubid('481207');
+    await c.bySubid('VkOVeBbnPC32TAt3j4PI7g');
+    await c.bySubid('https://api.thesubtitledb.org/get/VkOVeBbnPC32TAt3j4PI7g?client=x');
     expect(calls.map((x) => path(x.url))).toEqual([
       '/v1/by-tmdb/movie/603',
       '/v1/by-tmdb/tv/1396/season/1/episode/2',
       '/v1/by-subid/481207',
+      '/v1/by-subid/VkOVeBbnPC32TAt3j4PI7g',
+      '/v1/by-subid/VkOVeBbnPC32TAt3j4PI7g',
     ]);
   });
 

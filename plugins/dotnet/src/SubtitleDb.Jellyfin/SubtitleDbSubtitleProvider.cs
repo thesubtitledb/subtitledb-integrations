@@ -115,7 +115,7 @@ namespace SubtitleDb.Jellyfin
 
         public async Task<SubtitleResponse> GetSubtitles(string id, CancellationToken cancellationToken)
         {
-            if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var subtitleId))
+            if (!SubtitleDbClient.IsFileId(id))
             {
                 throw new ArgumentException("not a SubtitleDB id: " + id, nameof(id));
             }
@@ -123,7 +123,7 @@ namespace SubtitleDb.Jellyfin
             var client = Client();
             // by-subid resolves the file to the bundle it sits in and carries the file
             // itself, with the download_url. The leaf subtitles/:id route is gone.
-            var bundle = await client.BySubidAsync(subtitleId, cancellationToken).ConfigureAwait(false);
+            var bundle = await client.BySubidAsync(id, cancellationToken).ConfigureAwait(false);
             var row = bundle.Subtitle;
             if (row == null || string.IsNullOrWhiteSpace(row.DownloadUrl))
             {
@@ -290,7 +290,7 @@ namespace SubtitleDb.Jellyfin
             var row = candidate.Subtitle;
             return new RemoteSubtitleInfo
             {
-                Id = row.Id.ToString(CultureInfo.InvariantCulture),
+                Id = row.FileId,
                 ProviderName = providerName,
                 Name = Matcher.Label(candidate),
                 Format = row.Format,

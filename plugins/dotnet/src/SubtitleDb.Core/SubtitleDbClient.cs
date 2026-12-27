@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -178,13 +179,31 @@ namespace SubtitleDb.Core
         }
 
         /// <summary>
-        /// Look up the title a single subtitle belongs to, by its id. The bundle carries
+        /// Look up the title a single subtitle belongs to, by its <see cref="SubtitleRow.FileId"/>. The bundle carries
         /// that one file in <see cref="LookupBundle.Subtitle"/>, with its download_url.
         /// </summary>
-        public Task<LookupBundle> BySubidAsync(long id, CancellationToken cancellationToken)
+        public Task<LookupBundle> BySubidAsync(string id, CancellationToken cancellationToken)
         {
-            return GetAsync<LookupBundle>(
-                "/v1/by-subid/" + id.ToString(CultureInfo.InvariantCulture), null, cancellationToken);
+            if (!IsFileId(id))
+            {
+                throw new ArgumentException("not a SubtitleDB id: " + id, nameof(id));
+            }
+
+            return GetAsync<LookupBundle>("/v1/by-subid/" + id, null, cancellationToken);
+        }
+
+        /// <summary>A file's code (22 URL-safe characters) or its number, and nothing else.</summary>
+        public static bool IsFileId(string? id)
+        {
+            if (string.IsNullOrEmpty(id) || id!.Trim('0').Length == 0)
+            {
+                return false;
+            }
+
+            return id.All(c => c >= '0' && c <= '9')
+                ? id.Length <= 10
+                : id.Length == 22 && id.All(c =>
+                    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_');
         }
 
         /// <summary>The <c>/season/:s[/episode/:e]</c> suffix a series lookup narrows with, or ''.</summary>

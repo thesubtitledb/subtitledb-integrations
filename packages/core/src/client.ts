@@ -202,6 +202,12 @@ function joinSignals(a: AbortSignal, b?: AbortSignal): AbortSignal {
   return b ? AbortSignal.any([a, b]) : a;
 }
 
+/** A code, a number, or a whole download_url, as /v1/by-subid spells it. */
+function fileId(id: string | number): string {
+  const s = String(id);
+  return /\/get\/([\w-]+)/.exec(s)?.[1] ?? s;
+}
+
 export class SubtitleDbClient {
   readonly apiBase: string;
   private readonly doFetch: typeof fetch;
@@ -475,13 +481,14 @@ export class SubtitleDbClient {
   }
 
   /**
-   * Look up the title a single subtitle belongs to, by the subtitle id. The bundle is
+   * Look up the title a single subtitle belongs to, by the code in its download_url (or
+   * by its number, while the API still takes those). The bundle is
    * scoped to where that file sits -- a movie file returns the movie, a TV file its
    * episode (or season pack) -- and carries a `subtitle` block with the file itself.
    */
   bySubid(id: string | number, params: LookupParams = {}): Promise<LookupBundle> {
     return this.request<LookupBundle>(
-      this.url(`/v1/by-subid/${Number(id)}`, this.pageQuery(params)),
+      this.url(`/v1/by-subid/${encodeURIComponent(fileId(id))}`, this.pageQuery(params)),
       params.signal,
     );
   }
