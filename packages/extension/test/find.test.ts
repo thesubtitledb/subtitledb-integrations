@@ -150,32 +150,12 @@ describe('findBySound', () => {
     expect(told[0]).toBeLessThan(20);
   });
 
-  it('goes through what has no words faster, where the sound takes time to be heard', async () => {
-    api({});
-    const quiet = {
-      ...asr,
-      listen: async (pcm: Int16Array, t0: number) => (t0 < 100 ? [] : asr.listen(pcm, t0)),
-    };
-    const reads: number[] = [];
-    const sound = film(600);
-    const got = await findBySound(
-      {
-        ...sound,
-        read: (at, size) => {
-          reads.push(at);
-          return sound.read(at, size);
-        },
-        async skip(at, to, speaks) {
-          for (let t = at; t < to; t += 10)
-            if ((await speaks(new Int16Array(10 * RATE), t)).length) return t;
-          return to;
-        },
-      },
-      quiet,
-      options(),
-    );
-    expect(got).not.toBeNull();
-    expect(reads[0]).toBe(100);
+  it('leaves what is far into the film alone', async () => {
+    const calls = api({});
+    const sound = film(4000);
+    const read = (_: number, size: number) => film(4000).read(1800, size);
+    expect(await findBySound({ ...sound, read }, asr, options())).toBeNull();
+    expect(calls.asked).toBe(0);
   });
 
   it('stops when told to', async () => {

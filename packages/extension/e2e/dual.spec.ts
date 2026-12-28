@@ -226,7 +226,7 @@ test('a language picked once is found, timed and brought back by itself', async 
 
   // Next time, picking the first is enough.
   await popup.locator('#nowRemove').click();
-  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  await expect.poll(() => showing(popup)).toBe('');
   const again = await openPopup(popup.context(), page.url());
   await expect(again.locator('#lang')).toHaveValue('en');
   await again.locator('#list .res').first().click({ timeout: 20_000 });

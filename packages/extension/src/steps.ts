@@ -56,7 +56,7 @@ export function stepsFor(s: AiStatus): Step[] {
         s.model ? coming(s.model.loaded, s.model.total) : model('done'),
         listen('now', {
           ...heard(s, s.heard, s.limit),
-          ...(s.paused ? { state: 'wait', value: t('ai.why.notStarted') } : {}),
+          ...(s.waits ? { line: '', more: waiting(s.waits) } : {}),
         }),
         {
           ...search,
@@ -70,16 +70,21 @@ export function stepsFor(s: AiStatus): Step[] {
   }
 }
 
+const waiting = (w: 'load' | 'play') => t(w === 'play' ? 'ai.why.notStarted' : 'ai.waits');
+
 /** The same in one line, for the bar on the video, and what goes under it. */
 export function lineFor(s: AiStatus): { text: string; more: string } {
+  if (s.phase === 'syncing')
+    return { text: t('sync.auto'), more: s.waits ? waiting(s.waits) : t('ai.listening') };
   const steps = stepsFor(s);
   const at = steps.find((x) => x.state === 'now') ?? steps.find((x) => x.value);
   // A lookup runs while it goes on listening.
   const also = steps.find((x) => x !== at && x.state === 'now');
   return {
-    text: [at?.label, at?.value].filter(Boolean).join(' '),
+    text:
+      at?.value === t('ai.engine') ? at.value : [at?.label, at?.value].filter(Boolean).join(' '),
     more:
-      (at?.part === undefined || at.value ? also?.label : at.more) ?? at?.line ?? at?.more ?? '',
+      (at?.part === undefined || at.value ? also?.label : at.more) || at?.line || at?.more || '',
   };
 }
 

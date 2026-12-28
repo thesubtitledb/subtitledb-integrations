@@ -298,8 +298,7 @@ main.picking > :not(#suggest) {
   font-variant-numeric: tabular-nums;
 }
 .row select,
-.langpick select,
-.ai-opts select {
+.langpick select {
   appearance: none;
   border: 0;
   background: transparent var(--caret) no-repeat right center / 12px;
@@ -311,13 +310,12 @@ main.picking > :not(#suggest) {
   padding: 4px 16px 4px 0;
   max-width: 60%;
 }
-[dir="rtl"] :is(.row, .langpick, .ai-opts) select {
+[dir="rtl"] :is(.row, .langpick) select {
   background-position: left center;
   padding: 4px 0 4px 16px;
 }
 .row select option,
-.langpick select option,
-.ai-opts select option {
+.langpick select option {
   color: initial;
   background: initial;
 }
@@ -653,6 +651,9 @@ input[type="range"]::-moz-range-thumb {
   font-size: 12px;
   color: var(--ink-2);
 }
+.syncrow .pill {
+  color: var(--ink);
+}
 .now2 {
   display: flex;
   align-items: center;
@@ -820,24 +821,28 @@ input[type="range"]::-moz-range-thumb {
   font-size: 12px;
 }
 
-/* ---- naming the film by its sound */
-.find .btn {
+/* ---- what can be done with the sound */
+.tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.tools .btn {
   margin: 0;
+  padding-inline: 6px;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.2;
 }
-.find-run {
-  padding: 10px 12px;
-}
-.find-t {
-  margin: 8px 0 0;
-  text-align: center;
-  color: var(--ink-2);
+.tools svg {
+  flex: none;
 }
 /* What the search came to is no news while the film is being named another way. */
-.find:has(.find-run:not([hidden])):not([hidden]) ~ .results > .rstate {
+.ai:not([hidden]) ~ .results > .rstate {
   display: none;
 }
 
@@ -1046,30 +1051,6 @@ input[type="range"]::-moz-range-thumb {
 .ai-h h2 {
   font-size: 14px;
 }
-.go-ai {
-  background: var(--tint);
-  color: #fff;
-}
-.go-ai:hover {
-  background: var(--tint);
-  filter: brightness(1.08);
-}
-.go-ai:disabled {
-  opacity: 0.4;
-  cursor: default;
-  filter: none;
-}
-.ai-opts {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 6px;
-}
-.ai-opts select {
-  max-width: 50%;
-  text-align: start;
-  font-size: 12px;
-}
 .steps {
   list-style: none;
   margin: 8px 0 0;
@@ -1144,6 +1125,7 @@ input[type="range"]::-moz-range-thumb {
 }
 .ai-s {
   margin: 6px 0 0;
+  text-align: center;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   color: var(--ink-2);

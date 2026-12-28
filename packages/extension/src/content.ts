@@ -9,12 +9,11 @@
 import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
 import type { Cue } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
-import { canCapture } from './capture.js';
 import { together } from './cues.js';
 import { FILM, isFilm } from './film.js';
 import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
-import { useMessages } from './i18n.js';
+import { t, useMessages } from './i18n.js';
 import { Overlay } from './overlay.js';
 import {
   DEFAULT_DUAL,
@@ -45,8 +44,6 @@ export interface ContentApi {
   setup(s: Setup | null): void;
   /** A film began to play here, and the popup was not opened. */
   film(s: Omit<Setup, 'vid'>): void;
-  /** A still picture over a video that is being listened to, or no longer. */
-  cover(vid: number, on: boolean): void;
   /** The playlists the page has fetched. */
   streams(): string[];
   /** Whether this video has the bar. */
@@ -56,6 +53,10 @@ export interface ContentApi {
   /** The lines on screen, put in time: they are its own clock from here on. */
   retime(cues: Cue[]): void;
   load(req: LoadRequest): Promise<Loaded | null>;
+  /** What AI transcription has written becomes the subtitle. */
+  keep(vid: number, cues: Cue[], language: string): Promise<Loaded | null>;
+  /** The bar is wanted again on a video it was closed on. */
+  reopen(): void;
   offset(ms: number): Loaded | null;
   hide(hidden: boolean): Loaded | null;
   clear(): void;
@@ -182,12 +183,6 @@ function create(): ContentApi {
 
   const barOn = (v: HTMLVideoElement) => settings.bar && !readClosed().includes(videoKey(v));
 
-  const canDo = (v: HTMLVideoElement) => {
-    const read = !unreadable(v);
-    const stream = !v.mediaKeys && streams().length > 0;
-    return { hear: read || (v.readyState > 0 && (stream || canCapture(v))), read };
-  };
-
   /**
    * Another video is in the player: what was found, said or written for the one before goes,
    * and the bar is offered afresh. An ad is too short for that. A subtitle, or a run that
@@ -223,7 +218,10 @@ function create(): ContentApi {
     turn();
     if (!overlay) return;
     overlay.setBar(barOn(overlay.video));
-    overlay.setStatus(globalThis.__tsdbAi?.status() ?? { phase: 'idle' }, canDo(overlay.video));
+    overlay.setStatus(
+      globalThis.__tsdbAi?.status() ?? { phase: 'idle' },
+      !unreadable(overlay.video),
+    );
   };
 
   const draw = (video: HTMLVideoElement, lines: Cue[], language: string) => {
@@ -254,8 +252,10 @@ function create(): ContentApi {
           if (ai?.status().phase === 'syncing') ai.stop();
           else ai?.sync(vid);
         }),
-        stop: go(() => globalThis.__tsdbAi?.stop()),
+        stop: go(() => globalThis.__tsdbAi?.finish()),
         close() {
+          // Nothing goes on that there is no way to stop any more.
+          void globalThis.__tsdbAi?.finish();
           saveClosed([...readClosed(), videoKey(video)]);
           refresh();
         },
@@ -401,7 +401,6 @@ function create(): ContentApi {
           currentTime: v.currentTime,
           paused: v.paused,
           aiBlocked: unreadable(v),
-          sound: canDo(v).hear,
           ...(file ? { file } : {}),
         };
       });
@@ -419,6 +418,7 @@ function create(): ContentApi {
         strength: found.strength,
         ...(found.also?.length ? { also: found.also } : {}),
         loaded: state(),
+        closed: Boolean(videos[0] && readClosed().includes(videoKey(videos[0].v))),
       };
     },
 
@@ -441,10 +441,6 @@ function create(): ContentApi {
       if (v) this.setup({ ...s, vid: idOf(v) });
     },
 
-    cover(vid, on) {
-      if (overlay && overlay.video === byId.get(vid)?.deref()) overlay.cover(on);
-    },
-
     streams,
 
     barFor: (vid) => {
@@ -461,6 +457,16 @@ function create(): ContentApi {
       overlay.setCues(moved);
       offset(0);
       if (second) void loadSecond(second);
+    },
+
+    keep(vid, lines, language) {
+      return this.load({ vid, cues: lines, label: t('ai.title'), language, id: 0 });
+    },
+
+    reopen() {
+      saveClosed([]);
+      refresh();
+      overlay?.peek(BAR_PEEK_MS);
     },
 
     async load(req) {

@@ -3,7 +3,7 @@
  * window of the sound is cut and becomes lines. For `@subtitledb/server`.
  */
 export { MODELS, modelUrl } from './asr/models.js';
-export { downmix, RATE } from './audio/resample.js';
+export { RATE } from './audio/resample.js';
 export { pickSound } from './audio/soundtrack.js';
 export type { Cue } from './cues.js';
 export { held } from './cues.js';

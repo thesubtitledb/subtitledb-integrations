@@ -107,7 +107,7 @@ export function elements(u8: Uint8Array, start = 0, end = u8.length): Element[] 
   return out;
 }
 
-function uint(u8: Uint8Array, e: Element): number {
+export function uint(u8: Uint8Array, e: Element): number {
   let v = 0;
   for (let i = 0; i < e.size; i++) v = v * 256 + (u8[e.start + i] ?? 0);
   return v;

@@ -17,15 +17,15 @@ chrome.runtime.onMessage.addListener((m, from) => {
 async function offer(target: { tabId: number; frameIds: number[] }): Promise<void> {
   void tagRequests();
   const saved = await chrome.storage.sync.get([KEY_LANG, KEY_SETTINGS]);
-  const { ui } = readSettings(saved[KEY_SETTINGS]);
+  const { ui, quality, spoken } = readSettings(saved[KEY_SETTINGS]);
   await loadMessages(ui || pickLocale(chrome.i18n.getUILanguage()));
   const lang = saved[KEY_LANG];
   const setup: Omit<Setup, 'vid'> = {
     locale: locale(),
     words: messages(),
     languages: [typeof lang === 'string' ? lang : (localeLanguages()[0] ?? 'en')],
-    quality: 'balanced',
-    spoken: '',
+    quality,
+    spoken,
   };
   await chrome.scripting.executeScript({ target, files: ['content.js', 'ai.js'] });
   await chrome.scripting.executeScript({

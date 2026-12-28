@@ -33,8 +33,6 @@ import { lineFor } from './steps.js';
 const CSS = `
 :host{all:initial}
 [hidden]{display:none!important}
-.cover{position:absolute;inset:0;width:100%;height:100%;background:#000;filter:brightness(.4);
-  pointer-events:auto;cursor:default}
 .wrap{position:absolute;left:0;right:0;display:flex;flex-direction:column;align-items:center;
   gap:.2em;padding:0 5%;pointer-events:none;line-height:1.25}
 .sub{display:flex;flex-direction:column;align-items:center;gap:.06em;max-width:100%}
@@ -53,13 +51,10 @@ const CSS = `
   display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:inherit}
 .bar button:hover{background:rgba(255,255,255,.14)}
 .bar button[aria-pressed=true]{color:rgba(235,235,245,.45)}
-.bar.mid{top:50%;transform:translate(-50%,-50%);font-size:15px;padding:8px}
-.bar.mid>i,.bar.mid>i+button{display:none}
 .bar .part{display:flex;align-items:center;gap:2px;min-width:0}
 .bar .text{gap:6px;min-width:0;flex:0 1 auto}
 .bar .text span,.bar .say b,.bar .say small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   line-height:1.35}
-.bar .ai{color:#64b5ff}
 .bar .say{display:flex;flex-direction:column;min-width:0;max-width:44ch;padding:0 6px}
 .bar .say b{font-weight:500}
 .bar .say small{font-size:11px;color:rgba(235,235,245,.6)}
@@ -72,6 +67,9 @@ const CSS = `
 .bar output{min-width:52px;padding:0 6px;text-align:center;color:rgba(235,235,245,.6)}
 .bar i{width:1px;height:16px;background:rgba(255,255,255,.18);margin:0 3px}
 .bar svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.bar.mini .text,.bar.mini>i,.bar.mini>button,.bar.mini small{display:none}
+.bar.mini{opacity:.8;padding:5px 8px 5px 0;font-size:12px}
+.bar.small .text svg{display:none}
 @media (prefers-reduced-motion:reduce){.bar{transition:none}}
 `;
 
@@ -79,12 +77,12 @@ const CSS = `
 const BAR_IDLE_MS = 2500;
 /** And this long after the pointer leaves the bar or the video. */
 const BAR_LEAVE_MS = 600;
-/** How long the fade is. */
-const FADE_MS = 400;
 /** The top of the video the bar takes, in px. */
 const BAR_ROOM = 58;
 /** A video narrower than this has no room for the second subtitle's buttons. */
 const BAR_WIDE = 640;
+/** Nor, narrower than this, for AI transcription beside a subtitle's own. */
+const BAR_FULL = 860;
 /** Nor, narrower than this, for the text size. */
 const BAR_MIN = 470;
 /** How long what a run came to stays up by itself. */
@@ -164,14 +162,6 @@ export interface OverlayOptions {
     /** Left out on a site whose player breaks when it is seeked from outside. */
     repeat?: () => void;
   };
-}
-
-/** What can be done with this video: its sound may be out of reach. */
-export interface Can {
-  /** Its sound can be heard: for naming it, and for auto sync. */
-  hear: boolean;
-  /** Its file can be read: for writing what is said. */
-  read: boolean;
 }
 
 type IconName =
@@ -287,14 +277,17 @@ export class Overlay {
   private readonly saySmall = document.createElement('small');
   private readonly spin = document.createElement('span');
   private readonly stopBtn: HTMLButtonElement;
-  private readonly offBtn: HTMLButtonElement;
   private readonly identifyBtn: HTMLButtonElement;
   private readonly writeBtn: HTMLButtonElement;
+  private readonly againBtn: HTMLButtonElement;
+  /** What a run came to, before a subtitle's buttons. */
+  private readonly news = document.createElement('span');
+  private newsUntil = 0;
   private readonly syncBtn: HTMLButtonElement;
   private barOn: boolean;
   private status: AiStatus = { phase: 'idle' };
-  private can: Can = { hear: false, read: false };
-  private still: HTMLCanvasElement | null = null;
+  /** Its sound can be listened to. */
+  private can = false;
   /** The bar has something to say, and stays up for it. */
   private telling = false;
   private raf = 0;
@@ -373,8 +366,10 @@ export class Overlay {
     this.saySmall.dir = 'auto';
     said.append(this.say, this.saySmall);
     this.stopBtn = named(t('ai.stop'), document.createTextNode(''), () => a.stop());
-    this.offBtn = btn(t('bar.remove'), icon(ICON.remove), () => a.stop());
-    this.run.append(this.spin, said, this.stopBtn, this.offBtn);
+    this.run.append(this.spin, said, this.stopBtn);
+    for (const e of [this.msg, this.news]) e.setAttribute('role', 'status');
+    this.news.className = 'msg';
+    this.againBtn = named(t('ai.title'), icon(ICON.write), () => a.transcribe());
 
     this.readout = document.createElement('output');
     this.readout.dir = 'ltr';
@@ -393,10 +388,12 @@ export class Overlay {
     );
     if (a.repeat) this.extra.push(btn(t('bar.repeat'), icon(ICON.repeat), a.repeat));
     this.subs.append(
+      this.news,
       btn(t('bar.earlier'), icon(ICON.earlier), () => a.shift(-500)),
       this.readout,
       btn(t('bar.later'), icon(ICON.later), () => a.shift(500)),
       this.syncBtn,
+      this.againBtn,
       this.size,
       sep(),
       this.hideBtn,
@@ -457,40 +454,18 @@ export class Overlay {
     this.placed = '';
   }
 
-  /**
-   * The picture as it is now, over the video, which is played fast under it to be listened to.
-   * The bar says so in the middle of it, also where it is turned off: it has the way out.
-   */
-  cover(on: boolean): void {
-    this.still?.remove();
-    this.still = null;
-    if (on) {
-      const c = document.createElement('canvas');
-      const { videoWidth: w, videoHeight: h } = this.video;
-      const k = Math.min(1, 1280 / (w || 1));
-      c.width = Math.round(w * k) || 16;
-      c.height = Math.round(h * k) || 9;
-      c.className = 'cover';
-      c.style.objectFit = getComputedStyle(this.video).objectFit;
-      c.getContext('2d')?.drawImage(this.video, 0, 0, c.width, c.height);
-      quiet(c);
-      c.addEventListener('click', (e) => e.stopPropagation());
-      this.bar.before(c);
-      this.still = c;
-    }
-    this.bar.classList.toggle('mid', on);
-    this.syncBar();
-  }
-
   /** Keeps the bar up for a moment, to be seen. */
   peek(ms: number): void {
     this.barUntil = Math.max(this.barUntil, performance.now() + ms);
   }
 
   /** What runs on this video, and what could. */
-  setStatus(s: AiStatus, can: Can): void {
-    if (s.phase !== this.status.phase && /^(unknown|error|synced|complete)$/.test(s.phase))
+  setStatus(s: AiStatus, can: boolean): void {
+    const ended = /^(unknown|error|synced|complete|identified)$/.test(s.phase);
+    if (ended && s.phase !== this.status.phase) {
+      this.newsUntil = performance.now() + SAY_MS;
       this.peek(SAY_MS);
+    }
     this.status = s;
     this.can = can;
     this.syncBar();
@@ -591,42 +566,42 @@ export class Overlay {
     this.hide2Btn.setAttribute('aria-pressed', String(this.hidden2));
 
     const s = this.status;
-    const line =
-      s.phase === 'syncing' && this.still
-        ? { text: t('ai.listening'), more: t('sync.auto') }
-        : lineFor(s);
+    const line = lineFor(s);
     const runs = Boolean(line.text);
-    const over = !this.cues.length && s.phase === 'complete';
-    this.run.hidden = !runs && !over;
+    this.run.hidden = !runs;
     this.subs.hidden = runs || !this.cues.length;
-    this.ask.hidden = runs || over || this.cues.length > 0;
+    this.ask.hidden = runs || this.cues.length > 0;
     // SubBot's lines are on the video once it is live: no need to hold the bar over them.
     this.telling = runs && s.phase !== 'live' && s.phase !== 'paused';
 
-    this.spin.hidden = !runs;
-    this.stopBtn.hidden = !runs;
-    this.offBtn.hidden = !over;
-    write(this.say, over ? t('ai.done') : line.text);
+    write(this.say, line.text);
     write(this.saySmall, line.more);
-    const failed = s.phase === 'unknown' ? 'find.none' : s.phase === 'error' ? s.message : '';
-    write(this.msg, failed && t(failed));
-    this.identifyBtn.hidden = !this.can.hear;
-    this.writeBtn.hidden = !this.can.read;
+    const failed =
+      s.phase === 'unknown'
+        ? s.late
+          ? 'find.late'
+          : 'find.none'
+        : s.phase === 'error'
+          ? s.message
+          : '';
+    write(this.msg, failed ? t(failed) : s.phase === 'complete' ? t('ai.done') : '');
+    const news =
+      s.phase === 'identified'
+        ? s.title?.name
+        : s.phase === 'synced'
+          ? t(s.message)
+          : s.phase === 'complete' && t('ai.done');
+    write(this.news, (performance.now() < this.newsUntil && news) || '');
+    this.identifyBtn.hidden = !this.can;
+    this.writeBtn.hidden = !this.can;
 
-    this.syncBtn.hidden = !this.can.hear;
-    this.syncBtn.setAttribute('aria-busy', String(s.phase === 'syncing'));
-    const face = this.syncBtn.lastElementChild as HTMLElement;
-    write(
-      face,
-      t(s.phase === 'syncing' ? 'ai.listening' : s.phase === 'synced' ? s.message : 'sync.auto'),
-    );
-    this.telling ||= s.phase === 'syncing';
+    this.syncBtn.hidden = !this.can;
+    this.placed = '';
   }
 
   /** Whether the bar has anything to offer on this video. */
   private get useful(): boolean {
-    if (this.still) return true;
-    return this.barOn && (!this.ask.hidden ? this.can.hear || this.can.read : true);
+    return this.barOn && (Boolean(this.ask.hidden) || this.can);
   }
 
   /**
@@ -665,18 +640,17 @@ export class Overlay {
       rect.width > 1 &&
       rect.height > 1 &&
       (!fs || contains(fs, this.video));
-    const up =
-      this.useful &&
-      // A button reached with the keyboard keeps the bar up while it has focus.
-      (this.telling ||
-        this.overBar ||
-        performance.now() < this.barUntil ||
-        this.bar.matches(':focus-within'));
+    // A button reached with the keyboard keeps the bar up while it has focus.
+    const asked =
+      this.overBar || performance.now() < this.barUntil || this.bar.matches(':focus-within');
+    const up = this.useful && (this.telling || asked);
+    // While the viewer watches, a run shows no more than how far it is.
+    this.bar.classList.toggle('mini', !asked);
     if (!up) this.bar.classList.remove('on');
     if (visible) this.rect = rect;
-    // Hidden subtitles keep the box while there is a bar to bring them back. Without any it
-    // is there for the bar alone.
-    if (!visible || (this.hidden && !this.barOn) || (!this.cues.length && !up && !this.fading())) {
+    // Hidden subtitles keep the box while there is a bar to bring them back. Without any it is
+    // there for the bar alone, which the keyboard finds also when it is not seen.
+    if (!visible || (this.hidden && !this.barOn) || (!this.cues.length && !this.useful)) {
       if (!visible) this.rect = null;
       this.overBar = false;
       if (this.host.isConnected) this.host.remove();
@@ -689,10 +663,6 @@ export class Overlay {
     this.bar.hidden = !this.useful;
     this.bar.classList.toggle('on', up);
   };
-
-  private fading(): boolean {
-    return this.host.isConnected && performance.now() < this.barUntil + FADE_MS;
-  }
 
   private place(r: DOMRect): void {
     const fs = Math.max(11, (r.height * this.style.size) / 100);
@@ -723,6 +693,8 @@ export class Overlay {
     this.second.el.style.fontSize = `${this.dual.size}em`;
     for (const e of this.extra) e.hidden = !this.cues2.length || r.width < BAR_WIDE;
     this.size.hidden = r.width < BAR_MIN;
+    this.againBtn.hidden = !this.can || r.width < BAR_FULL;
+    this.bar.classList.toggle('small', r.width < BAR_MIN);
   }
 
   private paint(): void {

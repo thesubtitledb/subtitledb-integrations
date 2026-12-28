@@ -83,6 +83,8 @@ export type SourceSpec = (
   | { kind: 'url'; url: string }
   | { kind: 'hls'; url: string }
   | { kind: 'dash'; url: string }
+  /** What a player gives its MediaSource, as `Piece`s that come over this port. */
+  | { kind: 'fed'; port: MessagePort }
 ) & {
   /** Only some of it is wanted: a host that can only send all of a film is an error. */
   parts?: boolean;
@@ -116,6 +118,8 @@ export type ToAudio =
 export type FromAudio =
   /** `sound`: which soundtrack it reads, to tell one from another. */
   | { type: 'opened'; duration: number; codec: AudioCodec; container: string; sound: string }
+  /** Which parts of the film a player has been given so far, where it is the one that feeds it. */
+  | { type: 'has'; spans: Array<[number, number]> }
   /** `duration`: of the film, as far as is known by now. */
   | { type: 'pcm'; id: number; t0: number; pcm: Int16Array; duration: number }
   /** `[start, end)` of `url`, or all of it. */

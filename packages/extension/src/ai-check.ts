@@ -1,12 +1,13 @@
-/**
- * Kept apart from ai.ts so content.js can say which videos SubBot can read without
- * carrying SubBot.
- */
+/** What can be told of a video without SubBot, for content.js, which does not carry it. */
 
-/** Why SubBot cannot read this video's audio, before anything is downloaded, as a message key. */
+/** It has an address of its own. A blob: one is a player that feeds the video itself. */
+export const hasFile = (video: HTMLVideoElement) => /^https?:/i.test(video.currentSrc || video.src);
+
+/** Why this video cannot be listened to, before anything is downloaded, as a message key. */
 export function unreadable(video: HTMLVideoElement): string | null {
+  // Protected, or live from a camera.
+  if (video.mediaKeys || video.srcObject) return 'ai.err.sound';
   const src = video.currentSrc || video.src;
   if (!src) return 'ai.why.notStarted';
-  // A blob: address is a player feeding the video itself: there is no file.
-  return /^https?:/i.test(src) ? null : 'ai.err.sound';
+  return /^(https?|blob):/i.test(src) ? null : 'ai.err.sound';
 }

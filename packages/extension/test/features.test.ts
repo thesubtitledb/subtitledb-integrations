@@ -89,13 +89,18 @@ describe('styles and settings', () => {
   });
 
   it('keeps what it knows and rejects the rest, the language folder included', () => {
-    expect(readSettings({ theme: 'light', ui: 'pt_BR', hi: 'remove', bar: false })).toEqual({
+    const kept = {
       theme: 'light',
       ui: 'pt_BR',
       hi: 'remove',
       bar: false,
-    });
-    expect(readSettings({ theme: 'neon', ui: '../x' })).toEqual(DEFAULT_SETTINGS);
+      quality: 'best',
+      spoken: 'ja',
+    };
+    expect(readSettings({ ...kept, more: 1 })).toEqual(kept);
+    expect(readSettings({ theme: 'neon', ui: '../x', quality: 'x', spoken: '<b>' })).toEqual(
+      DEFAULT_SETTINGS,
+    );
   });
 });
 

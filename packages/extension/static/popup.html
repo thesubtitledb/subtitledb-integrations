@@ -100,16 +100,17 @@
 
   <div class="tile list vlist" id="vlist" role="radiogroup" hidden></div>
 
-  <section class="find" id="find" hidden>
-    <button class="btn ghost wide" type="button" id="findBtn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8.5v3M6.5 6v8M10 3.5v13M13.5 6v8M17 8.5v3"/></svg><span data-i18n="find.sound">Auto identify video</span></button>
-    <div class="tile find-run" id="findRun" hidden>
-      <div class="ai-h">
-        <h2 data-i18n="find.sound">Auto identify video</h2>
-        <button class="pill" type="button" id="findStop" data-i18n="ai.stop">Stop</button>
-      </div>
-      <ul class="steps" id="findSteps" aria-live="off"></ul>
+  <section class="tools" id="tools" hidden>
+    <button class="btn ghost" type="button" id="findBtn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8.5v3M6.5 6v8M10 3.5v13M13.5 6v8M17 8.5v3"/></svg><span data-i18n="find.sound">Auto identify video</span></button>
+    <button class="btn ghost" type="button" id="aiStart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14v9H3zM6 9h4M12 9h2M6 11.5h2M10 11.5h4"/></svg><span data-i18n="ai.title">AI transcription</span></button>
+  </section>
+  <p class="ai-s" id="aiText" role="status" hidden></p>
+  <section class="tile ai" id="ai" hidden>
+    <div class="ai-h">
+      <h2 id="aiTitle">AI transcription</h2>
+      <button class="pill" type="button" id="aiStop" data-i18n="ai.stop">Stop</button>
     </div>
-    <p class="find-t" id="findText" role="status" hidden></p>
+    <ul class="steps" id="aiSteps" aria-live="off"></ul>
   </section>
 
   <section class="film" id="hero" hidden>
@@ -133,20 +134,6 @@
     </fieldset>
     <ol class="tile list" id="list"></ol>
     <p class="rstate" id="rstate" hidden></p>
-  </section>
-
-  <section class="tile ai" id="ai" hidden>
-    <div class="ai-h">
-      <h2 data-i18n="ai.title">AI transcription</h2>
-      <button class="pill go-ai" type="button" id="aiStart" data-i18n="ai.start">Start</button>
-      <button class="pill" type="button" id="aiStop" data-i18n="ai.stop" hidden>Stop</button>
-    </div>
-    <div class="ai-opts" id="aiOpts">
-      <select id="quality" data-i18n-label="ai.quality"></select>
-      <select id="spoken" data-i18n-label="ai.spoken"></select>
-    </div>
-    <ul class="steps" id="aiSteps" aria-live="off" hidden></ul>
-    <p class="ai-s" id="aiText" role="status" hidden></p>
   </section>
 </main>
 
@@ -225,6 +212,11 @@
       </select>
     </label>
     <label class="row"><span data-i18n="settings.bar">Control bar on the video</span><input type="checkbox" class="switch" id="barOn"></label>
+  </div>
+  <h2 class="caption" data-i18n="ai.title">AI transcription</h2>
+  <div class="tile list form">
+    <label class="row"><span data-i18n="ai.quality">Quality</span><select id="quality"></select></label>
+    <label class="row"><span data-i18n="ai.spoken">Spoken language</span><select id="spoken"></select></label>
   </div>
 </section>
 

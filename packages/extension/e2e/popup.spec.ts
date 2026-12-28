@@ -92,7 +92,7 @@ test('sync, hide and remove act on what is on screen', async ({ open }) => {
 
   await popup.locator('#nowRemove').click();
   await expect(popup.locator('#now')).toBeHidden();
-  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  await expect.poll(() => showing(popup)).toBe('');
 });
 
 test('an ad or the next video in the same player is left without the lines of the film', async ({
@@ -232,8 +232,9 @@ test('the bar on the video syncs and resizes without the popup', async ({ open }
   await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
   await expect.poll(() => barButtons(page)).toContain('Auto identify video');
   expect(await barButtons(page)).toContain('AI transcription');
+  // Out of sight, but there for the keyboard.
   await page.mouse.move(900, 650);
-  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  await expect.poll(barShown).toBe(false);
 });
 
 test('the bar can be closed for a video, and turned off for all', async ({ open }) => {

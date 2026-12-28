@@ -312,6 +312,8 @@ export const LOAD_MS = 120_000;
 export class AudioWorker {
   private client: Client<ToAudio, FromAudio>;
   opened: Opened | null = null;
+  /** The parts of the film there are, where they come from the player. Others have all of it. */
+  has: Array<[number, number]> | null = null;
   private onOpened: ((o: Opened) => void) | null = null;
   private onStopped: ((e: Error) => void) | null = null;
 
@@ -326,6 +328,7 @@ export class AudioWorker {
     );
     this.client.on((m) => {
       if (m.type === 'fetch') void this.fetch(m);
+      if (m.type === 'has') this.has = m.spans;
       if (m.type === 'opened') {
         this.opened = m;
         this.onOpened?.(m);
@@ -344,7 +347,8 @@ export class AudioWorker {
           reject(new SubbotError(m.message, (m.code as SubbotError['code']) ?? 'audio_unreadable'));
         }
       });
-      this.client.post({ type: 'init', role: 'audio', source, ask: Boolean(this.ask) });
+      const init = { type: 'init', role: 'audio', source, ask: Boolean(this.ask) } as const;
+      this.client.post(init, source.kind === 'fed' ? [source.port] : []);
     });
   }
 

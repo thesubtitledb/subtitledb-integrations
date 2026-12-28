@@ -12,8 +12,8 @@ name. Pick a file and it is drawn over the video, in
 fullscreen too. A file from the computer works the same way.
 
 A bar at the top of the video, shown while the mouse moves over it, does the same without the
-popup. It comes by itself when a film plays: a video of five minutes or more that takes up a
-good part of the window. Until then only a small script waits on a page. Without a subtitle it
+popup. It comes by itself when a film plays: a video of two minutes or more that takes up a
+good part of the window. Until then there are only two small scripts on a page. Without a subtitle it
 offers "Auto identify video" and "AI transcription", and tells how far either is. With one it
 moves the lines in half-second steps, puts them in time ("Auto sync"), resizes them, and hides
 or removes them. It fades 2.5 s after the mouse stops and 0.6 s after it leaves the video. Its
@@ -53,26 +53,31 @@ length, on the same page address. A file picked while an ad plays is for the fil
 once) writes down what is said on the device, and `/v1/by-cues` tells which film
 begins like that. Only the written lines are sent, never the sound. The file is then
 put on the video, in time, in the viewer's language when there is one. The corpus is
-indexed by how films begin, so it listens from the start, for ten minutes at most. A
-video served as a file is read ahead, and so is the playlist the player has fetched. Any
-other is played from the start, muted, under a still picture of where the viewer was, and
-put back there after: at four times the speed, which is as fast as words can still be told,
-and at sixteen where nobody speaks. An episode is taken only once its later lines fit too, as a show's
-episodes open alike. A protected video cannot be heard, and Firefox can only read files.
+indexed by how films begin, so it listens from the start, for ten minutes at most. An episode
+is taken only once its later lines fit too, as a show's episodes open alike.
+
+The player is never touched to be listened to: no jump, no other speed, no silence. The sound is
+read from the file, or from the playlist the page has fetched. For a player that feeds the video
+itself, `tap.js` keeps the sound the player hands its MediaSource (32 MB of a film at most, in
+the page's memory), and SubBot's worker reads that. There it hears as far ahead as the player has
+loaded, and more as it plays, so a film is named once its first lines are loaded, and not at all
+when it was started far into it. A page that was open before the extension was installed has to be
+loaded again. A protected video cannot be heard.
 
 While it runs, the popup lists the steps: the model and its download, how far it has listened,
-the words so far with the last line, and the lookups.
+the words so far with the last line, and the lookups. On the video there is a small line at the
+top, with more and Stop when the pointer moves. Closing the bar stops what runs.
 
 "Auto sync" puts the subtitle on screen in time with the sound, with the engine of the CDN
 loader: [auto sync](../autosync/README.md) hears where somebody speaks in a few short
-stretches, without the speech model. A player that feeds the video itself is played at eight
-times the speed under a still picture, a minute at a time where the lines tell most, no
-further ahead than a player is likely to have. A file that cannot be placed surely stays as it
-is.
+stretches, without the speech model. Where only what the player has loaded is there, it takes the
+parts of that with the most lines, and more as it plays. A file that cannot be placed surely stays
+as it is.
 
 "AI transcription" runs SubBot, the same code as the site and the CDN loader, inside the
-extension. It needs a video served as a file over http(s). A site that feeds the video
-itself (a `blob:` address) has no file to read ahead in, so it is not offered there.
+extension, and writes what is said: it does not look for a file, as the other button does that.
+Stopped or done, its lines stay on the video as a subtitle like any other. The model and the
+spoken language are in Settings.
 
 ## Install
 
@@ -90,7 +95,8 @@ From a release (`extension-v*` on the releases page):
 
 ## How it works
 
-`spot.js` is on every page. It does nothing but wait for a film to play, and then has
+`tap.js` and `spot.js` are on every page. The first runs in the page's own world and does nothing
+but keep the sound a player loads. The second waits for a film to play, and then has
 `background.js` inject `content.js` and `ai.js` into that frame. The popup injects them into
 every frame of the tab, and calls them through `scripting.executeScript`. Nothing is sent
 anywhere before the viewer asks for something, and no website is named in the code.
@@ -111,9 +117,11 @@ call it.
 | `src/names.ts`, `src/hint.ts` | title, season and episode from the player, then page metadata, then the tab title                                                                   |
 | `src/ai.ts`                   | SubBot through a core session, as the loader runs it                                                                                                |
 | `src/find.ts`                 | names a film by its first lines                                                                                                                     |
-| `src/sound.ts`                | its sound: read out of the file, or taken from the player as it plays                                                                               |
+| `src/tap.ts`                  | in the page: keeps the sound its player loads                                                                                                       |
+| `src/source.ts`               | where the sound of a video can be read: file, playlist, or what `tap.ts` has                                                                        |
+| `src/sound.ts`                | reads it in stretches, and waits where the player has not loaded more yet                                                                           |
 | `src/streams.ts`              | the playlists the page has fetched                                                                                                                  |
-| `src/stretches.ts`            | which minutes of a player to play for auto sync                                                                                                     |
+| `src/stretches.ts`            | which of the loaded parts auto sync hears next                                                                                                      |
 | `src/worker-host.ts`          | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin                                                                  |
 | `src/api.ts`                  | client name `chrome-extension` or `firefox-extension`, and a User-Agent naming the extension                                                        |
 

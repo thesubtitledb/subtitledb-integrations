@@ -98,22 +98,13 @@ export async function findBySound(
     return right ? got : null;
   };
 
-  /** The next stretch, past what has no words where that can be gone through faster. */
-  const read = async (from: number, still: boolean) => {
-    let t = from;
-    if (still && sound.skip) {
-      await asr.ears;
-      t = await sound.skip(from, OPENING, (pcm, t0) => asr.listen(pcm, t0));
-    }
-    return t < OPENING ? sound.read(t, LIVE.size) : null;
-  };
-
   // It is fetched while the one before is written down.
-  let next = read(0, true);
+  let next = sound.read(0, LIVE.size);
   for (let at = 0; at < OPENING; ) {
     const heard = await next;
     signal.throwIfAborted();
-    if (!heard) break;
+    // The next part that is there may be far into the film.
+    if (!heard || heard.at >= OPENING) break;
     const end = heard.at + heard.pcm.length / RATE;
     // An opening without words is over before the model is in.
     await asr.ears;
@@ -121,7 +112,7 @@ export async function findBySound(
     const w = cutWindow(heard.pcm, heard.at, end, spans, { last: heard.last });
     // Never the same stretch twice.
     at = Math.max(w.t1, heard.at + 1);
-    next = heard.last || at >= OPENING ? Promise.resolve(null) : read(at, !spans.length);
+    next = heard.last || at >= OPENING ? Promise.resolve(null) : sound.read(at, LIVE.size);
     next.catch(() => {});
     if (w.heard) {
       to = w.heard.at;

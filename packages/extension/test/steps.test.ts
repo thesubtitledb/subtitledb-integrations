@@ -66,7 +66,8 @@ describe('what is shown of a run', () => {
   });
 
   it('that a paused video has to play', () => {
-    expect(lineFor({ ...hearing, paused: true }).text).toBe('Listening Press play first');
+    expect(lineFor({ ...hearing, waits: 'play' }).more).toBe('Press play first');
+    expect(lineFor({ ...hearing, waits: 'load' }).more).toBe('Waiting for the video');
   });
 
   it('nothing once it is over', () => {

@@ -11,10 +11,8 @@ export interface VideoInfo {
   duration: number;
   currentTime: number;
   paused: boolean;
-  /** Why SubBot cannot read this video's audio, or null when it can. */
+  /** Why this video cannot be listened to, or null when it can. */
   aiBlocked: string | null;
-  /** Its film can be named by what is said in it. */
-  sound: boolean;
   /** The file name when the video is a plain file over http(s), for the match score. */
   file?: string;
 }
@@ -53,6 +51,9 @@ export interface Written {
 /** `find`: it is only naming the film, not writing subtitles. */
 export type AiStatus = { find?: boolean } & AiPhase;
 
+/** There is no more to hear for now: the player has to `load` it, or be made to `play` first. */
+export type Waits = 'load' | 'play' | null;
+
 type AiPhase =
   | { phase: 'idle' }
   | {
@@ -78,13 +79,14 @@ type AiPhase =
       doing: 'hear' | 'ask' | 'check';
       /** The model is still on its way: bytes in, of how many. */
       model?: { loaded: number; total: number } | null;
-      paused?: boolean;
+      waits?: Waits;
     } & Written)
   /** The subtitle on screen is being put in time with the sound, and how that ended. */
-  | { phase: 'syncing' }
+  | { phase: 'syncing'; waits?: Waits }
   | { phase: 'synced'; ok: boolean; message: string }
   | { phase: 'identified'; title: FoundTitle | null }
-  | { phase: 'unknown' }
+  /** `late`: the start of the film was not there to be heard. */
+  | { phase: 'unknown'; late?: boolean }
   | { phase: 'error'; message: string };
 
 export interface Loaded {
@@ -116,6 +118,8 @@ export interface Second {
 }
 
 export interface FrameScan {
+  /** The bar was closed on its largest video. */
+  closed: boolean;
   url: string;
   top: boolean;
   videos: VideoInfo[];
@@ -273,9 +277,19 @@ export interface Settings {
   hi: 'show' | 'remove';
   /** The control bar over the video. */
   bar: boolean;
+  /** For AI transcription: the model, and the language spoken, or '' to detect it. */
+  quality: AiStart['quality'];
+  spoken: string;
 }
 
-export const DEFAULT_SETTINGS: Settings = { theme: 'dark', ui: '', hi: 'show', bar: true };
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'dark',
+  ui: '',
+  hi: 'show',
+  bar: true,
+  quality: 'balanced',
+  spoken: '',
+};
 
 export function readSettings(raw: unknown): Settings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
@@ -284,6 +298,8 @@ export function readSettings(raw: unknown): Settings {
     ui: typeof r.ui === 'string' && /^[a-z]{2}(_[A-Z]{2})?$/.test(r.ui) ? r.ui : '',
     hi: r.hi === 'remove' ? 'remove' : 'show',
     bar: r.bar !== false,
+    quality: r.quality === 'fast' || r.quality === 'best' ? r.quality : 'balanced',
+    spoken: typeof r.spoken === 'string' && /^[a-z]{0,3}$/.test(r.spoken) ? r.spoken : '',
   };
 }
 

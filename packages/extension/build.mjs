@@ -59,6 +59,15 @@ export function manifest(target) {
     // Looks for a film that plays, and nothing else. The rest is put in by the popup, or by
     // the background script once this has seen one.
     content_scripts: [
+      // Keeps the sound a player is given, for when it is to be listened to. See src/tap.ts.
+      {
+        matches: ['http://*/*', 'https://*/*'],
+        js: ['tap.js'],
+        all_frames: true,
+        match_about_blank: true,
+        run_at: 'document_start',
+        world: 'MAIN',
+      },
       {
         matches: ['http://*/*', 'https://*/*'],
         js: ['spot.js'],
@@ -111,6 +120,7 @@ async function bundle(target, out) {
     ...common,
     format: 'iife',
     entryPoints: {
+      tap: join(here, 'src/tap.ts'),
       spot: join(here, 'src/spot.ts'),
       background: join(here, 'src/background.ts'),
       content: join(here, 'src/content.ts'),
