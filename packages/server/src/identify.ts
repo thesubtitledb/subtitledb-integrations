@@ -77,7 +77,7 @@ export async function nameOf(
         text: c.text,
       })),
       found: {
-        imdbId: match.imdb_id,
+        imdbId: title.imdb,
         tmdbId: title.tmdb_id,
         title: title.name || null,
         year: title.year,
