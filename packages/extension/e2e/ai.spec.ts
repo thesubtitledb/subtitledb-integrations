@@ -167,6 +167,14 @@ test('the bar comes by itself on a film, and what belongs to one goes with it', 
   await expect(again.locator('#now')).toBeHidden();
 });
 
+test('the bar comes on a film that is not playing yet', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700&still`);
+  await page.mouse.move(200, 200);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
+  expect(await page.evaluate(() => document.querySelector('video')?.paused)).toBe(true);
+});
+
 test('a short video, and one on a page with the bar turned off, are left alone', async ({
   context,
 }) => {

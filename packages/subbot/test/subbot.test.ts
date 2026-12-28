@@ -110,6 +110,29 @@ afterEach(() => {
   dropWarm();
 });
 
+describe('a player that loads only just ahead', () => {
+  it('has its lines written before they are said', async () => {
+    const from = performance.now();
+    const at = () => (performance.now() - from) / 1000;
+    const { log, run, media } = start({
+      truth: lines(60),
+      duration: 60,
+      loaded: () => at() + 6,
+    });
+    /** How long before the viewer is there each window was begun. */
+    const early: number[] = [];
+    const timer = setInterval(() => {
+      media.currentTime = Math.min(60, at());
+      for (const w of log.windows.slice(early.length)) early.push(w.t0 - at());
+    }, 50);
+    await settle(run);
+    clearInterval(timer);
+    // The first ones are for a viewer who waits.
+    expect(early.length).toBeGreaterThan(8);
+    expect(Math.min(...early.slice(3))).toBeGreaterThan(0.5);
+  });
+});
+
 describe('the first cue', () => {
   it('comes from the one phrase at the playhead, before anything else is transcribed', async () => {
     const { log, run, states } = start({ truth: lines(120), duration: 120 }, {}, 10);

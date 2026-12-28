@@ -42,8 +42,8 @@ export interface ContentApi {
   scan(): FrameScan;
   /** The popup was opened on this video, or on one of another frame: the bar is offered here. */
   setup(s: Setup | null): void;
-  /** A film began to play here, and the popup was not opened. */
-  film(s: Omit<Setup, 'vid'>): void;
+  /** There is a film here, and the popup was not opened. False when it is gone already. */
+  film(s: Omit<Setup, 'vid'>): boolean;
   /** The playlists the page has fetched. */
   streams(): string[];
   /** Whether this video has the bar. */
@@ -436,9 +436,11 @@ function create(): ContentApi {
 
     film(s) {
       // The popup came first.
-      if (setup) return;
-      const v = findVideos(document).find(isFilm);
+      if (setup) return true;
+      const films = findVideos(document).filter(isFilm);
+      const v = films.find((f) => !f.paused) ?? films[0];
       if (v) this.setup({ ...s, vid: idOf(v) });
+      return Boolean(v);
     },
 
     streams,

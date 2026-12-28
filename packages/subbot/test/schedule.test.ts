@@ -4,11 +4,13 @@ import {
   Intervals,
   LEAST,
   LIVE,
+  NEAR,
   nextWindow,
   phrase,
   QUALITY,
   qualityWorkers,
   type Span,
+  within,
 } from '../src/schedule.js';
 
 const taken = (...spans: Span[]) => {
@@ -163,6 +165,15 @@ describe('phrase', () => {
     expect(phrase(said, 8, { soon: LEAST, at: 2 })?.from).toBeCloseTo(0.8);
     expect(phrase(said, 8, { at: 7.5 })).toBeNull();
     expect(phrase([], 8)).toBeNull();
+  });
+});
+
+describe('within', () => {
+  it('keeps a window inside what a player has loaded, with time left to write it', () => {
+    expect(within(6)).toBe(4);
+    expect(within(0)).toBe(NEAR);
+    expect(within(35)).toBe(LIVE.size);
+    expect(within(Number.POSITIVE_INFINITY)).toBe(LIVE.size);
   });
 });
 

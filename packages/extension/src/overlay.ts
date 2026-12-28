@@ -456,6 +456,12 @@ export class Overlay {
 
   /** Keeps the bar up for a moment, to be seen. */
   peek(ms: number): void {
+    // Nobody sees it in a tab behind another.
+    if (document.hidden) {
+      const seen = () => this.peek(ms);
+      document.addEventListener('visibilitychange', seen, { once: true });
+      return;
+    }
     this.barUntil = Math.max(this.barUntil, performance.now() + ms);
   }
 

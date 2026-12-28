@@ -33,6 +33,8 @@ export interface FakeOptions {
   /** One of them that cannot be opened. */
   badDub?: string;
   duration: number;
+  /** A player feeds it: how many seconds of it there are now. */
+  loaded?: () => number;
   /** Milliseconds of fake decode per second of audio, by model name. */
   msPerSec?: Record<string, number>;
   /** Append this to every line from the named model, to tell the tiers apart. */
@@ -187,6 +189,15 @@ class FakeWorker implements WorkerLike {
         if (m.answer?.status === 200) this.open();
         else this.reply({ type: 'error', message: said ?? (m as { message: string }).message }, 1);
       } else if (m.type === 'read') {
+        const { loaded } = this.o;
+        if (loaded && !this.dead) {
+          this.reply({ type: 'has', spans: [[0, loaded()]] }, 0);
+          if (loaded() < Math.min(m.t1, this.o.duration)) {
+            const t = setTimeout(() => this.postMessage(m), 100);
+            this.timers.add(t);
+            return;
+          }
+        }
         const t1 = Math.min(m.t1, this.o.duration);
         this.log.reads.push([m.t0, t1]);
         const no = !this.byPage && this.log.reads.length > (this.o.guardedAfter ?? 1e9);

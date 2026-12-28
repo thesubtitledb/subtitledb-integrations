@@ -12,7 +12,7 @@ name. Pick a file and it is drawn over the video, in
 fullscreen too. A file from the computer works the same way.
 
 A bar at the top of the video, shown while the mouse moves over it, does the same without the
-popup. It comes by itself when a film plays: a video of two minutes or more that takes up a
+popup. It comes by itself when there is a film, playing or not: a video of two minutes or more that takes up a
 good part of the window. Until then there are only two small scripts on a page. Without a subtitle it
 offers "Auto identify video" and "AI transcription", and tells how far either is. With one it
 moves the lines in half-second steps, puts them in time ("Auto sync"), resizes them, and hides
@@ -96,7 +96,7 @@ From a release (`extension-v*` on the releases page):
 ## How it works
 
 `tap.js` and `spot.js` are on every page. The first runs in the page's own world and does nothing
-but keep the sound a player loads. The second waits for a film to play, and then has
+but keep the sound a player loads. The second waits until there is a film, and then has
 `background.js` inject `content.js` and `ai.js` into that frame. The popup injects them into
 every frame of the tab, and calls them through `scripting.executeScript`. Nothing is sent
 anywhere before the viewer asks for something, and no website is named in the code.
@@ -112,7 +112,7 @@ call it.
 | `src/i18n.ts`                 | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
 | `src/content.ts`              | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
 | `src/overlay.ts`              | a closed shadow root over the video's rectangle, with the bar; a text track when the video itself is fullscreen                                     |
-| `src/spot.ts`, `src/film.ts`  | waits for a film to play, and what counts as one                                                                                                    |
+| `src/spot.ts`, `src/film.ts`  | waits until there is a film, and what counts as one                                                                                                 |
 | `src/background.ts`           | puts the bar on that film                                                                                                                           |
 | `src/names.ts`, `src/hint.ts` | title, season and episode from the player, then page metadata, then the tab title                                                                   |
 | `src/ai.ts`                   | SubBot through a core session, as the loader runs it                                                                                                |

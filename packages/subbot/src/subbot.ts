@@ -62,6 +62,7 @@ import {
   type Span,
   takesTurns,
   type Window,
+  within,
 } from './schedule.js';
 import { cuesToVtt } from './vtt.js';
 import { running, takeWarm, warmUp } from './warm.js';
@@ -799,10 +800,20 @@ export class Subbot {
     return Math.max(LEAST, (1000 * (until - t)) / 2 / rate);
   }
 
+  /** How far ahead of the viewer there is sound: all the way, but in what a player feeds. */
+  private fed(): number {
+    const has = this.audio?.has;
+    if (!has) return Number.POSITIVE_INFINITY;
+    const t = this.media.currentTime;
+    return Math.max(0, (has.find(([a, b]) => a <= t + SEAM && b > t)?.[1] ?? t) - t);
+  }
+
   /** Whether the small model is as far ahead of the viewer as a bigger one waits for. */
   private hasLead(): boolean {
     const t = this.media.currentTime;
-    return this.covered.until(t) >= Math.min(t + POOL_LEAD, this.end - SEAM);
+    const loaded = this.fed();
+    const lead = Math.min(POOL_LEAD, Math.max(SEAM, loaded - within(loaded)));
+    return this.covered.until(t) >= Math.min(t + lead, this.end - SEAM);
   }
 
   /** What a tier does next, for where the viewer is. `but`: were that window not in flight. */
@@ -815,7 +826,7 @@ export class Subbot {
       t,
       this.taken(tier, but),
       this.duration,
-      { ...plan, size: Math.min(plan.size, 2 * afford + 2) },
+      { ...plan, size: Math.min(plan.size, 2 * afford + 2, within(this.fed())) },
       // With no quality tier the live worker fills the rest of the file itself, and what that
       // one got lost in once it is through. It waits for the language, which may take more than
       // there is from the playhead on.
@@ -984,7 +995,7 @@ export class Subbot {
     const next = job.heard && this.pick(job.tier);
     if (next) {
       // Whole: how much of it the live tier can afford shows when it is its turn.
-      const w = { ...next, t1: Math.min(next.t0 + LIVE.size + SEAM, this.end) };
+      const w = { ...next, t1: Math.min(next.t0 + within(this.fed()) + SEAM, this.end) };
       const stop = new AbortController();
       const read = (this.audio as AudioWorker).read(w.t0, w.t1, stop.signal);
       // Not where a viewer waits for this one. And where this worker cannot until it is written,

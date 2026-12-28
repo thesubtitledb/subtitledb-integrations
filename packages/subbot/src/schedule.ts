@@ -100,6 +100,17 @@ export interface WindowPlan {
 /** No lead limit: the live tier works ahead as fast as it can, to the end of the file. */
 export const LIVE: WindowPlan = { size: 15, lead: Number.POSITIVE_INFINITY };
 export const QUALITY: WindowPlan = LIVE;
+
+/** The least a window is cut to where a player loads only just ahead of the viewer, in seconds. */
+export const NEAR = 3;
+/** What is left of that lead to write it in. */
+const WRITE = 2;
+
+/**
+ * How long a window may be where the player has loaded `lead` seconds ahead. One that waits
+ * for more than that is written after its words were said.
+ */
+export const within = (lead: number): number => Math.max(NEAR, Math.min(LIVE.size, lead - WRITE));
 /** The least a first line is cut to, in seconds. A word alone gives the model little to go on. */
 export const LEAST = 1.5;
 /** A window at the playhead is read from this far before it: a viewer lands in the middle of a line. */
