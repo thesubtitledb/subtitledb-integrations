@@ -226,7 +226,7 @@ If the file has no CORS header, point `source` at a copy that does. On archive.o
 - `covered`: seconds done.
 - `heard`: the `[from, to]` pairs done, then a second list for the bigger model if one runs.
 - `language`: the one most of the film so far is in. `null` until known.
-- `identified`: `sub_id`, `imdb_id`, `season`, `episode`, `lang`, `shift_ms` (added to its times) and `matched_sub_id` (the file that matched the speech).
+- `identified`: `sub_id`, `imdb_id` (of the film or the show) and its `name`, `season`, `episode`, `lang`, `shift_ms` (added to its times) and `matched_sub_id` (the file that matched the speech).
 
 ### Auto sync
 

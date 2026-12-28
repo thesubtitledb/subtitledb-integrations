@@ -123,7 +123,6 @@ export interface FrameScan {
   strength: number;
   /** Other names the page has for it, tried when the hint finds nothing. */
   also?: string[];
-  site?: string;
   loaded: Loaded | null;
 }
 

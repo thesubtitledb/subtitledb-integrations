@@ -44,9 +44,14 @@ export interface FindOptions {
   onProgress(p: Progress): void;
 }
 
+export type Ears = Pick<
+  AsrWorker,
+  'listen' | 'transcribe' | 'ears' | 'early' | 'ready' | 'up' | 'hear'
+>;
+
 export async function findBySound(
   sound: Sound,
-  asr: Pick<AsrWorker, 'listen' | 'transcribe' | 'ears' | 'ready'>,
+  asr: Ears,
   { spoken, languages, signal, onProgress }: FindOptions,
 ): Promise<IdentifiedText | null> {
   const client = createClient({ client: CLIENT });
@@ -93,8 +98,18 @@ export async function findBySound(
     return right ? got : null;
   };
 
-  // The next stretch is fetched while this one is written down.
-  let next = sound.read(0, LIVE.size);
+  /** The next stretch, past what has no words where that can be gone through faster. */
+  const read = async (from: number, still: boolean) => {
+    let t = from;
+    if (still && sound.skip) {
+      await asr.ears;
+      t = await sound.skip(from, OPENING, (pcm, t0) => asr.listen(pcm, t0));
+    }
+    return t < OPENING ? sound.read(t, LIVE.size) : null;
+  };
+
+  // It is fetched while the one before is written down.
+  let next = read(0, true);
   for (let at = 0; at < OPENING; ) {
     const heard = await next;
     signal.throwIfAborted();
@@ -106,18 +121,19 @@ export async function findBySound(
     const w = cutWindow(heard.pcm, heard.at, end, spans, { last: heard.last });
     // Never the same stretch twice.
     at = Math.max(w.t1, heard.at + 1);
-    next = heard.last || at >= OPENING ? Promise.resolve(null) : sound.read(at, LIVE.size);
+    next = heard.last || at >= OPENING ? Promise.resolve(null) : read(at, !spans.length);
     next.catch(() => {});
     if (w.heard) {
       to = w.heard.at;
       tell(likely ? 'check' : 'hear');
-      await asr.ready;
-      const r = await asr.transcribe(
-        w.heard.pcm,
-        w.heard.at,
-        w.t1,
-        optionsFor(w.heard, lang || 'auto'),
-      );
+      const how = optionsFor(w.heard, lang || 'auto');
+      if (!asr.up) {
+        // The half of the model that listens comes first, and English is written before the last
+        // words are in.
+        asr.hear(w.heard.pcm, w.heard.at, how.audioCtx);
+        await (!lang || lang === 'en' ? asr.early : asr.ready);
+      }
+      const r = await asr.transcribe(w.heard.pcm, w.heard.at, w.t1, how);
       signal.throwIfAborted();
       const lines = linesFrom(r, w.heard, w.t1, 'live').cues;
       cues.push(...lines);

@@ -11,8 +11,10 @@ describe('manifest', () => {
   it.each(['chrome', 'firefox'])('%s: MV3, opened on demand, wasm allowed, no remote code', (t) => {
     const m = manifest(t);
     expect(m.manifest_version).toBe(3);
-    expect(m.content_scripts).toBeUndefined();
-    expect(m.background).toBeUndefined();
+    // On every page only the script that looks for a film; the popup and the background put in
+    // the rest.
+    expect(m.content_scripts.map((c: { js: string[] }) => c.js)).toEqual([['spot.js']]);
+    expect(m.permissions).not.toContain('tabs');
     expect(m.content_security_policy.extension_pages).toBe(
       "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
     );

@@ -11,6 +11,7 @@ import type { Cue } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
 import { canCapture } from './capture.js';
 import { together } from './cues.js';
+import { FILM, isFilm } from './film.js';
 import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
 import { useMessages } from './i18n.js';
@@ -36,11 +37,18 @@ import {
   type Style,
   type VideoInfo,
 } from './shared.js';
+import { streams, watchStreams } from './streams.js';
 
 export interface ContentApi {
   scan(): FrameScan;
   /** The popup was opened on this video, or on one of another frame: the bar is offered here. */
   setup(s: Setup | null): void;
+  /** A film began to play here, and the popup was not opened. */
+  film(s: Omit<Setup, 'vid'>): void;
+  /** A still picture over a video that is being listened to, or no longer. */
+  cover(vid: number, on: boolean): void;
+  /** The playlists the page has fetched. */
+  streams(): string[];
   /** Whether this video has the bar. */
   barFor(vid: number): boolean;
   /** The lines on this video, on its own clock. */
@@ -118,6 +126,10 @@ function create(): ContentApi {
   let timed: Cue[] = [];
   let setup: Setup | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
+  /** What the video with the bar was playing when that was put on it. */
+  let film = { src: '', duration: 0, page: '' };
+
+  watchStreams();
 
   chrome.storage.sync
     .get([KEY_STYLE, KEY_SETTINGS, KEY_DUAL])
@@ -172,10 +184,43 @@ function create(): ContentApi {
 
   const canDo = (v: HTMLVideoElement) => {
     const read = !unreadable(v);
-    return { identify: read || (v.readyState > 0 && canCapture(v)), read };
+    const stream = !v.mediaKeys && streams().length > 0;
+    return { hear: read || (v.readyState > 0 && (stream || canCapture(v))), read };
+  };
+
+  /**
+   * Another video is in the player: what was found, said or written for the one before goes,
+   * and the bar is offered afresh. An ad is too short for that. A subtitle, or a run that
+   * writes one, waits for the film to come back after it.
+   */
+  const turn = () => {
+    if (!overlay) return;
+    const { currentSrc: src, duration } = overlay.video;
+    if (!duration) return;
+    const page = location.pathname + location.search;
+    const same = src === film.src || !film.duration || Math.abs(duration - film.duration) < 0.5;
+    if (same && (src === film.src || page === film.page || !film.duration)) {
+      film = { src, duration, page: src === film.src ? film.page : page };
+      return;
+    }
+    const ai = globalThis.__tsdbAi;
+    const now = ai?.status();
+    const writes = now && !now.find && /^(loading|listening|live|paused|complete)$/.test(now.phase);
+    if (loaded || writes) {
+      if (duration < FILM && page === film.page) return;
+      if (loaded && overlay.here()) {
+        film = { src, duration, page };
+        return;
+      }
+    }
+    ai?.stop();
+    drop();
+    offer();
+    overlay?.peek(BAR_PEEK_MS);
   };
 
   const refresh = () => {
+    turn();
     if (!overlay) return;
     overlay.setBar(barOn(overlay.video));
     overlay.setStatus(globalThis.__tsdbAi?.status() ?? { phase: 'idle' }, canDo(overlay.video));
@@ -187,6 +232,8 @@ function create(): ContentApi {
       if (setup) fn({ ...setup, vid });
       refresh();
     };
+    const { currentSrc: src, duration } = video;
+    film = { src, duration: duration || 0, page: location.pathname + location.search };
     overlay = new Overlay(video, lines, {
       style,
       dual,
@@ -212,17 +259,15 @@ function create(): ContentApi {
           saveClosed([...readClosed(), videoKey(video)]);
           refresh();
         },
-        // Netflix's player stops with an error when its video is seeked from outside.
-        ...(/(^|\.)netflix\.com$/.test(location.hostname)
-          ? {}
-          : { repeat: () => overlay?.repeat() }),
+        // The player of a protected video may stop with an error when that is seeked from outside.
+        ...(video.mediaKeys ? {} : { repeat: () => overlay?.repeat() }),
       },
     });
     refresh();
     timer ??= setInterval(refresh, 500);
   };
 
-  /** The bar by itself, on the video the popup was opened for. */
+  /** The bar by itself. */
   const offer = () => {
     const video = setup && byId.get(setup.vid)?.deref();
     if (video?.isConnected && !overlay) draw(video, [], '');
@@ -238,6 +283,34 @@ function create(): ContentApi {
     cues = [];
     timed = [];
   };
+
+  // Naming a film ends with it: what is heard next is another.
+  document.addEventListener(
+    'emptied',
+    (e) => {
+      const ai = globalThis.__tsdbAi;
+      if (e.target === overlay?.video && ai?.status().find) ai.stop();
+      refresh();
+    },
+    true,
+  );
+  // A page may also make a new element for the next film.
+  document.addEventListener(
+    'playing',
+    (e) => {
+      const v = e.target;
+      if (!setup || !(v instanceof HTMLVideoElement) || !isFilm(v)) return refresh();
+      const was = overlay?.video ?? byId.get(setup.vid)?.deref();
+      const busy = loaded || (globalThis.__tsdbAi?.status().phase ?? 'idle') !== 'idle';
+      if (v === was || (was?.isConnected && (busy || !was.paused))) return refresh();
+      globalThis.__tsdbAi?.stop();
+      drop();
+      setup = { ...setup, vid: idOf(v) };
+      offer();
+      overlay?.peek(BAR_PEEK_MS);
+    },
+    true,
+  );
 
   const state = (): Loaded | null => (loaded && overlay?.here() ? { ...loaded } : null);
 
@@ -328,7 +401,7 @@ function create(): ContentApi {
           currentTime: v.currentTime,
           paused: v.paused,
           aiBlocked: unreadable(v),
-          sound: canDo(v).identify,
+          sound: canDo(v).hear,
           ...(file ? { file } : {}),
         };
       });
@@ -345,7 +418,6 @@ function create(): ContentApi {
         hint: found.hint,
         strength: found.strength,
         ...(found.also?.length ? { also: found.also } : {}),
-        ...(found.site ? { site: found.site } : {}),
         loaded: state(),
       };
     },
@@ -355,11 +427,25 @@ function create(): ContentApi {
       setup = s;
       if (s) useMessages(s.locale, s.words);
       // A subtitle keeps the bar it has. A run started from the bar goes on.
-      if (loaded) return;
+      const v = overlay?.video;
+      if (loaded && (state() || (v?.isConnected && !(v.duration >= FILM)))) return;
       drop();
       offer();
       if (first) overlay?.peek(BAR_PEEK_MS);
     },
+
+    film(s) {
+      // The popup came first.
+      if (setup) return;
+      const v = findVideos(document).find(isFilm);
+      if (v) this.setup({ ...s, vid: idOf(v) });
+    },
+
+    cover(vid, on) {
+      if (overlay && overlay.video === byId.get(vid)?.deref()) overlay.cover(on);
+    },
+
+    streams,
 
     barFor: (vid) => {
       const v = byId.get(vid)?.deref();

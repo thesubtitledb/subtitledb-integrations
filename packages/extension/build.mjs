@@ -27,6 +27,7 @@ const targets = process.argv.slice(2).length ? process.argv.slice(2) : ['chrome'
 const pkg = (p) => join(root, 'packages', p);
 const ALIAS = {
   '@subtitledb/autosync/beside': pkg('autosync/src/beside.ts'),
+  '@subtitledb/autosync/server': pkg('autosync/src/server.ts'),
   '@subtitledb/autosync': pkg('autosync/src/index.ts'),
   '@subtitledb/core/speech': pkg('core/src/speech.ts'),
   '@subtitledb/core': pkg('core/src/index.ts'),
@@ -53,9 +54,21 @@ export function manifest(target) {
       default_icon: { 16: 'icons/16.png', 32: 'icons/32.png' },
     },
     permissions: ['scripting', 'storage'],
-    // The pages the popup is opened on, and the API and the speech models. Nothing
-    // runs on a page until the popup is opened there.
+    // The pages with the videos, and the API and the speech models.
     host_permissions: ['<all_urls>'],
+    // Looks for a film that plays, and nothing else. The rest is put in by the popup, or by
+    // the background script once this has seen one.
+    content_scripts: [
+      {
+        matches: ['http://*/*', 'https://*/*'],
+        js: ['spot.js'],
+        all_frames: true,
+        match_about_blank: true,
+        run_at: 'document_idle',
+      },
+    ],
+    background:
+      target === 'chrome' ? { service_worker: 'background.js' } : { scripts: ['background.js'] },
     // The frame SubBot's workers run in, which the content script puts in the page.
     web_accessible_resources: [{ resources: ['worker.html'], matches: ['<all_urls>'] }],
     // whisper.cpp is WebAssembly, shipped in the package.
@@ -98,6 +111,8 @@ async function bundle(target, out) {
     ...common,
     format: 'iife',
     entryPoints: {
+      spot: join(here, 'src/spot.ts'),
+      background: join(here, 'src/background.ts'),
       content: join(here, 'src/content.ts'),
       ai: join(here, 'src/ai.ts'),
       popup: join(here, 'src/popup.ts'),

@@ -1,7 +1,6 @@
-import type { AsrWorker } from '@subtitledb/subbot';
 import { RATE } from '@subtitledb/subbot/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { findBySound, type Progress } from '../src/find.js';
+import { type Ears, findBySound, type Progress } from '../src/find.js';
 import type { Sound } from '../src/sound.js';
 
 /** One line every five seconds, of ten words nobody else says. */
@@ -22,8 +21,11 @@ function film(seconds: number): Sound & { reads: number } {
   };
 }
 
-const asr: Pick<AsrWorker, 'listen' | 'transcribe' | 'ears' | 'ready'> = {
+const asr: Ears = {
+  up: true,
+  hear: () => {},
   ears: Promise.resolve(),
+  early: Promise.resolve(),
   ready: Promise.resolve(),
   listen: async (pcm, t0) => {
     const spans: Array<[number, number]> = [];
@@ -55,20 +57,12 @@ function api({ after = 0, episode = 0, text = line }) {
   };
   vi.stubGlobal('fetch', async (input: string | URL | Request) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.includes('/identify')) {
-      const match =
-        calls.asked++ < after
-          ? null
-          : {
-              sub_id: 7,
-              download_url: sub.download_url,
-              imdb_id: 'tt0000007',
-              season: episode ? 1 : 0,
-              episode,
-              lang: 'en',
-              shift_ms: 0,
-            };
-      return Response.json({ match, files: [], probes: 1, runner_up: 0 });
+    if (url.includes('/by-cues')) {
+      if (calls.asked++ < after) return Response.json({ title: null, subtitles: [] });
+      return Response.json({
+        title: { imdb: 'tt0000007', name: 'Seven', ...(episode && { season: 1, episode }) },
+        subtitles: [{ ...sub, shift_ms: 0 }],
+      });
     }
     if (url.includes('/get/'))
       return new Response(vtt(text), { headers: { 'content-type': 'text/vtt' } });
@@ -96,7 +90,7 @@ describe('findBySound', () => {
     const calls = api({});
     const sound = film(600);
     const got = await findBySound(sound, asr, options());
-    expect(got?.identified).toMatchObject({ imdb_id: 'tt0000007', sub_id: 7, lang: 'en' });
+    expect(got?.identified).toMatchObject({ imdb_id: 'tt0000007', name: 'Seven', lang: 'en' });
     expect(calls.asked).toBe(1);
     expect(sound.reads).toBeLessThan(6);
   });
@@ -154,6 +148,34 @@ describe('findBySound', () => {
     };
     expect(await findBySound(film(600), slow, options({ onProgress }))).not.toBeNull();
     expect(told[0]).toBeLessThan(20);
+  });
+
+  it('goes through what has no words faster, where the sound takes time to be heard', async () => {
+    api({});
+    const quiet = {
+      ...asr,
+      listen: async (pcm: Int16Array, t0: number) => (t0 < 100 ? [] : asr.listen(pcm, t0)),
+    };
+    const reads: number[] = [];
+    const sound = film(600);
+    const got = await findBySound(
+      {
+        ...sound,
+        read: (at, size) => {
+          reads.push(at);
+          return sound.read(at, size);
+        },
+        async skip(at, to, speaks) {
+          for (let t = at; t < to; t += 10)
+            if ((await speaks(new Int16Array(10 * RATE), t)).length) return t;
+          return to;
+        },
+      },
+      quiet,
+      options(),
+    );
+    expect(got).not.toBeNull();
+    expect(reads[0]).toBe(100);
   });
 
   it('stops when told to', async () => {

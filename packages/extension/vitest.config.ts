@@ -9,6 +9,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: '@subtitledb/autosync/beside', replacement: src('autosync/src/beside.ts') },
+      { find: '@subtitledb/autosync/server', replacement: src('autosync/src/server.ts') },
       { find: '@subtitledb/autosync', replacement: src('autosync/src/index.ts') },
       { find: '@subtitledb/subbot/listen', replacement: src('subbot/src/listen.ts') },
       { find: '@subtitledb/core/speech', replacement: src('core/src/speech.ts') },

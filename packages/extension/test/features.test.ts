@@ -40,16 +40,6 @@ describe('fit', () => {
     expect(other?.score).toBe(70);
   });
 
-  it('weighs a streaming tag against the site when there is no file', () => {
-    const nf = fit({ release: 'Show.S01E01.1080p.NF.WEB-DL' }, { duration: 0, site: 'Netflix' });
-    const amzn = fit(
-      { release: 'Show.S01E01.1080p.AMZN.WEB-DL' },
-      { duration: 0, site: 'Netflix' },
-    );
-    expect(nf).toEqual({ score: 100, why: 'release', minutes: 0 });
-    expect(amzn?.score).toBe(70);
-  });
-
   it('says nothing when there is nothing to compare', () => {
     expect(fit({ durationS: 0, release: '' }, { duration: FILM })).toBeNull();
     expect(fit({ durationS: 5000 }, { duration: 0 })).toBeNull();

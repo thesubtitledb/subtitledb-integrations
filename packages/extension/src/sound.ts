@@ -4,7 +4,7 @@
  * (a blob: address) has no file to read, so there the sound is taken as it plays.
  */
 import { AudioWorker, type Spawn } from '@subtitledb/subbot';
-import { RATE } from '@subtitledb/subbot/server';
+import { downmix, RATE } from '@subtitledb/subbot/server';
 import { processor } from './capture.js';
 
 export interface Heard {
@@ -15,17 +15,25 @@ export interface Heard {
   last: boolean;
 }
 
+type Speaks = (pcm: Int16Array, at: number) => Promise<Array<[number, number]>>;
+
 export interface Sound {
   /** `size` seconds from `at` on, or from where the viewer has moved to. Null at the end. */
   read(at: number, size: number): Promise<Heard | null>;
+  /** Where somebody speaks next, from `at` on, for a sound that takes time to be heard. */
+  skip?(at: number, to: number, speaks: Speaks): Promise<number>;
+  /** Goes to another place in the film. */
+  seek?(at: number): void;
   close(): void;
 }
 
-export async function fromFile(url: string, spawn: Spawn): Promise<Sound> {
+/** With `length`, only a film as long as that. */
+export async function fromFile(url: string, spawn: Spawn, length?: number): Promise<Sound> {
   const w = new AudioWorker(spawn, () => {});
   const kind = /\.m3u8(\?|$)/i.test(url) ? 'hls' : /\.mpd(\?|$)/i.test(url) ? 'dash' : 'url';
   try {
-    await w.open({ kind, url });
+    const { duration } = await w.open({ kind, url });
+    if (length && Math.abs(duration - length) > 2) throw new Error('another film');
   } catch (err) {
     w.terminate();
     throw err;
@@ -40,6 +48,17 @@ export async function fromFile(url: string, spawn: Spawn): Promise<Sound> {
   };
 }
 
+/**
+ * How fast a player is played to be listened to. Without its pitch kept, its sound loses what
+ * is above 24 kHz over the speed. At 4 the words are as good as ever, and at 8 a quarter of them
+ * goes wrong. Where somebody speaks is still heard at 8 as well as at 1, and nearly so at 16.
+ */
+const WORDS = 4;
+const SPEECH = 16;
+/** How much of the film is listened to at a time for speech, and how far before it to begin. */
+const LOOK = 10;
+const BEFORE = 6;
+
 /** A jump of more than this is the viewer's, or a stall: what follows is another stretch. */
 const JUMP = 0.5;
 
@@ -48,7 +67,7 @@ const JUMP = 0.5;
  * clicked in may not run. Muting the video changes nothing here. A video that plays faster
  * without its pitch kept gives the same sound in fewer samples: the rate is lower by as much.
  */
-export function fromPlayer(video: HTMLVideoElement): Sound {
+export function fromPlayer(video: HTMLVideoElement, speed = WORDS): Sound {
   const Reader = processor();
   const track = video.captureStream().getAudioTracks()[0];
   if (!Reader || !track) throw new Error('no sound');
@@ -58,6 +77,12 @@ export function fromPlayer(video: HTMLVideoElement): Sound {
   let rate = 48_000;
   /** Where `parts` starts in the video. */
   let from = 0;
+  /** On its way to another place. */
+  let going = false;
+  /** Where it came to, until sound comes from there. */
+  let sent: number | null = null;
+  /** How far what is heard is before the time the player gives, lately, in seconds at 1x. */
+  let leads: number[] = [];
   let over = false;
   let wake = () => {};
   const stop = () => {
@@ -74,31 +99,73 @@ export function fromPlayer(video: HTMLVideoElement): Sound {
         return stop();
       }
       const n = f.numberOfFrames;
-      const mono = new Float32Array(n);
-      const plane = new Float32Array(n);
-      for (let c = 0; c < f.numberOfChannels; c++) {
-        f.copyTo(plane, { planeIndex: c, format: 'f32-planar' });
-        for (let i = 0; i < n; i++)
-          mono[i] = (mono[i] as number) + (plane[i] as number) / f.numberOfChannels;
-      }
-      const speed = video.playbackRate || 1;
-      const real = f.sampleRate / speed;
+      const planes = Array.from({ length: f.numberOfChannels }, (_, planeIndex) => {
+        const plane = new Float32Array(n);
+        f.copyTo(plane, { planeIndex, format: 'f32-planar' });
+        return plane;
+      });
+      const mono = downmix(planes, CENTRE);
+      const fast = video.playbackRate || 1;
+      const real = f.sampleRate / fast;
       f.close();
-      if (video.paused || video.seeking) continue;
+      if (video.paused || video.seeking || going) continue;
       const now = video.currentTime - n / real;
-      if (!have || real !== rate || Math.abs(now - (from + have / rate)) > JUMP * speed) {
+      if (!have || real !== rate || Math.abs(now - (from + have / rate)) > JUMP * fast) {
         rate = real;
         parts = [];
         have = 0;
-        from = Math.max(0, now);
+        // The first sound after going somewhere is the one from there. The time the player gives
+        // is behind what is heard by a tenth of a second or so, times the speed.
+        from = sent !== null && Math.abs(now - sent) < JUMP * fast ? sent : Math.max(0, now);
+        sent = null;
+        leads = [];
       }
+      // A player that has to wait for more of the film gives out silence, which is no part of it.
+      const lead = (from + have / rate - now) / fast;
+      if (mono.every((x) => x === 0)) {
+        if (leads.length && lead > middle(leads) + SLIVER) continue;
+      } else leads = [...leads.slice(-24), lead];
       parts.push(mono);
       have += n;
       wake();
     }
   })().catch(stop);
 
+  /** Plays on from `at`, that fast. */
+  const go = (at: number, fast: number) => {
+    going = true;
+    video.playbackRate = fast;
+    // Not every player goes where it is sent: some begin at a picture before that.
+    const there = () => {
+      going = false;
+      sent = video.currentTime;
+    };
+    video.addEventListener('seeked', there, { once: true });
+    video.currentTime = at;
+    parts = [];
+    have = 0;
+    from = at;
+  };
+  video.playbackRate = speed;
+
   return {
+    async skip(at, to, speaks) {
+      go(at, SPEECH);
+      for (let t = at; t < to; ) {
+        const got = await this.read(t, LOOK);
+        if (!got) return to;
+        const [first] = await speaks(got.pcm, got.at);
+        if (first) {
+          const back = Math.max(at, got.at - BEFORE, first[0] - BEFORE);
+          go(back, speed);
+          return back;
+        }
+        if (got.last) return to;
+        t = got.at + LOOK;
+      }
+      return to;
+    },
+    seek: (at) => go(at, speed),
     async read(at, size) {
       const start = () => Math.max(0, Math.round((at - from) * rate));
       // Moved away: `at` is not in this stretch, and its own start is what there is.
@@ -133,12 +200,26 @@ export function fromPlayer(video: HTMLVideoElement): Sound {
   };
 }
 
+/** Silence that puts the count of samples ahead by this much, in seconds at 1x, was put in. */
+const SLIVER = 0.01;
+
+const middle = (l: number[]) => [...l].sort((a, b) => a - b)[l.length >> 1] as number;
+
+/** Where a player gives the centre of surround sound, which has the voices. */
+const CENTRE = 2;
+
+/** The lowest rate a buffer may have. */
+const MIN_RATE = 3000;
+
 async function toModelRate(sound: Float32Array, rate: number): Promise<Int16Array> {
   const ctx = new OfflineAudioContext(1, Math.round((sound.length * RATE) / rate), RATE);
-  const buffer = ctx.createBuffer(1, sound.length, rate);
+  // Below that it is given as a faster one, and played as much slower.
+  const k = Math.max(1, MIN_RATE / rate);
+  const buffer = ctx.createBuffer(1, sound.length, rate * k);
   buffer.getChannelData(0).set(sound);
   const from = ctx.createBufferSource();
   from.buffer = buffer;
+  from.playbackRate.value = 1 / k;
   from.connect(ctx.destination);
   from.start();
   const out = (await ctx.startRendering()).getChannelData(0);

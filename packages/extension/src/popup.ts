@@ -36,6 +36,7 @@ import {
   pickLocale,
   t,
 } from './i18n.js';
+import { shorterTitles } from './names.js';
 import { edgeShadow, FAMILY } from './overlay.js';
 import {
   type AiStart,
@@ -66,7 +67,6 @@ import {
   secondColor,
   TEXT_COLORS,
 } from './shared.js';
-import { shorterTitles } from './sites.js';
 import { clock, mb, type Step, stepsFor } from './steps.js';
 import { posterUrl, type Season, type Suggestion, seasons, suggest } from './titles.js';
 
@@ -158,7 +158,7 @@ let tabId = 0;
 let frames: Frame[] = [];
 let target: Target | null = null;
 let loaded: Loaded | null = null;
-let detected: MediaHint & { site?: string } = {};
+let detected: MediaHint = {};
 /** What else the page calls the video, for when `detected` finds nothing. */
 let also: string[] = [];
 let chosen: Chosen | null = null;
@@ -316,11 +316,11 @@ function render(): void {
 }
 
 /** The strongest guess any frame made; the top frame wins a tie. */
-function bestHint(): MediaHint & { site?: string } {
+function bestHint(): MediaHint {
   const best = [...frames].sort(
     (a, b) => b.strength - a.strength || Number(b.top) - Number(a.top),
   )[0];
-  detected = { ...(best?.hint ?? {}), ...(best?.site ? { site: best.site } : {}) };
+  detected = best?.hint ?? {};
   also = best?.also ?? [];
   return detected;
 }
@@ -363,7 +363,7 @@ function targetVideo() {
 
 // ------------------------------------------------------------------ search form
 
-function fillForm(h: MediaHint & { site?: string }): void {
+function fillForm(h: MediaHint): void {
   input('q').value = h.title ?? '';
   input('year').value = h.year ? String(h.year) : '';
   input('season').value = h.season !== undefined ? String(h.season) : '';
@@ -806,7 +806,7 @@ function fitOf(r: QuerySubtitle): Fit | null {
 function fitTo(r: QuerySubtitle, file: string | undefined): Fit | null {
   return fit(
     { durationS: r.subtitle.duration_s, release: r.release },
-    { duration: targetVideo()?.duration ?? 0, file, site: detected.site },
+    { duration: targetVideo()?.duration ?? 0, file },
   );
 }
 
@@ -1205,8 +1205,8 @@ function renderAi(s: AiStatus): void {
 /** Auto sync of the subtitle on screen, for a video whose sound can be read. */
 function renderSync(): void {
   const s = currentAi;
-  $('syncRow').hidden = !loaded || Boolean(targetVideo()?.aiBlocked);
-  $('syncBtn').textContent = t(s.phase === 'syncing' ? 'ai.stop' : 'sync.auto');
+  $('syncRow').hidden = !loaded || !targetVideo()?.sound;
+  $('syncLabel').textContent = t(s.phase === 'syncing' ? 'ai.stop' : 'sync.auto');
   $('syncSpin').hidden = s.phase !== 'syncing';
   $('syncText').textContent = s.phase === 'syncing' ? t('ai.listening') : syncSaid(s);
 }

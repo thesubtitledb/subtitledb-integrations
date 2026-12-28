@@ -1,8 +1,8 @@
 /**
  * Draws subtitles over a video without touching the player.
  *
- * An overlay rather than a text track, because the players that matter most (Netflix,
- * Prime Video, Disney+, Max) hide every track they did not add themselves. The overlay
+ * An overlay rather than a text track, because the players of the large paid services hide
+ * every track they did not add themselves. The overlay
  * is a fixed box laid over the video's rectangle, moved inside the fullscreen element
  * when the page goes fullscreen so it stays in the top layer. When the <video> itself
  * is the fullscreen element nothing can sit over it, so the same cues go on a native
@@ -33,6 +33,8 @@ import { lineFor } from './steps.js';
 const CSS = `
 :host{all:initial}
 [hidden]{display:none!important}
+.cover{position:absolute;inset:0;width:100%;height:100%;background:#000;filter:brightness(.4);
+  pointer-events:auto;cursor:default}
 .wrap{position:absolute;left:0;right:0;display:flex;flex-direction:column;align-items:center;
   gap:.2em;padding:0 5%;pointer-events:none;line-height:1.25}
 .sub{display:flex;flex-direction:column;align-items:center;gap:.06em;max-width:100%}
@@ -51,6 +53,8 @@ const CSS = `
   display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:inherit}
 .bar button:hover{background:rgba(255,255,255,.14)}
 .bar button[aria-pressed=true]{color:rgba(235,235,245,.45)}
+.bar.mid{top:50%;transform:translate(-50%,-50%);font-size:15px;padding:8px}
+.bar.mid>i,.bar.mid>i+button{display:none}
 .bar .part{display:flex;align-items:center;gap:2px;min-width:0}
 .bar .text{gap:6px;min-width:0;flex:0 1 auto}
 .bar .text span,.bar .say b,.bar .say small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -127,6 +131,12 @@ function rgba(hex: string, a: number): string {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
+/** The player under it must not take these as a pause or fullscreen. */
+function quiet(e: HTMLElement): void {
+  for (const ev of ['pointerdown', 'mousedown', 'dblclick'] as const)
+    e.addEventListener(ev, (x) => x.stopPropagation());
+}
+
 export interface OverlayOptions {
   style: Style;
   offsetMs?: number;
@@ -158,8 +168,9 @@ export interface OverlayOptions {
 
 /** What can be done with this video: its sound may be out of reach. */
 export interface Can {
-  identify: boolean;
-  /** Its file can be read: for writing what is said, and for auto sync. */
+  /** Its sound can be heard: for naming it, and for auto sync. */
+  hear: boolean;
+  /** Its file can be read: for writing what is said. */
   read: boolean;
 }
 
@@ -282,7 +293,8 @@ export class Overlay {
   private readonly syncBtn: HTMLButtonElement;
   private barOn: boolean;
   private status: AiStatus = { phase: 'idle' };
-  private can: Can = { identify: false, read: false };
+  private can: Can = { hear: false, read: false };
+  private still: HTMLCanvasElement | null = null;
   /** The bar has something to say, and stays up for it. */
   private telling = false;
   private raf = 0;
@@ -398,10 +410,7 @@ export class Overlay {
       sep(),
       btn(t('bar.close'), icon(ICON.close), () => a.close()),
     );
-    for (const ev of ['pointerdown', 'mousedown', 'dblclick'] as const) {
-      // The player under the bar must not take these as a pause or fullscreen.
-      bar.addEventListener(ev, (e) => e.stopPropagation());
-    }
+    quiet(bar);
     bar.addEventListener('pointerenter', () => {
       this.overBar = true;
     });
@@ -446,6 +455,31 @@ export class Overlay {
   setBar(on: boolean): void {
     this.barOn = on;
     this.placed = '';
+  }
+
+  /**
+   * The picture as it is now, over the video, which is played fast under it to be listened to.
+   * The bar says so in the middle of it, also where it is turned off: it has the way out.
+   */
+  cover(on: boolean): void {
+    this.still?.remove();
+    this.still = null;
+    if (on) {
+      const c = document.createElement('canvas');
+      const { videoWidth: w, videoHeight: h } = this.video;
+      const k = Math.min(1, 1280 / (w || 1));
+      c.width = Math.round(w * k) || 16;
+      c.height = Math.round(h * k) || 9;
+      c.className = 'cover';
+      c.style.objectFit = getComputedStyle(this.video).objectFit;
+      c.getContext('2d')?.drawImage(this.video, 0, 0, c.width, c.height);
+      quiet(c);
+      c.addEventListener('click', (e) => e.stopPropagation());
+      this.bar.before(c);
+      this.still = c;
+    }
+    this.bar.classList.toggle('mid', on);
+    this.syncBar();
   }
 
   /** Keeps the bar up for a moment, to be seen. */
@@ -557,7 +591,10 @@ export class Overlay {
     this.hide2Btn.setAttribute('aria-pressed', String(this.hidden2));
 
     const s = this.status;
-    const line = lineFor(s);
+    const line =
+      s.phase === 'syncing' && this.still
+        ? { text: t('ai.listening'), more: t('sync.auto') }
+        : lineFor(s);
     const runs = Boolean(line.text);
     const over = !this.cues.length && s.phase === 'complete';
     this.run.hidden = !runs && !over;
@@ -573,10 +610,10 @@ export class Overlay {
     write(this.saySmall, line.more);
     const failed = s.phase === 'unknown' ? 'find.none' : s.phase === 'error' ? s.message : '';
     write(this.msg, failed && t(failed));
-    this.identifyBtn.hidden = !this.can.identify;
+    this.identifyBtn.hidden = !this.can.hear;
     this.writeBtn.hidden = !this.can.read;
 
-    this.syncBtn.hidden = !this.can.read;
+    this.syncBtn.hidden = !this.can.hear;
     this.syncBtn.setAttribute('aria-busy', String(s.phase === 'syncing'));
     const face = this.syncBtn.lastElementChild as HTMLElement;
     write(
@@ -588,7 +625,8 @@ export class Overlay {
 
   /** Whether the bar has anything to offer on this video. */
   private get useful(): boolean {
-    return this.barOn && (!this.ask.hidden ? this.can.identify || this.can.read : true);
+    if (this.still) return true;
+    return this.barOn && (!this.ask.hidden ? this.can.hear || this.can.read : true);
   }
 
   /**
