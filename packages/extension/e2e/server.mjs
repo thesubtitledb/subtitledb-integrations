@@ -42,6 +42,13 @@ export function serve(port = 4180) {
       'cache-control': 'no-store',
       // SubBot fetches the clip from the page's own origin and from the iframe's.
       'access-control-allow-origin': '*',
+      // As on a site whose player shares memory between threads: what it embeds has to agree.
+      ...(rel === 'stream.html'
+        ? {
+            'cross-origin-embedder-policy': 'require-corp',
+            'cross-origin-opener-policy': 'same-origin',
+          }
+        : {}),
     };
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
     if (range) {

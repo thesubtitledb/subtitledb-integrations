@@ -135,8 +135,8 @@ try {
     );
     await run(`document.querySelector('#list .res').click();`);
     await until('the now panel', () => run(`return !document.getElementById('now').hidden;`));
-    await until('"On screen"', () =>
-      run(`return document.querySelector('#list .res .ra').textContent === 'On screen';`),
+    await until('its row marked', () =>
+      run(`return document.querySelector('#list .res').getAttribute('aria-current') === 'true';`),
     );
   });
 
@@ -157,7 +157,7 @@ try {
     const ref = Object.values(input)[0];
     await wd('POST', `/session/:s/element/${ref}/value`, { text: srt });
     await until('the file loaded', () =>
-      run(`return document.getElementById('nowMeta').textContent.includes('from your computer');`),
+      run(`return document.getElementById('nowMeta').textContent === 'Your file';`),
     );
     await wd('POST', '/session/:s/window', { handle: pageHandle });
     await until('the overlay in the page', () =>

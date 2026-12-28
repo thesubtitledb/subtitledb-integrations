@@ -4,12 +4,14 @@
  * only "Vimeo video player", while the page around it names the film.
  */
 import { identify, type MediaHint } from '@subtitledb/core';
-import { cleanTitle, type Guess, readSite, type Site, siteFor } from './sites.js';
+import { cleanTitle, type Guess, readSite, type Site, siteFor, textOf } from './sites.js';
 
 export interface Found {
   hint: MediaHint;
   /** 3: an IMDb id or the site's own player. 2: page metadata or a release name. 1: the tab title. 0: nothing. */
   strength: number;
+  /** Other names the page has for what plays: its title or metadata may only name the site. */
+  also?: string[];
   site?: string;
 }
 
@@ -30,12 +32,31 @@ export function pageHint(doc: Document, video: HTMLVideoElement | null, host: st
   // A bare file name ("sintel-excerpt.webm") says less than the tab title; a release
   // name with a year says more.
   const weakFile = meta.source === 'filename' && !meta.year;
-  if (meta.title && !weakFile) return found(tidy(meta, site), 2, site);
+  const also = namesNear(doc, video);
+  if (meta.title && !weakFile) return { ...found(tidy(meta, site), 2, site), also };
   const tab = cleanTitle(doc.title || '', site);
-  if (tab.title) return found(guessHint(tab), 1, site);
+  if (tab.title) return { ...found(guessHint(tab), 1, site), also };
   if (meta.title) return found(meta, 1, site);
   return found({}, 0, site);
 }
+
+/**
+ * What the page calls the video itself: what it tells the system's media keys, and the
+ * heading nearest to the player.
+ */
+function namesNear(doc: Document, video: HTMLVideoElement | null): string[] {
+  const names = [globalThis.navigator?.mediaSession?.metadata?.title];
+  for (let n: Element | null = video; n && n !== doc.body; n = above(n)) {
+    const h = Array.from(n.querySelectorAll('h1, h2, h3')).find((x) => textOf(x));
+    if (!h) continue;
+    names.push(textOf(h));
+    break;
+  }
+  return names.flatMap((n) => (n && n.length < 120 ? (cleanTitle(n).title ?? []) : []));
+}
+
+const above = (n: Element): Element | null =>
+  n.parentElement ?? (n.getRootNode() as ShadowRoot).host ?? null;
 
 function found(hint: MediaHint, strength: number, site: Site | undefined): Found {
   return { hint, strength, ...(site ? { site: site.name } : {}) };

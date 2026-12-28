@@ -27,8 +27,10 @@ const targets = process.argv.slice(2).length ? process.argv.slice(2) : ['chrome'
 const pkg = (p) => join(root, 'packages', p);
 const ALIAS = {
   '@subtitledb/autosync/beside': pkg('autosync/src/beside.ts'),
+  '@subtitledb/core/speech': pkg('core/src/speech.ts'),
   '@subtitledb/core': pkg('core/src/index.ts'),
   '@subtitledb/subbot/worker': pkg('subbot/src/asr/worker.ts'),
+  '@subtitledb/subbot/server': pkg('subbot/src/server.ts'),
   '@subtitledb/subbot': pkg('subbot/src/index.ts'),
 };
 
@@ -37,14 +39,14 @@ export function manifest(target) {
     manifest_version: 3,
     // From static/_locales, in the browser's language.
     name: '__MSG_appName__',
-    short_name: 'TSDB',
+    short_name: 'SubtitleDB',
     version,
     description: '__MSG_appDescription__',
     default_locale: 'en',
     homepage_url: 'https://api.thesubtitledb.org/docs/integrations',
     icons: { 16: 'icons/16.png', 32: 'icons/32.png', 48: 'icons/48.png', 128: 'icons/128.png' },
     action: {
-      default_title: 'TheSubtitleDB',
+      default_title: 'SubtitleDB',
       default_popup: 'popup.html',
       default_icon: { 16: 'icons/16.png', 32: 'icons/32.png' },
     },
@@ -63,6 +65,9 @@ export function manifest(target) {
     m.minimum_chrome_version = '116';
     // Sets the User-Agent on the extension's own requests to the API; see src/api.ts.
     m.permissions.push('declarativeNetRequestWithHostAccess');
+    // On a page that asks this of what it embeds, the frame starts no worker without it.
+    // Credentialless, as the posters come without a header of their own.
+    m.cross_origin_embedder_policy = { value: 'credentialless' };
   } else {
     m.browser_specific_settings = {
       gecko: {

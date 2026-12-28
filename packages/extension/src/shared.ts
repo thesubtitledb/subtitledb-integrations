@@ -13,11 +13,13 @@ export interface VideoInfo {
   paused: boolean;
   /** Why SubBot cannot read this video's audio, or null when it can. */
   aiBlocked: string | null;
+  /** Its film can be named by what is said in it. */
+  sound: boolean;
   /** The file name when the video is a plain file over http(s), for the match score. */
   file?: string;
 }
 
-export interface AiStart {
+export interface AiStart extends BarWords {
   vid: number;
   quality: 'fast' | 'balanced' | 'best';
   /** The language spoken in the video, or '' to detect it. */
@@ -26,7 +28,21 @@ export interface AiStart {
   languages: string[];
 }
 
-export type AiStatus =
+/** The words the control bar needs, for a subtitle that ai.ts puts on the video itself. */
+export type BarWords = Pick<LoadRequest, 'bar' | 'rtl'>;
+
+export type FindStart = Pick<AiStart, 'vid' | 'spoken' | 'languages'> & BarWords;
+
+/** A film named by its sound. Its subtitle is on the video by then. */
+export interface FoundTitle {
+  name: string;
+  hint: MediaHint;
+}
+
+/** `find`: it is only naming the film, not writing subtitles. */
+export type AiStatus = { find?: boolean } & AiPhase;
+
+type AiPhase =
   | { phase: 'idle' }
   | {
       phase: 'loading';
@@ -38,8 +54,10 @@ export type AiStatus =
   | { phase: 'listening' }
   | { phase: 'live'; covered: number; duration: number; language: string | null }
   | { phase: 'paused' }
-  | { phase: 'complete'; lines: number }
-  | { phase: 'identified'; subId: number; lang: string }
+  | { phase: 'complete' }
+  | { phase: 'hearing'; heard: number }
+  | { phase: 'identified'; title: FoundTitle | null }
+  | { phase: 'unknown' }
   | { phase: 'error'; message: string };
 
 export interface Loaded {
@@ -76,6 +94,8 @@ export interface FrameScan {
   videos: VideoInfo[];
   hint: MediaHint;
   strength: number;
+  /** Other names the page has for it, tried when the hint finds nothing. */
+  also?: string[];
   site?: string;
   loaded: Loaded | null;
 }

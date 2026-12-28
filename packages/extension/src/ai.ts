@@ -13,15 +13,20 @@
  */
 import {
   CONVERTIBLE,
+  createClient,
   createSession,
+  type IdentifiedText,
   localeLanguages,
+  parseVtt,
   type SubtitleSession,
   syntheticCandidate,
   type TranscribeQuality,
 } from '@subtitledb/core';
 import {
+  AsrWorker,
   MODEL_BYTES,
   MODELS,
+  modelUrl,
   runTranscription,
   type Spawn,
   type SubbotState,
@@ -31,10 +36,16 @@ import { unreadable } from './ai-check.js';
 // Plain fetch here: these requests leave from the page, where a User-Agent header would
 // cost a CORS preflight. The client name still says who made them.
 import { CLIENT } from './api.js';
-import type { AiStart, AiStatus } from './shared.js';
+import { canCapture } from './capture.js';
+import { sortCues } from './cues.js';
+import { findBySound } from './find.js';
+import type { AiStart, AiStatus, BarWords, FindStart, FoundTitle } from './shared.js';
+import { fromFile, fromPlayer, type Sound } from './sound.js';
 
 export interface AiApi {
   start(req: AiStart): AiStatus;
+  /** Names the film by its first lines and puts its subtitle on. */
+  find(req: FindStart): AiStatus;
   stop(): void;
   status(): AiStatus;
 }
@@ -45,7 +56,12 @@ declare global {
 
 if (!globalThis.__tsdbAi) globalThis.__tsdbAi = create();
 
+const CACHE = 'tsdb-subbot';
+/** Further in than this, a player is sent back to the start to be listened to. */
+const NEAR_START = 30;
+
 function create(): AiApi {
+  let finding: { stop(): void; video: HTMLVideoElement | null } | null = null;
   let session: SubtitleSession | null = null;
   let status: AiStatus = { phase: 'idle' };
   let run = 0;
@@ -58,6 +74,8 @@ function create(): AiApi {
     run++;
     session?.dispose();
     session = null;
+    finding?.stop();
+    finding = null;
     for (const t of Array.from(document.querySelectorAll('video'))) {
       for (const track of Array.from(t.textTracks)) {
         if (track.label.startsWith(LABEL)) track.mode = 'disabled';
@@ -66,12 +84,132 @@ function create(): AiApi {
     if (status.phase !== 'idle') set({ phase: 'idle' });
   };
 
+  const find = async (req: FindStart, video: HTMLVideoElement) => {
+    const mine = ++run;
+    const live = (s: AiStatus) => {
+      if (mine === run) set({ ...s, find: true });
+    };
+    const model = MODELS.fast.live;
+    const total = MODEL_BYTES[model] ?? 0;
+    live({ phase: 'loading', step: 'engine', loaded: 0, total, quality: 'fast' });
+    const ac = new AbortController();
+    let sound: Sound | null = null;
+    let back: number | null = null;
+    let speed = 1;
+    const asr = new AsrWorker(
+      bridge(),
+      {
+        wasmUrl: chrome.runtime.getURL('subbot.wasm'),
+        modelUrl: modelUrl(model),
+        cacheName: CACHE,
+      },
+      (what, loaded, all) => {
+        if (what === 'model')
+          live({ phase: 'loading', step: 'model', loaded, total: all || total, quality: 'fast' });
+      },
+      () => {},
+    );
+    const mineNow = {
+      video: null as HTMLVideoElement | null,
+      stop() {
+        ac.abort();
+        asr.terminate();
+        sound?.close();
+      },
+    };
+    finding = mineNow;
+    try {
+      const file = unreadable(video)
+        ? null
+        : await fromFile(video.currentSrc || video.src, bridge()).catch((err) => {
+            if (canCapture(video)) return null;
+            throw err;
+          });
+      sound = file;
+      await asr.ready;
+      ac.signal.throwIfAborted();
+      if (!file) {
+        mineNow.video = video;
+        if (video.currentTime > NEAR_START) {
+          back = video.currentTime;
+          video.currentTime = 0;
+        }
+        // Sound that is sped up neither reads well nor keeps the video's time.
+        speed = video.playbackRate;
+        video.playbackRate = 1;
+        sound = fromPlayer(video);
+        if (video.paused) await video.play().catch(() => {});
+      }
+      live({ phase: 'hearing', heard: 0 });
+      const got = await findBySound(sound as Sound, asr, {
+        spoken: req.spoken,
+        languages: req.languages,
+        signal: ac.signal,
+        onHeard: (heard) => live({ phase: 'hearing', heard }),
+      });
+      if (mine !== run) return;
+      if (got) await putOn(got, req, mine, true);
+      else live({ phase: 'unknown' });
+    } catch (err) {
+      live({ phase: 'error', message: explain(err) });
+    } finally {
+      mineNow.stop();
+      // Unless the viewer has moved on by then.
+      if (back !== null && video.currentTime < back) video.currentTime = back;
+      if (speed !== 1) video.playbackRate = speed;
+    }
+  };
+
+  /** Puts the subtitle of a film that was recognised on the video, as if it was picked. */
+  const putOn = async (
+    { text, identified: i }: IdentifiedText,
+    req: { vid: number } & BarWords,
+    mine: number,
+    byFind: boolean,
+  ) => {
+    const inShow = Boolean(i.season || i.episode);
+    const at = inShow ? { season: i.season, episode: i.episode } : {};
+    // The name is a nicety: without it the subtitle is shown all the same.
+    const found = await createClient({ client: CLIENT })
+      .byImdb(i.imdb_id, { ...at, limit: 1 })
+      .catch(() => null);
+    if (mine !== run) return;
+    const name = found?.title.name ?? '';
+    const title: FoundTitle = {
+      name,
+      hint: {
+        ...(name ? { title: name } : {}),
+        ...at,
+        [inShow ? 'seriesImdbId' : 'imdbId']: i.imdb_id,
+      },
+    };
+    // This stops whatever ran here, so what came of it is said after.
+    await globalThis.__tsdb?.load({
+      vid: req.vid,
+      cues: sortCues(parseVtt(text)),
+      label: [name || i.imdb_id, inShow ? `S${i.season} E${i.episode}` : ''].join(' ').trim(),
+      language: i.lang,
+      id: i.sub_id,
+      hint: title.hint,
+      bar: req.bar,
+      rtl: req.rtl,
+    });
+    set({ phase: 'identified', title, find: byFind });
+  };
+
   return {
+    find(req) {
+      stop();
+      const video = globalThis.__tsdb?.element(req.vid);
+      if (video) void find(req, video);
+      else set({ phase: 'error', message: 'res.gone', find: true });
+      return status;
+    },
     start(req) {
       stop();
       const video = globalThis.__tsdb?.element(req.vid);
       if (!video) {
-        set({ phase: 'error', message: 'ai.err.gone' });
+        set({ phase: 'error', message: 'res.gone' });
         return status;
       }
       const why = unreadable(video);
@@ -108,7 +246,7 @@ function create(): AiApi {
             wasmUrl: chrome.runtime.getURL('subbot.wasm'),
             spawn: bridge(),
             keepTrack: true,
-            cacheName: 'tsdb-subbot',
+            cacheName: CACHE,
           }),
         onError: (err) => live({ phase: 'error', message: explain(err) }),
       });
@@ -117,20 +255,21 @@ function create(): AiApi {
         .then((got) => {
           if (mine !== run) return;
           if (!got) {
-            if (status.phase !== 'error') live({ phase: 'error', message: 'ai.err.stopped' });
+            if (status.phase !== 'error') live({ phase: 'error', message: 'ai.err' });
             return;
           }
           if (got.identified) {
-            live({ phase: 'identified', subId: got.identified.sub_id, lang: got.identified.lang });
-          } else if (status.phase !== 'identified') {
-            live({ phase: 'complete', lines: countCues(got.text) });
-          }
+            void putOn({ ...got, identified: got.identified, format: 'vtt' }, req, mine, false);
+          } else live({ phase: 'complete' });
         })
         .catch((err) => live({ phase: 'error', message: explain(err) }));
       return status;
     },
     stop,
-    status: () => ({ ...status }),
+    status: () =>
+      status.phase === 'hearing' && finding?.video?.paused
+        ? { phase: 'paused', find: true }
+        : { ...status },
   };
 }
 
@@ -150,39 +289,25 @@ function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
     case 'paused':
       return { phase: 'paused' };
     case 'complete':
-      return { phase: 'complete', lines: s.cues };
+      return { phase: 'complete' };
+    // Said once its subtitle is on the video: putOn().
     case 'identified':
-      return { phase: 'identified', subId: s.identified.sub_id, lang: s.identified.lang };
+      return { phase: 'listening' };
     case 'error':
       return { phase: 'error', message: explain(s.error) };
   }
 }
 
+/** A message key. What exactly went wrong is for the console. */
 function explain(err: unknown): string {
-  const code = (err as { code?: string } | null)?.code;
-  switch (code) {
-    case 'no_source':
-      return 'ai.err.noSource';
-    case 'audio_unreadable':
-      return 'ai.err.audio';
-    case 'unsupported_container':
-    case 'unsupported_codec':
-      return 'ai.err.format';
-    case 'no_audio_track':
-      return 'ai.err.noAudio';
-    case 'no_webcodecs':
-      return 'ai.err.webcodecs';
-    case 'model_download':
-      return 'ai.err.model';
-    case 'aborted':
-      return 'ai.err.aborted';
-    default:
-      return err instanceof Error && err.message ? err.message : 'ai.err.stopped';
-  }
-}
-
-function countCues(vtt: string): number {
-  return (vtt.match(/-->/g) ?? []).length;
+  console.warn('SubtitleDB:', err);
+  const { code, name, message } = (err ?? {}) as { code?: string; name?: string; message?: string };
+  if (code === 'model_download') return 'ai.err.model';
+  const unreadable =
+    /^(no_source|audio_unreadable|unsupported_container|unsupported_codec|no_audio_track|no_webcodecs)$/;
+  if (unreadable.test(code ?? '') || name === 'SecurityError' || name === 'NotSupportedError')
+    return 'ai.err.sound';
+  return message === 'no sound' ? 'ai.err.sound' : 'ai.err';
 }
 
 /**

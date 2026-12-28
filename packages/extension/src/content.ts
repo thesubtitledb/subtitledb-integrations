@@ -9,6 +9,7 @@
 import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
 import type { Cue } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
+import { canCapture } from './capture.js';
 import { together } from './cues.js';
 import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
@@ -211,6 +212,7 @@ function create(): ContentApi {
           currentTime: v.currentTime,
           paused: v.paused,
           aiBlocked: unreadable(v),
+          sound: !unreadable(v) || (v.readyState > 0 && canCapture(v)),
           ...(file ? { file } : {}),
         };
       });
@@ -226,6 +228,7 @@ function create(): ContentApi {
         videos: info,
         hint: found.hint,
         strength: found.strength,
+        ...(found.also?.length ? { also: found.also } : {}),
         ...(found.site ? { site: found.site } : {}),
         loaded: state(),
       };

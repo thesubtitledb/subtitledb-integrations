@@ -10,6 +10,8 @@
     "paths": {
       "@subtitledb/autosync/beside": ["../autosync/src/beside.ts"],
       "@subtitledb/core": ["../core/src/index.ts"],
+      "@subtitledb/core/speech": ["../core/src/speech.ts"],
+      "@subtitledb/subbot/server": ["../subbot/src/server.ts"],
       "@subtitledb/subbot": ["../subbot/src/index.ts"]
     },
     "types": ["node"]

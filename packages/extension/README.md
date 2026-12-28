@@ -1,11 +1,11 @@
-# TheSubtitleDB browser extension
+# SubtitleDB browser extension
 
 Subtitles from TheSubtitleDB on any video in Chrome 116+ and Firefox 142+, and AI
 subtitles made on the device by SubBot when there are none.
 
 Open it on a page with a video. It finds the video, including one in an iframe or a
-shadow root, guesses what is playing from the site's player, the page's metadata or the
-tab title, and searches the API. Typing a title suggests films and shows with their
+shadow root, guesses what is playing from the site's player, the page's metadata, the
+tab title or the heading beside the player, and searches the API. Typing a title suggests films and shows with their
 posters; a show then offers its seasons and episodes. Each file gets a match score from
 0 to 100: its length against the video's, and its release name against the video's file
 name or the site's release tag. Pick a file and it is drawn over the video, in
@@ -37,16 +37,26 @@ cannot be paired: starting them takes both off.
 
 Files for two languages are often made from different releases, so the second is put in time
 by the first with [auto sync](../autosync/README.md): the shift, the frame rate (film, PAL and
-NTSC) and any place where the shift changes part way through. The popup says "check the
+NTSC) and any place where the shift changes part way through. The popup says "Check
 timing" when the two files do not agree, and shows the second one as its file has it.
 
 A subtitle belongs to the video it was picked for. When the page puts an ad or the next
 video in the same player, nothing is drawn. The film is known again after the ad by its
 length, on the same page address. A file picked while an ad plays is for the film after it.
 
+"Find by sound" names a film the page does not: SubBot's small model (44 MB, downloaded
+once) writes down what is said on the device, and `/v1/subbot/identify` tells which of our
+files begins like that. Only the written lines are sent, never the sound. The file is then
+put on the video, in time, in the viewer's language when there is one. The corpus is
+indexed by how films begin, so it listens from the start, for ten minutes at most: a
+video served as a file is read ahead, and any other is played from the start and put back
+where it was after. An episode is taken only once its later lines fit too, as a show's
+episodes open alike. A protected video (Netflix and most paid services) cannot be heard,
+and Firefox can only read files.
+
 AI subtitles run SubBot, the same code as the site and the CDN loader, inside the
-extension. They need a video served as a file over http(s): a stream a site plays
-through its own player (YouTube, Netflix and most paid services) cannot be read.
+extension. They need a video served as a file over http(s). A site that feeds the video
+itself (a `blob:` address) has no file to read ahead in, so they are not offered there.
 
 ## Install
 
@@ -80,13 +90,18 @@ call it.
 | `src/overlay.ts`              | a closed shadow root over the video's rectangle, with the bar; a text track when the video itself is fullscreen                                     |
 | `src/sites.ts`, `src/hint.ts` | title, season and episode from each supported site, then page metadata, then the tab title                                                          |
 | `src/ai.ts`                   | SubBot through a core session, as the loader runs it                                                                                                |
+| `src/find.ts`                 | names a film by its first lines                                                                                                                     |
+| `src/sound.ts`                | its sound: read out of the file, or taken from the player as it plays                                                                               |
 | `src/worker-host.ts`          | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin                                                                  |
 | `src/api.ts`                  | client name `chrome-extension` or `firefox-extension`, and a User-Agent naming the extension                                                        |
 
 SubBot's workers run in `worker.html` so their fetches carry the extension's host
 access and its model cache is shared by every site. The frame is in the page, so it
 starts a worker only for a token the content script sent it through `runtime`
-messaging, which page scripts cannot reach.
+messaging, which page scripts cannot reach. A page sent with
+`Cross-Origin-Embedder-Policy` lets the frame start a worker only when the extension's own
+files carry that header too, which `cross_origin_embedder_policy` in the Chrome manifest
+gives them.
 
 The API sees `client=chrome-extension` or `client=firefox-extension` on every request
 and download, and a User-Agent ending `TheSubtitleDB-Extension/<v> (chrome)` or

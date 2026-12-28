@@ -68,8 +68,8 @@ describe('unreadable', () => {
   const v = (src: string) => ({ currentSrc: src, src }) as HTMLVideoElement;
   it('lets SubBot try a file and refuses a stream it cannot read', () => {
     expect(unreadable(v('https://example.org/film.mp4'))).toBeNull();
-    expect(unreadable(v('blob:https://example.org/0b8e'))).toBe('ai.why.ownPlayer');
+    expect(unreadable(v('blob:https://example.org/0b8e'))).toBe('ai.err.sound');
     expect(unreadable(v(''))).toBe('ai.why.notStarted');
-    expect(unreadable(v('file:///x.mp4'))).toBe('ai.why.http');
+    expect(unreadable(v('file:///x.mp4'))).toBe('ai.err.sound');
   });
 });

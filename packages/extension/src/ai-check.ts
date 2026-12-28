@@ -7,9 +7,6 @@
 export function unreadable(video: HTMLVideoElement): string | null {
   const src = video.currentSrc || video.src;
   if (!src) return 'ai.why.notStarted';
-  if (/^blob:|^mediasource:/i.test(src)) {
-    return 'ai.why.ownPlayer';
-  }
-  if (!/^https?:/i.test(src)) return 'ai.why.http';
-  return null;
+  // A blob: address is a player feeding the video itself: there is no file.
+  return /^https?:/i.test(src) ? null : 'ai.err.sound';
 }

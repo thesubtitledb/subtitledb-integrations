@@ -585,7 +585,7 @@ export class Overlay {
       return;
     }
     if (!this.track)
-      this.track = this.video.addTextTrack('subtitles', 'TSDB', this.o.language ?? '');
+      this.track = this.video.addTextTrack('subtitles', 'SubtitleDB', this.o.language ?? '');
     if (!this.trackBuilt) {
       for (const c of Array.from(this.track.cues ?? [])) this.track.removeCue(c);
       const add = (cues: Cue[], line?: number) => {
