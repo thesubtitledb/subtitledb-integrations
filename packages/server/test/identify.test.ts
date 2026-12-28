@@ -16,7 +16,8 @@ const vtt = (cues: Truth[]) => {
   const at = (s: number) => new Date(s * 1000).toISOString().slice(11, 23);
   return `WEBVTT\n\n${cues.map((c) => `${at(c.t0)} --> ${at(c.t1)}\n${c.text}\n`).join('\n')}`;
 };
-const match = { imdb_id: 'tt0903747', season: 2, episode: 3, lang: 'en', shift_ms: 0, hits: 30 };
+/** As the API answers: the episode's own id, and not the series'. */
+const match = { imdb_id: 'tt1232244', season: 2, episode: 3, lang: 'en', shift_ms: 0, hits: 30 };
 
 /** SubtitleDB: what each question is answered with in turn, and what the file says. */
 function subtitleDb(answers: unknown[], file: string) {
