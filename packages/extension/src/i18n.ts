@@ -68,6 +68,16 @@ export async function loadMessages(locale: string): Promise<void> {
   mine = current === 'en' ? en : await read(current).catch(() => en);
 }
 
+/** The messages in use, for a script that cannot read the files: the one in the page. */
+export function messages(): Messages {
+  return { ...en, ...mine };
+}
+
+export function useMessages(locale: string, m: Messages): void {
+  current = locale;
+  en = mine = m;
+}
+
 export function locale(): string {
   return current;
 }

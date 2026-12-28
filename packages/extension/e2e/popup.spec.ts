@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import {
   alignTo,
   barButton,
+  barButtons,
   EXTENSION_ID,
   expect,
   ORIGIN,
@@ -225,8 +226,47 @@ test('the bar on the video syncs and resizes without the popup', async ({ open }
   const again = await openPopup(popup.context(), page.url());
   await expect(again.locator('#nowOffset')).toHaveText('+0.5 s');
 
+  // Without a subtitle the bar is there to get one.
   await barButton(page, 'Remove subtitles');
+  await expect(again.locator('#boot')).toBeHidden();
+  await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
+  await expect.poll(() => barButtons(page)).toContain('Auto identify video');
+  expect(await barButtons(page)).toContain('AI transcription');
+  await page.mouse.move(900, 650);
   await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+});
+
+test('the bar can be closed for a video, and turned off for all', async ({ open }) => {
+  const { page, popup } = await open('/plain.html');
+  await page.bringToFront();
+  const over = async () => {
+    const box = await page.locator('#v').boundingBox();
+    await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
+    await page.mouse.move((box?.x ?? 0) + 210, (box?.y ?? 0) + 210);
+  };
+  const gone = async () => {
+    await over();
+    await page.waitForTimeout(800);
+    await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  };
+  await over();
+  await expect.poll(() => barButtons(page)).toContain('Close for this video');
+  await barButton(page, 'Close for this video');
+  await gone();
+  // Nor after the page is loaded again and the popup opened on it.
+  await page.reload();
+  const again = await openPopup(popup.context(), page.url());
+  await page.bringToFront();
+  await gone();
+
+  // Off and on again brings it back, closed or not.
+  await again.locator('#setBtn').click();
+  await again.locator('#barOn').uncheck();
+  await again.locator('#barOn').check();
+  await over();
+  await expect.poll(() => barButtons(page)).toContain('Auto identify video');
+  await again.locator('#barOn').uncheck();
+  await gone();
 });
 
 test('suggestions lead to a show, its seasons and an episode', async ({ open }) => {

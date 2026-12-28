@@ -27,9 +27,11 @@ const targets = process.argv.slice(2).length ? process.argv.slice(2) : ['chrome'
 const pkg = (p) => join(root, 'packages', p);
 const ALIAS = {
   '@subtitledb/autosync/beside': pkg('autosync/src/beside.ts'),
+  '@subtitledb/autosync': pkg('autosync/src/index.ts'),
   '@subtitledb/core/speech': pkg('core/src/speech.ts'),
   '@subtitledb/core': pkg('core/src/index.ts'),
   '@subtitledb/subbot/worker': pkg('subbot/src/asr/worker.ts'),
+  '@subtitledb/subbot/listen': pkg('subbot/src/listen.ts'),
   '@subtitledb/subbot/server': pkg('subbot/src/server.ts'),
   '@subtitledb/subbot': pkg('subbot/src/index.ts'),
 };

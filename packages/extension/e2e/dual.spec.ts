@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { Loaded, LoadRequest } from '../src/shared.js';
+import type { Loaded } from '../src/shared.js';
 import { barButton, expect, openPopup, type Popup, showing, test } from './fixtures.js';
 
 /** Two subtitles at once: from files for what is drawn, from the live API for what is found. */
@@ -107,11 +107,10 @@ test('two files are drawn together, moved together and moved apart', async ({ op
       func: () => {
         const api = globalThis.__tsdb as NonNullable<typeof globalThis.__tsdb>;
         const { vid, label, language, id } = api.scan().loaded as NonNullable<Loaded>;
-        const bar = {} as LoadRequest['bar'];
         // Read as soon as it answers, as the popup does.
         const load = async () => {
           const cues = [{ start: 12_000, end: 20_000, text: 'Two' }];
-          const now = await api.load({ vid, label, language, id, cues, bar, rtl: false });
+          const now = await api.load({ vid, label, language, id, cues });
           return now?.second?.label;
         };
         return Promise.all([load(), load()]);

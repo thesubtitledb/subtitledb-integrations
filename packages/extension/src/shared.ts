@@ -19,7 +19,7 @@ export interface VideoInfo {
   file?: string;
 }
 
-export interface AiStart extends BarWords {
+export interface AiStart {
   vid: number;
   quality: 'fast' | 'balanced' | 'best';
   /** The language spoken in the video, or '' to detect it. */
@@ -28,15 +28,26 @@ export interface AiStart extends BarWords {
   languages: string[];
 }
 
-/** The words the control bar needs, for a subtitle that ai.ts puts on the video itself. */
-export type BarWords = Pick<LoadRequest, 'bar' | 'rtl'>;
+export type FindStart = Pick<AiStart, 'vid' | 'spoken' | 'languages'>;
 
-export type FindStart = Pick<AiStart, 'vid' | 'spoken' | 'languages'> & BarWords;
+/** For the bar on the video, which starts the same things: the popup's words and choices. */
+export interface Setup extends AiStart {
+  locale: string;
+  words: Record<string, string>;
+}
 
 /** A film named by its sound. Its subtitle is on the video by then. */
 export interface FoundTitle {
   name: string;
   hint: MediaHint;
+}
+
+/** What was written down so far. */
+export interface Written {
+  words: number;
+  /** The last line of it. */
+  line: string;
+  language: string | null;
 }
 
 /** `find`: it is only naming the film, not writing subtitles. */
@@ -52,10 +63,24 @@ type AiPhase =
       quality: AiStart['quality'];
     }
   | { phase: 'listening' }
-  | { phase: 'live'; covered: number; duration: number; language: string | null }
+  | ({ phase: 'live'; covered: number; duration: number } & Written)
   | { phase: 'paused' }
   | { phase: 'complete' }
-  | { phase: 'hearing'; heard: number }
+  | ({
+      phase: 'hearing';
+      /** Seconds from the start, and the most that is listened to. */
+      heard: number;
+      limit: number;
+      /** Lookups made, of how many at most. */
+      asked: number;
+      tries: number;
+      /** `check`: a match was found, and its later lines are being compared. */
+      doing: 'hear' | 'ask' | 'check';
+      paused?: boolean;
+    } & Written)
+  /** The subtitle on screen is being put in time with the sound, and how that ended. */
+  | { phase: 'syncing' }
+  | { phase: 'synced'; ok: boolean; message: string }
   | { phase: 'identified'; title: FoundTitle | null }
   | { phase: 'unknown' }
   | { phase: 'error'; message: string };
@@ -100,22 +125,6 @@ export interface FrameScan {
   loaded: Loaded | null;
 }
 
-/** The control bar's labels, in the popup's language: the page has no messages of its own. */
-export interface BarText {
-  earlier: string;
-  later: string;
-  smaller: string;
-  bigger: string;
-  hide: string;
-  show: string;
-  remove: string;
-  label: string;
-  swap: string;
-  repeat: string;
-  hideSecond: string;
-  showSecond: string;
-}
-
 export interface LoadRequest {
   vid: number;
   cues: Cue[];
@@ -123,9 +132,6 @@ export interface LoadRequest {
   language: string;
   id: number;
   hint?: MediaHint;
-  bar: BarText;
-  /** Right to left, for the bar. */
-  rtl: boolean;
 }
 
 export type SecondRequest = Pick<LoadRequest, 'vid' | 'cues' | 'label' | 'language' | 'id'>;

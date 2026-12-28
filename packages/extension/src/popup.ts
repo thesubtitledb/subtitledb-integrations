@@ -26,11 +26,12 @@ import { formatOffset, sortCues } from './cues.js';
 import { byFit, type Fit, fit } from './fit.js';
 import {
   bcp47,
-  isRtl,
   LOCALES,
   languageLabel,
   loadMessages,
+  locale,
   localize,
+  messages,
   num,
   pickLocale,
   t,
@@ -39,7 +40,6 @@ import { edgeShadow, FAMILY } from './overlay.js';
 import {
   type AiStart,
   type AiStatus,
-  type BarText,
   BOX_COLORS,
   DEFAULT_DUAL,
   DEFAULT_STYLE,
@@ -61,11 +61,13 @@ import {
   readStyle,
   type SecondRequest,
   type Settings,
+  type Setup,
   type Style,
   secondColor,
   TEXT_COLORS,
 } from './shared.js';
 import { shorterTitles } from './sites.js';
+import { clock, mb, type Step, stepsFor } from './steps.js';
 import { posterUrl, type Season, type Suggestion, seasons, suggest } from './titles.js';
 
 const SITE = 'https://thesubtitledb.org';
@@ -308,6 +310,7 @@ function render(): void {
     renderAi(withAi?.ai ?? { phase: 'idle' });
     if (withAi?.ai) pollAi();
   }
+  setUpQuietly();
   if (isResolvableForm()) void search();
   else $('q').focus();
 }
@@ -344,6 +347,7 @@ function renderVideos(): void {
         void run([v.frameId], (id: number) => globalThis.__tsdb?.flash(id), [v.vid]);
       b.onclick = () => {
         target = { frameId: v.frameId, vid: v.vid };
+        setUpQuietly();
         renderVideos();
         renderAi(currentAi);
         if (result) renderResults();
@@ -452,6 +456,7 @@ function onType(): void {
     input('season').value = '';
     input('episode').value = '';
   }
+  renderFind();
   clearTimeout(suggestTimer);
   if (q.length < 2 || /^tt\d+$/.test(q)) {
     closeSuggest();
@@ -924,32 +929,15 @@ async function cuesOf(r: QuerySubtitle): Promise<Cue[]> {
   return sortCues(got.cues ?? parseVtt(got.text));
 }
 
-function barText(): BarText {
-  return {
-    earlier: t('bar.earlier'),
-    later: t('bar.later'),
-    smaller: t('bar.smaller'),
-    bigger: t('bar.bigger'),
-    hide: t('bar.hide'),
-    show: t('bar.show'),
-    remove: t('bar.remove'),
-    label: t('bar.label'),
-    swap: t('bar.swap'),
-    repeat: t('bar.repeat'),
-    hideSecond: t('dual.hide'),
-    showSecond: t('dual.show'),
-  };
-}
-
 /** Put cues on the target video, and take any other subtitle off every other frame. */
-async function show(req: Omit<LoadRequest, 'vid' | 'bar' | 'rtl'>): Promise<void> {
+async function show(req: Omit<LoadRequest, 'vid'>): Promise<void> {
   if (!target) return;
   secondRun++;
   const tg = target;
   const others = frames.map((f) => f.frameId).filter((id) => id !== tg.frameId);
   if (others.length) await run(others, () => globalThis.__tsdb?.clear(), []).catch(() => {});
   const [res] = await run([tg.frameId], (r: LoadRequest) => globalThis.__tsdb?.load(r) ?? null, [
-    { ...req, vid: tg.vid, cues: sortCues(req.cues), bar: barText(), rtl: isRtl() },
+    { ...req, vid: tg.vid, cues: sortCues(req.cues) },
   ]);
   if (!res?.result) throw new Error(t('res.gone'));
   loaded = res.result;
@@ -1092,6 +1080,7 @@ function renderSecond(): void {
 function renderNow(): void {
   $('now').hidden = !loaded;
   renderFind();
+  renderSync();
   if (!loaded) setSlot('first');
   renderSlots();
   if (!loaded) return;
@@ -1119,43 +1108,69 @@ async function onTarget<T>(fn: (arg: T) => Loaded | null | undefined, arg: T): P
 
 let currentAi: AiStatus = { phase: 'idle' };
 
-/** Naming the film by its sound: offered while there is no title, and shown while it runs. */
+/**
+ * Naming the film by its sound: offered while there is no title or the search is empty,
+ * and shown while it runs.
+ */
 function renderFind(): void {
-  const s = currentAi;
+  const s: AiStatus = currentAi.find ? currentAi : { phase: 'idle' };
+  const steps = stepsFor(s);
+  const on = steps.length > 0;
+  const said = s.phase === 'unknown' || s.phase === 'error';
   const can = Boolean(targetVideo()?.sound);
-  const on = Boolean(s.find) && !/^(idle|identified|unknown|error)$/.test(s.phase);
-  const said = s.find && (s.phase === 'unknown' || s.phase === 'error');
-  $('findIcon').hidden = !can || on;
-  $('findBtn').hidden = !can || on;
-  $('find').hidden = !(on || said || (can && $('hero').hidden && !loaded));
-  $('findRun').hidden = !on && !said;
-  $('findRun').classList.toggle('over', Boolean(said));
-  $('findStop').hidden = !on;
-  $('findText').textContent = on || said ? aiText(s) : '';
+  const untitled = !input('q').value.trim() || ($('hero').hidden && !loaded);
+  $('find').hidden = !(on || said || (untitled && can));
+  $('findBtn').hidden = on || !can;
+  $('findRun').hidden = !on;
+  renderSteps($('findSteps'), steps);
+  $('findText').hidden = !said;
+  $('findText').textContent = said ? aiText(s) : '';
 }
 
+/** Changed in place, so the spinner keeps turning. */
+function renderSteps(list: HTMLElement, steps: Step[]): void {
+  while (list.childElementCount > steps.length) list.lastElementChild?.remove();
+  while (list.childElementCount < steps.length) {
+    list.append(
+      el(
+        'li',
+        {},
+        el('i', { cls: 'mark' }),
+        el('b'),
+        el('span', { cls: 'val' }),
+        el('small'),
+        el('q', { dir: 'auto' }),
+        el('div', { cls: 'meter' }, el('i')),
+      ),
+    );
+  }
+  steps.forEach((s, i) => {
+    const li = list.children[i] as HTMLElement;
+    li.dataset.state = s.state;
+    const put = (sel: string, text = '') => {
+      const e = li.querySelector(sel) as HTMLElement;
+      e.hidden = !text;
+      if (e.textContent !== text) e.textContent = text;
+    };
+    put('b', s.label);
+    put('.val', s.value);
+    put('small', s.more);
+    put('q', s.line);
+    const meter = li.querySelector('.meter') as HTMLElement;
+    meter.hidden = s.part === undefined;
+    (meter.firstElementChild as HTMLElement).style.width = `${Math.round((s.part ?? 0) * 100)}%`;
+  });
+}
+
+/** How a run ended. */
 function aiText(s: AiStatus): string {
   switch (s.phase) {
-    case 'loading':
-      return s.step === 'model' && s.loaded < s.total
-        ? t('ai.model', mb(s.loaded), mb(s.total))
-        : t('ai.engine');
-    case 'listening':
-      return t('ai.listening');
-    case 'hearing':
-      return s.heard ? `${t('ai.listening')} ${clock(s.heard)}` : t('ai.listening');
-    case 'live':
-      return [
-        ...(s.language ? [languageLabel(s.language)] : []),
-        `${clock(s.covered)} / ${clock(s.duration)}`,
-      ].join(' · ');
-    case 'paused':
-      return s.find ? t('ai.why.notStarted') : t('ai.paused');
     case 'complete':
       return t('ai.done');
     case 'unknown':
       return t('find.none');
     case 'error':
+    case 'synced':
       return t(s.message);
     default:
       return '';
@@ -1165,30 +1180,75 @@ function aiText(s: AiStatus): string {
 function renderAi(s: AiStatus): void {
   currentAi = s;
   renderFind();
+  renderSync();
   const v = targetVideo();
   // A player that feeds the video itself has no file for SubBot to read ahead in.
   $('ai').hidden = !v || Boolean(v.aiBlocked && v.aiBlocked !== 'ai.why.notStarted');
   if (!v) return;
-  const mine: AiStatus = s.find ? { phase: 'idle' } : s;
-  const running = !/^(idle|error|complete|identified)$/.test(mine.phase);
+  const mine: AiStatus = s.find || s.phase.startsWith('sync') ? { phase: 'idle' } : s;
+  const steps = stepsFor(mine);
+  const running = steps.length > 0;
   const why = v.aiBlocked ? t(v.aiBlocked) : '';
   $('aiOpts').hidden = running;
   $('aiStart').hidden = running;
   $('aiStop').hidden = !running;
   $<HTMLButtonElement>('aiStart').disabled = Boolean(why);
   $<HTMLSelectElement>('quality').value = quality;
-  let pct: number | null = null;
-  if (mine.phase === 'loading' && mine.step === 'model' && mine.total)
-    pct = mine.loaded / mine.total;
-  if (mine.phase === 'live' && mine.duration) pct = mine.covered / mine.duration;
-  $('aiMeter').hidden = !running;
-  $('aiMeter').classList.toggle('indet', pct === null);
-  $('aiBar').style.width = pct === null ? '' : `${Math.round(Math.min(1, pct) * 100)}%`;
-  const text = aiText(mine) || why;
+  $('aiSteps').hidden = !running;
+  renderSteps($('aiSteps'), steps);
+  const text = running ? '' : aiText(mine) || why;
   $('aiText').hidden = !text;
   $('aiText').textContent = text;
   $('aiText').classList.toggle('bad', mine.phase === 'error');
 }
+
+/** Auto sync of the subtitle on screen, for a video whose sound can be read. */
+function renderSync(): void {
+  const s = currentAi;
+  $('syncRow').hidden = !loaded || Boolean(targetVideo()?.aiBlocked);
+  $('syncBtn').textContent = t(s.phase === 'syncing' ? 'ai.stop' : 'sync.auto');
+  $('syncSpin').hidden = s.phase !== 'syncing';
+  $('syncText').textContent = s.phase === 'syncing' ? t('ai.listening') : syncSaid(s);
+}
+
+const syncSaid = (s: AiStatus) => (s.phase === 'synced' ? aiText(s) : '');
+
+async function runSync(): Promise<void> {
+  if (!target || !loaded) return;
+  if (currentAi.phase === 'syncing') return stopAi();
+  const [res] = await run([target.frameId], (vid: number) => globalThis.__tsdbAi?.sync(vid), [
+    loaded.vid,
+  ]).catch(() => []);
+  renderAi(res?.result ?? { phase: 'synced', ok: false, message: 'ai.err' });
+  pollAi();
+}
+
+/**
+ * The bar on the video starts the same things as the popup, so it is given what they need:
+ * on the video the popup is for, and on no other.
+ */
+async function setUp(): Promise<void> {
+  if (!target) return;
+  const { frameId, vid } = target;
+  const others = frames.map((f) => f.frameId).filter((id) => id !== frameId);
+  if (others.length) await run(others, () => globalThis.__tsdb?.setup(null), []).catch(() => {});
+  await injectAi(frameId);
+  const setup: Setup = {
+    vid,
+    locale: locale(),
+    words: messages(),
+    languages: [lang],
+    quality,
+    spoken: $<HTMLSelectElement>('spoken').value,
+  };
+  await run([frameId], (s: Setup) => globalThis.__tsdb?.setup(s), [setup]);
+}
+
+const setUpQuietly = () =>
+  void setUp().catch((err) => console.warn('SubtitleDB: no bar on the video', err));
+
+const injectAi = (frameId: number) =>
+  chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['ai.js'] });
 
 /** Runs one of ai.ts's two jobs on the video. */
 async function runAi(find: boolean): Promise<void> {
@@ -1196,12 +1256,9 @@ async function runAi(find: boolean): Promise<void> {
   const tg = target;
   renderAi({ phase: 'loading', step: 'engine', loaded: 0, total: 0, quality, find });
   try {
-    await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [tg.frameId] },
-      files: ['ai.js'],
-    });
+    await injectAi(tg.frameId);
     const spoken = find ? '' : $<HTMLSelectElement>('spoken').value;
-    const req = { vid: tg.vid, spoken, languages: [lang], bar: barText(), rtl: isRtl() };
+    const req = { vid: tg.vid, spoken, languages: [lang] };
     const [res] = find
       ? await run([tg.frameId], (r: FindStart) => globalThis.__tsdbAi?.find(r) ?? null, [req])
       : await run([tg.frameId], (r: AiStart) => globalThis.__tsdbAi?.start(r) ?? null, [
@@ -1236,9 +1293,14 @@ function pollAi(): void {
     ).catch(() => []);
     if (!aiTimer) return;
     const s = res?.result ?? { phase: 'idle' as const };
-    if (/^(idle|error|complete|identified|unknown)$/.test(s.phase)) stopAiPoll();
-    if (s.phase === 'identified') await found(s.title);
-    else renderAi(s);
+    if (/^(idle|error|complete|identified|unknown|synced)$/.test(s.phase)) stopAiPoll();
+    if (s.phase === 'identified') return found(s.title);
+    if (s.phase === 'synced') {
+      await scan().catch(() => {});
+      loaded = frames.find((f) => f.loaded)?.loaded ?? null;
+      renderNow();
+    }
+    renderAi(s);
   }, 600);
 }
 
@@ -1462,6 +1524,7 @@ function wireStatic(): void {
     } else {
       lang = picked;
       void chrome.storage.sync.set({ [KEY_LANG]: lang });
+      setUpQuietly();
     }
     if (isResolvableForm()) void search();
   });
@@ -1587,6 +1650,7 @@ function wireStatic(): void {
   );
   $('quality').onchange = () => {
     quality = $<HTMLSelectElement>('quality').value as AiStart['quality'];
+    setUpQuietly();
   };
   const spoken = $<HTMLSelectElement>('spoken');
   spoken.replaceChildren(
@@ -1598,8 +1662,9 @@ function wireStatic(): void {
   $('aiStart').onclick = () => void runAi(false);
   $('aiStop').onclick = () => void stopAi();
   $('findBtn').onclick = () => void runAi(true);
-  $('findIcon').onclick = () => void runAi(true);
   $('findStop').onclick = () => void stopAi();
+  $('syncBtn').onclick = () => void runSync();
+  spoken.onchange = setUpQuietly;
 
   for (const [id, into] of [
     ['file', 'first'],
@@ -1614,17 +1679,5 @@ function wireStatic(): void {
 }
 
 // ------------------------------------------------------------------ formatting
-
-function clock(s: number): string {
-  const total = Math.max(0, Math.round(s));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const sec = String(total % 60).padStart(2, '0');
-  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
-}
-
-function mb(bytes: number): string {
-  return `${num(Math.round(bytes / 1_000_000))} MB`;
-}
 
 main().catch((err) => notice(t('notice.error.title'), String((err as Error)?.message ?? err)));

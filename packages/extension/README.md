@@ -11,9 +11,13 @@ posters; a show then offers its seasons and episodes. Each file gets a match sco
 name or the site's release tag. Pick a file and it is drawn over the video, in
 fullscreen too. A file from the computer works the same way.
 
-A bar at the top of the video, shown while the mouse moves over it, syncs the lines in
-half-second steps, resizes them, and hides or removes them without opening the popup. It
-fades 2.5 s after the mouse stops and 0.6 s after it leaves the video. The style page has
+A bar at the top of the video, shown while the mouse moves over it, does the same without the
+popup, once that was opened on the page: nothing runs on a page before. Without a subtitle it
+offers "Auto identify video" and "AI transcription", and tells how far either is. With one it
+moves the lines in half-second steps, puts them in time ("Auto sync"), resizes them, and hides
+or removes them. It fades 2.5 s after the mouse stops and 0.6 s after it leaves the video. Its
+cross closes it for that video, for as long as the tab is open; Settings turns it off for all,
+and turned on again it is back everywhere. The style page has
 presets, font, weight, size, text and background colour, text edge, background opacity
 and height; they apply on every site. Settings has the theme (dark by default, light, or
 following the system), the interface language, hearing-impaired text (shown or removed)
@@ -44,7 +48,7 @@ A subtitle belongs to the video it was picked for. When the page puts an ad or t
 video in the same player, nothing is drawn. The film is known again after the ad by its
 length, on the same page address. A file picked while an ad plays is for the film after it.
 
-"Find by sound" names a film the page does not: SubBot's small model (44 MB, downloaded
+"Auto identify video" names a film the page does not: SubBot's small model (44 MB, downloaded
 once) writes down what is said on the device, and `/v1/subbot/identify` tells which of our
 files begins like that. Only the written lines are sent, never the sound. The file is then
 put on the video, in time, in the viewer's language when there is one. The corpus is
@@ -54,9 +58,17 @@ where it was after. An episode is taken only once its later lines fit too, as a 
 episodes open alike. A protected video (Netflix and most paid services) cannot be heard,
 and Firefox can only read files.
 
-AI subtitles run SubBot, the same code as the site and the CDN loader, inside the
-extension. They need a video served as a file over http(s). A site that feeds the video
-itself (a `blob:` address) has no file to read ahead in, so they are not offered there.
+While it runs, the popup lists the steps: the model and its download, how far it has listened,
+the words so far with the last line, and the lookups.
+
+"Auto sync" puts the subtitle on screen in time with the sound, with the engine of the CDN
+loader: [auto sync](../autosync/README.md) hears where somebody speaks in a few short
+stretches, without the speech model. It needs a video served as a file, as below. A file that
+cannot be placed surely stays as it is.
+
+"AI transcription" runs SubBot, the same code as the site and the CDN loader, inside the
+extension. It needs a video served as a file over http(s). A site that feeds the video
+itself (a `blob:` address) has no file to read ahead in, so it is not offered there.
 
 ## Install
 

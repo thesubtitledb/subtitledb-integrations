@@ -1,7 +1,7 @@
 import type { AsrWorker } from '@subtitledb/subbot';
 import { RATE } from '@subtitledb/subbot/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { findBySound } from '../src/find.js';
+import { findBySound, type Progress } from '../src/find.js';
 import type { Sound } from '../src/sound.js';
 
 /** One line every five seconds, of ten words nobody else says. */
@@ -83,7 +83,7 @@ const options = (over = {}) => ({
   spoken: '',
   languages: ['en'],
   signal: new AbortController().signal,
-  onHeard: () => {},
+  onProgress: () => {},
   ...over,
 });
 
@@ -115,6 +115,20 @@ describe('findBySound', () => {
     expect(await findBySound(film(600), asr, options())).toBeNull();
   });
 
+  it('tells what it is doing on the way', async () => {
+    api({ after: 1, episode: 3 });
+    const told: Progress[] = [];
+    await findBySound(film(600), asr, options({ onProgress: (p: Progress) => told.push(p) }));
+    const doing = told.map((p) => p.doing);
+    expect(doing.indexOf('hear')).toBeLessThan(doing.indexOf('ask'));
+    expect(doing.indexOf('ask')).toBeLessThan(doing.indexOf('check'));
+    const last = told.at(-1) as Progress;
+    expect(last).toMatchObject({ asked: 2, tries: 4, language: 'en' });
+    expect(last.words).toBeGreaterThan(60);
+    expect(last.line).toMatch(/^wax\d+ /);
+    expect(last.heard).toBeGreaterThan(30);
+  });
+
   it('asks with what there is at the end of a short video', async () => {
     const calls = api({});
     expect(await findBySound(film(14), asr, options())).not.toBeNull();
@@ -124,9 +138,8 @@ describe('findBySound', () => {
   it('stops when told to', async () => {
     api({});
     const ac = new AbortController();
-    const heard = () => ac.abort();
     await expect(
-      findBySound(film(600), asr, options({ signal: ac.signal, onHeard: heard })),
+      findBySound(film(600), asr, options({ signal: ac.signal, onProgress: () => ac.abort() })),
     ).rejects.toThrow();
   });
 });

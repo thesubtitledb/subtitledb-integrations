@@ -19,13 +19,21 @@ import {
   wordCount,
 } from '@subtitledb/subbot/server';
 import { CLIENT } from './api.js';
+import type { Written } from './shared.js';
 import type { Sound } from './sound.js';
 
 /** The most of a film that is listened to, in seconds. */
-const OPENING = 600;
+export const OPENING = 600;
 /** The least words there is a point in asking with, at the end of a short video. */
 const FEW = 12;
 const WORDS = [...IDENTIFY_WORDS, 240];
+
+export interface Progress extends Written {
+  heard: number;
+  asked: number;
+  tries: number;
+  doing: 'hear' | 'ask' | 'check';
+}
 
 export interface FindOptions {
   /** Corpus code of what is spoken, or '' to hear it. */
@@ -33,13 +41,13 @@ export interface FindOptions {
   /** The viewer's languages, best first. */
   languages: string[];
   signal: AbortSignal;
-  onHeard(seconds: number): void;
+  onProgress(p: Progress): void;
 }
 
 export async function findBySound(
   sound: Sound,
   asr: Pick<AsrWorker, 'listen' | 'transcribe'>,
-  { spoken, languages, signal, onHeard }: FindOptions,
+  { spoken, languages, signal, onProgress }: FindOptions,
 ): Promise<IdentifiedText | null> {
   const client = createClient({ client: CLIENT });
   const cues: Cue[] = [];
@@ -48,16 +56,31 @@ export async function findBySound(
   let lang = spoken;
   let questions = 0;
   let likely: { got: IdentifiedText; asked: SpeechCue[] } | null = null;
+  let to = 0;
+
+  const language = () => lang || [...tongues].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  const tell = (doing: Progress['doing']) =>
+    onProgress({
+      heard: to,
+      words: wordCount(cues),
+      line: cues.at(-1)?.text ?? '',
+      language: language(),
+      asked: questions,
+      tries: WORDS.length,
+      doing,
+    });
 
   /** The film, once it is sure. A show's episodes open alike: those have to go on alike too. */
   const known = async (need: number | undefined): Promise<IdentifiedText | null> => {
-    const said = lang || [...tongues].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const said = language();
     if (!likely && said && need !== undefined && wordCount(cues) >= need) {
       questions++;
+      tell('ask');
       const asked = toAsk(cues);
       const deps = { client, languages, signal, budget: () => true };
       const got = await identifySpeech(deps, said, asked);
       if (got && !wrong.has(keyOf(got))) likely = { got, asked };
+      tell(likely ? 'check' : 'hear');
     }
     if (!likely) return null;
     const { got, asked } = likely;
@@ -95,7 +118,8 @@ export async function findBySound(
         if (n > 1) lang = r.lang;
       }
     }
-    onHeard(at);
+    to = at;
+    tell(likely ? 'check' : 'hear');
     if (!likely && questions >= WORDS.length) return null;
     const got = await known(WORDS[questions]);
     signal.throwIfAborted();

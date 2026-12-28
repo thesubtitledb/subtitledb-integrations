@@ -11,14 +11,17 @@
  * - The page cannot use those workers. Each spawn carries a token handed to the frame
  *   through the extension's own messaging, which page scripts have no access to.
  */
+import { runSync } from '@subtitledb/autosync';
 import {
   CONVERTIBLE,
+  type Cue,
   createClient,
   createSession,
   type IdentifiedText,
   localeLanguages,
   parseVtt,
   type SubtitleSession,
+  serialize,
   syntheticCandidate,
   type TranscribeQuality,
 } from '@subtitledb/core';
@@ -32,20 +35,23 @@ import {
   type SubbotState,
   type WorkerLike,
 } from '@subtitledb/subbot';
+import { wordCount } from '@subtitledb/subbot/server';
 import { unreadable } from './ai-check.js';
 // Plain fetch here: these requests leave from the page, where a User-Agent header would
 // cost a CORS preflight. The client name still says who made them.
 import { CLIENT } from './api.js';
 import { canCapture } from './capture.js';
 import { sortCues } from './cues.js';
-import { findBySound } from './find.js';
-import type { AiStart, AiStatus, BarWords, FindStart, FoundTitle } from './shared.js';
+import { findBySound, OPENING } from './find.js';
+import type { AiStart, AiStatus, FindStart, FoundTitle, Written } from './shared.js';
 import { fromFile, fromPlayer, type Sound } from './sound.js';
 
 export interface AiApi {
   start(req: AiStart): AiStatus;
   /** Names the film by its first lines and puts its subtitle on. */
   find(req: FindStart): AiStatus;
+  /** Puts the subtitle on screen in time with the sound. */
+  sync(vid: number): AiStatus;
   stop(): void;
   status(): AiStatus;
 }
@@ -61,7 +67,7 @@ const CACHE = 'tsdb-subbot';
 const NEAR_START = 30;
 
 function create(): AiApi {
-  let finding: { stop(): void; video: HTMLVideoElement | null } | null = null;
+  let job: { stop(): void; video: HTMLVideoElement | null } | null = null;
   let session: SubtitleSession | null = null;
   let status: AiStatus = { phase: 'idle' };
   let run = 0;
@@ -74,8 +80,8 @@ function create(): AiApi {
     run++;
     session?.dispose();
     session = null;
-    finding?.stop();
-    finding = null;
+    job?.stop();
+    job = null;
     for (const t of Array.from(document.querySelectorAll('video'))) {
       for (const track of Array.from(t.textTracks)) {
         if (track.label.startsWith(LABEL)) track.mode = 'disabled';
@@ -117,7 +123,15 @@ function create(): AiApi {
         sound?.close();
       },
     };
-    finding = mineNow;
+    job = mineNow;
+    // The model is in, but the file may still be opening.
+    asr.ready.then(
+      () => {
+        if (status.phase === 'loading')
+          live({ phase: 'loading', step: 'audio', loaded: 0, total: 0, quality: 'fast' });
+      },
+      () => {},
+    );
     try {
       const file = unreadable(video)
         ? null
@@ -140,12 +154,12 @@ function create(): AiApi {
         sound = fromPlayer(video);
         if (video.paused) await video.play().catch(() => {});
       }
-      live({ phase: 'hearing', heard: 0 });
+      const limit = Math.min(OPENING, video.duration || OPENING);
       const got = await findBySound(sound as Sound, asr, {
         spoken: req.spoken,
         languages: req.languages,
         signal: ac.signal,
-        onHeard: (heard) => live({ phase: 'hearing', heard }),
+        onProgress: (p) => live({ phase: 'hearing', ...p, limit, heard: Math.min(p.heard, limit) }),
       });
       if (mine !== run) return;
       if (got) await putOn(got, req, mine, true);
@@ -163,7 +177,7 @@ function create(): AiApi {
   /** Puts the subtitle of a film that was recognised on the video, as if it was picked. */
   const putOn = async (
     { text, identified: i }: IdentifiedText,
-    req: { vid: number } & BarWords,
+    req: { vid: number },
     mine: number,
     byFind: boolean,
   ) => {
@@ -191,13 +205,63 @@ function create(): AiApi {
       language: i.lang,
       id: i.sub_id,
       hint: title.hint,
-      bar: req.bar,
-      rtl: req.rtl,
     });
     set({ phase: 'identified', title, find: byFind });
   };
 
+  const sync = async (video: HTMLVideoElement, cues: Cue[]) => {
+    const mine = ++run;
+    const ac = new AbortController();
+    job = { video: null, stop: () => ac.abort() };
+    set({ phase: 'syncing' });
+    let early = false;
+    const put = (text: string) => {
+      if (mine === run) globalThis.__tsdb?.retime(sortCues(parseVtt(text)));
+    };
+    try {
+      const r = await runSync(
+        {
+          media: video,
+          text: serialize(cues),
+          format: 'vtt',
+          config: {},
+          signal: ac.signal,
+          early(text) {
+            early = true;
+            put(text);
+          },
+        },
+        { workerUrl: '', wasmUrl: chrome.runtime.getURL('subbot.wasm'), spawn: bridge() },
+      );
+      if (mine !== run) return;
+      const ok = r.status === 'moved' || r.status === 'on-time';
+      if (ok || early) put(r.text);
+      set({
+        phase: 'synced',
+        ok,
+        message:
+          r.status === 'moved'
+            ? 'sync.moved'
+            : ok
+              ? 'sync.already'
+              : r.status === 'failed'
+                ? explain(r.error)
+                : 'sync.unsure',
+      });
+    } catch (err) {
+      // Stopped, or it could not be started at all.
+      if (mine === run) set({ phase: 'synced', ok: false, message: explain(err) });
+    }
+  };
+
   return {
+    sync(vid) {
+      stop();
+      const video = globalThis.__tsdb?.element(vid);
+      const cues = globalThis.__tsdb?.cues(vid);
+      if (video && cues?.length) void sync(video, cues);
+      return status;
+    },
     find(req) {
       stop();
       const video = globalThis.__tsdb?.element(req.vid);
@@ -238,6 +302,8 @@ function create(): AiApi {
           when: 'always',
           quality: req.quality as TranscribeQuality,
           language: req.spoken || 'auto',
+          // The bar on the video says the same.
+          status: !globalThis.__tsdb?.barFor(req.vid),
           onState: (s: SubbotState) => live(fromState(s, req.quality)),
         },
         transcriber: (t) =>
@@ -266,15 +332,31 @@ function create(): AiApi {
       return status;
     },
     stop,
-    status: () =>
-      status.phase === 'hearing' && finding?.video?.paused
-        ? { phase: 'paused', find: true }
-        : { ...status },
+    status() {
+      if (status.phase === 'live') return { ...status, ...written() };
+      const video = job?.video;
+      if (status.phase !== 'hearing' || !video) return { ...status };
+      // Heard as it plays: as far as it has played.
+      const heard = Math.min(status.limit, Math.max(status.heard, video.currentTime));
+      return { ...status, heard, paused: video.paused };
+    },
   };
 }
 
 /** The label SubBot's track carries, as its renderer names it. */
 const LABEL = 'AI subtitles';
+
+/** What SubBot has put on its track so far. */
+function written(): Pick<Written, 'words' | 'line'> {
+  for (const v of Array.from(document.querySelectorAll('video'))) {
+    const track = Array.from(v.textTracks).find(
+      (x) => x.label.startsWith(LABEL) && x.mode !== 'disabled',
+    );
+    const cues = Array.from(track?.cues ?? [], (c) => ({ text: (c as VTTCue).text }));
+    if (cues.length) return { words: wordCount(cues), line: cues.at(-1)?.text ?? '' };
+  }
+  return { words: 0, line: '' };
+}
 
 function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
   switch (s.state) {
@@ -285,7 +367,14 @@ function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
     case 'listening':
       return { phase: 'listening' };
     case 'live':
-      return { phase: 'live', covered: s.covered, duration: s.duration, language: s.language };
+      return {
+        phase: 'live',
+        covered: s.covered,
+        duration: s.duration,
+        language: s.language,
+        words: 0,
+        line: '',
+      };
     case 'paused':
       return { phase: 'paused' };
     case 'complete':

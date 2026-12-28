@@ -1,0 +1,70 @@
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { useMessages } from '../src/i18n.js';
+import type { AiStatus } from '../src/shared.js';
+import { lineFor, stepsFor } from '../src/steps.js';
+
+beforeAll(() =>
+  useMessages(
+    'en',
+    JSON.parse(readFileSync(new URL('../static/locales/en.json', import.meta.url), 'utf8')),
+  ),
+);
+
+const hearing: AiStatus = {
+  phase: 'hearing',
+  find: true,
+  heard: 65,
+  limit: 600,
+  asked: 1,
+  tries: 4,
+  doing: 'hear',
+  words: 48,
+  line: 'Said last',
+  language: 'en',
+};
+
+describe('what is shown of a run', () => {
+  it('the download, how far it is, and what comes after it', () => {
+    const s: AiStatus = {
+      phase: 'loading',
+      step: 'model',
+      loaded: 11e6,
+      total: 44e6,
+      quality: 'fast',
+      find: true,
+    };
+    expect(stepsFor(s)).toEqual([
+      { state: 'now', label: 'AI model', more: 'Downloading 11 MB of 44 MB', part: 0.25 },
+      { state: 'wait', label: 'Listening' },
+      { state: 'wait', label: 'Searching SubtitleDB' },
+    ]);
+    expect(lineFor(s)).toEqual({ text: 'AI model', more: 'Downloading 11 MB of 44 MB' });
+  });
+
+  it('how far it has listened, the words, the last line and the lookups', () => {
+    expect(stepsFor(hearing)).toEqual([
+      { state: 'done', label: 'AI model' },
+      {
+        state: 'now',
+        label: 'Listening',
+        value: '1:05 / 10:00',
+        part: 65 / 600,
+        more: 'English · Words: 48',
+        line: 'Said last',
+      },
+      { state: 'wait', label: 'Searching SubtitleDB', value: '1 / 4' },
+    ]);
+    expect(lineFor(hearing)).toEqual({ text: 'Listening 1:05 / 10:00', more: 'Said last' });
+    expect(lineFor({ ...hearing, doing: 'check' }).more).toBe('Checking the match');
+  });
+
+  it('that a paused video has to play', () => {
+    expect(lineFor({ ...hearing, paused: true }).text).toBe('Listening Press play first');
+  });
+
+  it('nothing once it is over', () => {
+    for (const phase of ['idle', 'complete', 'unknown'] as const)
+      expect(stepsFor({ phase })).toEqual([]);
+  });
+});
