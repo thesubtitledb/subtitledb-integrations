@@ -53,11 +53,12 @@ const CSS = `
 .bar button[aria-pressed=true]{color:rgba(235,235,245,.45)}
 .bar .part{display:flex;align-items:center;gap:2px;min-width:0}
 .bar .text{gap:6px;min-width:0;flex:0 1 auto}
-.bar .text span,.bar .say b,.bar .say small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .text span,.bar .say b,.bar .say small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  line-height:1.35}
 .bar .ai{color:#64b5ff}
-.bar .say{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:44ch;padding:3px 6px}
+.bar .say{display:flex;flex-direction:column;min-width:0;max-width:44ch;padding:0 6px}
 .bar .say b{font-weight:500}
-.bar .say small{font-size:11px;line-height:1.2;color:rgba(235,235,245,.6)}
+.bar .say small{font-size:11px;color:rgba(235,235,245,.6)}
 .bar .msg{padding:0 8px;color:rgba(235,235,245,.6)}
 .bar .spin{flex:none;width:14px;height:14px;margin-inline-start:8px;box-sizing:border-box;border-radius:50%;
   border:2px solid rgba(255,255,255,.25);border-top-color:#64b5ff;animation:spin .8s linear infinite}
