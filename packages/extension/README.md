@@ -53,8 +53,9 @@ once) writes down what is said on the device, and `/v1/subbot/identify` tells wh
 files begins like that. Only the written lines are sent, never the sound. The file is then
 put on the video, in time, in the viewer's language when there is one. The corpus is
 indexed by how films begin, so it listens from the start, for ten minutes at most: a
-video served as a file is read ahead, and any other is played from the start and put back
-where it was after. An episode is taken only once its later lines fit too, as a show's
+video served as a file is read ahead, and any other is played from the start, muted and at
+four times the speed, and put back as it was after. An opening without words is skipped over
+while the model is still on its way. An episode is taken only once its later lines fit too, as a show's
 episodes open alike. A protected video (Netflix and most paid services) cannot be heard,
 and Firefox can only read files.
 

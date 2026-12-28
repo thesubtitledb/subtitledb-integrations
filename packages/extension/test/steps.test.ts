@@ -59,6 +59,12 @@ describe('what is shown of a run', () => {
     expect(lineFor({ ...hearing, doing: 'check' }).more).toBe('Checking the match');
   });
 
+  it('the download while the opening is heard already', () => {
+    const s: AiStatus = { ...hearing, words: 0, line: '', model: { loaded: 11e6, total: 44e6 } };
+    expect(stepsFor(s).map((x) => x.state)).toEqual(['now', 'now', 'wait']);
+    expect(lineFor(s)).toEqual({ text: 'AI model', more: 'Downloading 11 MB of 44 MB' });
+  });
+
   it('that a paused video has to play', () => {
     expect(lineFor({ ...hearing, paused: true }).text).toBe('Listening Press play first');
   });

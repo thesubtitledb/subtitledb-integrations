@@ -76,6 +76,8 @@ type AiPhase =
       tries: number;
       /** `check`: a match was found, and its later lines are being compared. */
       doing: 'hear' | 'ask' | 'check';
+      /** The model is still on its way: bytes in, of how many. */
+      model?: { loaded: number; total: number } | null;
       paused?: boolean;
     } & Written)
   /** The subtitle on screen is being put in time with the sound, and how that ended. */

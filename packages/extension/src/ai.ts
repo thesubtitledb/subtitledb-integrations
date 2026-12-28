@@ -63,6 +63,11 @@ declare global {
 if (!globalThis.__tsdbAi) globalThis.__tsdbAi = create();
 
 const CACHE = 'tsdb-subbot';
+/**
+ * How fast a player is listened to. Its sound is not kept at its pitch, so nothing of it is
+ * lost up to 6 kHz: see fromPlayer(). Chrome plays no sound at more than this.
+ */
+const SKIM = 4;
 /** Further in than this, a player is sent back to the start to be listened to. */
 const NEAR_START = 30;
 
@@ -98,10 +103,10 @@ function create(): AiApi {
     const model = MODELS.fast.live;
     const total = MODEL_BYTES[model] ?? 0;
     live({ phase: 'loading', step: 'engine', loaded: 0, total, quality: 'fast' });
+    let coming: { loaded: number; total: number } | null = { loaded: 0, total };
     const ac = new AbortController();
     let sound: Sound | null = null;
-    let back: number | null = null;
-    let speed = 1;
+    let putBack = () => {};
     const asr = new AsrWorker(
       bridge(),
       {
@@ -110,8 +115,11 @@ function create(): AiApi {
         cacheName: CACHE,
       },
       (what, loaded, all) => {
-        if (what === 'model')
-          live({ phase: 'loading', step: 'model', loaded, total: all || total, quality: 'fast' });
+        // It is still being stored once it is in.
+        if (what !== 'model' || !coming) return;
+        coming = { loaded, total: all || total };
+        if (status.phase === 'hearing') live({ ...status, model: coming });
+        else live({ phase: 'loading', step: 'model', ...coming, quality: 'fast' });
       },
       () => {},
     );
@@ -127,7 +135,9 @@ function create(): AiApi {
     // The model is in, but the file may still be opening.
     asr.ready.then(
       () => {
-        if (status.phase === 'loading')
+        coming = null;
+        if (status.phase === 'hearing') live({ ...status, model: null });
+        else if (status.phase === 'loading')
           live({ phase: 'loading', step: 'audio', loaded: 0, total: 0, quality: 'fast' });
       },
       () => {},
@@ -140,17 +150,10 @@ function create(): AiApi {
             throw err;
           });
       sound = file;
-      await asr.ready;
       ac.signal.throwIfAborted();
       if (!file) {
         mineNow.video = video;
-        if (video.currentTime > NEAR_START) {
-          back = video.currentTime;
-          video.currentTime = 0;
-        }
-        // Sound that is sped up neither reads well nor keeps the video's time.
-        speed = video.playbackRate;
-        video.playbackRate = 1;
+        putBack = skim(video);
         sound = fromPlayer(video);
         if (video.paused) await video.play().catch(() => {});
       }
@@ -159,7 +162,8 @@ function create(): AiApi {
         spoken: req.spoken,
         languages: req.languages,
         signal: ac.signal,
-        onProgress: (p) => live({ phase: 'hearing', ...p, limit, heard: Math.min(p.heard, limit) }),
+        onProgress: (p) =>
+          live({ phase: 'hearing', ...p, limit, model: coming, heard: Math.min(p.heard, limit) }),
       });
       if (mine !== run) return;
       if (got) await putOn(got, req, mine, true);
@@ -168,9 +172,7 @@ function create(): AiApi {
       live({ phase: 'error', message: explain(err) });
     } finally {
       mineNow.stop();
-      // Unless the viewer has moved on by then.
-      if (back !== null && video.currentTime < back) video.currentTime = back;
-      if (speed !== 1) video.playbackRate = speed;
+      putBack();
     }
   };
 
@@ -345,6 +347,24 @@ function create(): AiApi {
 
 /** The label SubBot's track carries, as its renderer names it. */
 const LABEL = 'AI subtitles';
+
+/** Plays a video from its start, fast and unheard. What it returns puts it back as it was. */
+function skim(video: HTMLVideoElement): () => void {
+  const { currentTime: at, playbackRate, preservesPitch, muted, paused } = video;
+  if (at > NEAR_START) video.currentTime = 0;
+  video.preservesPitch = false;
+  video.muted = true;
+  video.playbackRate = SKIM;
+  return () => {
+    const { ended } = video;
+    video.playbackRate = playbackRate;
+    video.preservesPitch = preservesPitch;
+    video.muted = muted;
+    // Unless the viewer has moved on by then. One that had just begun begins again.
+    if (video.currentTime < (at > NEAR_START ? at : OPENING)) video.currentTime = at;
+    if (ended && !paused) void video.play().catch(() => {});
+  };
+}
 
 /** What SubBot has put on its track so far. */
 function written(): Pick<Written, 'words' | 'line'> {

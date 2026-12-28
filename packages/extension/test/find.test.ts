@@ -22,7 +22,9 @@ function film(seconds: number): Sound & { reads: number } {
   };
 }
 
-const asr: Pick<AsrWorker, 'listen' | 'transcribe'> = {
+const asr: Pick<AsrWorker, 'listen' | 'transcribe' | 'ears' | 'ready'> = {
+  ears: Promise.resolve(),
+  ready: Promise.resolve(),
   listen: async (pcm, t0) => {
     const spans: Array<[number, number]> = [];
     for (let t = Math.ceil(t0 / 5) * 5; t < t0 + pcm.length / RATE; t += 5)
@@ -133,6 +135,25 @@ describe('findBySound', () => {
     const calls = api({});
     expect(await findBySound(film(14), asr, options())).not.toBeNull();
     expect(calls.asked).toBe(1);
+  });
+
+  it('hears an opening without words while the model is on its way', async () => {
+    api({});
+    let ready = () => {};
+    const slow = {
+      ...asr,
+      listen: async (pcm: Int16Array, t0: number) => (t0 < 60 ? [] : asr.listen(pcm, t0)),
+      ready: new Promise<void>((ok) => {
+        ready = ok;
+      }),
+    };
+    const told: number[] = [];
+    const onProgress = (p: Progress) => {
+      told.push(p.heard);
+      if (p.heard >= 60) ready();
+    };
+    expect(await findBySound(film(600), slow, options({ onProgress }))).not.toBeNull();
+    expect(told[0]).toBeLessThan(20);
   });
 
   it('stops when told to', async () => {

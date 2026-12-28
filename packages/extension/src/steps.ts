@@ -30,18 +30,18 @@ export function stepsFor(s: AiStatus): Step[] {
   const search: Step = { state: 'wait', label: t('step.search') };
   const last = s.find ? [search] : [];
 
+  const coming = (loaded: number, total: number) =>
+    total && loaded < total
+      ? model('now', { more: t('ai.model', mb(loaded), mb(total)), part: loaded / total })
+      : model('now', { value: t('ai.engine') });
+
   switch (s.phase) {
     case 'loading':
       if (s.step === 'audio')
         // Naming a film says so once the model is in; SubBot opens the sound beside it.
         return [model(s.find ? 'done' : 'now'), listen('now', { value: t('ai.engine') }), ...last];
       return [
-        s.step === 'model' && s.total && s.loaded < s.total
-          ? model('now', {
-              more: t('ai.model', mb(s.loaded), mb(s.total)),
-              part: s.loaded / s.total,
-            })
-          : model('now', { value: t('ai.engine') }),
+        s.step === 'model' ? coming(s.loaded, s.total) : model('now', { value: t('ai.engine') }),
         listen('wait'),
         ...last,
       ];
@@ -53,7 +53,7 @@ export function stepsFor(s: AiStatus): Step[] {
       return [model('done'), listen('now', heard(s, s.covered, s.duration))];
     case 'hearing':
       return [
-        model('done'),
+        s.model ? coming(s.model.loaded, s.model.total) : model('done'),
         listen('now', {
           ...heard(s, s.heard, s.limit),
           ...(s.paused ? { state: 'wait', value: t('ai.why.notStarted') } : {}),
@@ -78,7 +78,8 @@ export function lineFor(s: AiStatus): { text: string; more: string } {
   const also = steps.find((x) => x !== at && x.state === 'now');
   return {
     text: [at?.label, at?.value].filter(Boolean).join(' '),
-    more: also?.label ?? at?.line ?? at?.more ?? '',
+    more:
+      (at?.part === undefined || at.value ? also?.label : at.more) ?? at?.line ?? at?.more ?? '',
   };
 }
 

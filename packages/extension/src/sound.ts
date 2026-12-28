@@ -45,7 +45,8 @@ const JUMP = 0.5;
 
 /**
  * As it plays. A track processor rather than an AudioContext, which a page nobody has
- * clicked in may not run. Muting the video changes nothing here.
+ * clicked in may not run. Muting the video changes nothing here. A video that plays faster
+ * without its pitch kept gives the same sound in fewer samples: the rate is lower by as much.
  */
 export function fromPlayer(video: HTMLVideoElement): Sound {
   const Reader = processor();
@@ -80,11 +81,13 @@ export function fromPlayer(video: HTMLVideoElement): Sound {
         for (let i = 0; i < n; i++)
           mono[i] = (mono[i] as number) + (plane[i] as number) / f.numberOfChannels;
       }
-      rate = f.sampleRate;
+      const speed = video.playbackRate || 1;
+      const real = f.sampleRate / speed;
       f.close();
       if (video.paused || video.seeking) continue;
-      const now = video.currentTime - n / rate;
-      if (!have || Math.abs(now - (from + have / rate)) > JUMP) {
+      const now = video.currentTime - n / real;
+      if (!have || real !== rate || Math.abs(now - (from + have / rate)) > JUMP * speed) {
+        rate = real;
         parts = [];
         have = 0;
         from = Math.max(0, now);

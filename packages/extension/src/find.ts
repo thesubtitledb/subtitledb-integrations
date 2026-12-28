@@ -46,7 +46,7 @@ export interface FindOptions {
 
 export async function findBySound(
   sound: Sound,
-  asr: Pick<AsrWorker, 'listen' | 'transcribe'>,
+  asr: Pick<AsrWorker, 'listen' | 'transcribe' | 'ears' | 'ready'>,
   { spoken, languages, signal, onProgress }: FindOptions,
 ): Promise<IdentifiedText | null> {
   const client = createClient({ client: CLIENT });
@@ -93,16 +93,25 @@ export async function findBySound(
     return right ? got : null;
   };
 
+  // The next stretch is fetched while this one is written down.
+  let next = sound.read(0, LIVE.size);
   for (let at = 0; at < OPENING; ) {
-    const heard = await sound.read(at, LIVE.size);
+    const heard = await next;
     signal.throwIfAborted();
     if (!heard) break;
     const end = heard.at + heard.pcm.length / RATE;
+    // An opening without words is over before the model is in.
+    await asr.ears;
     const spans = await asr.listen(heard.pcm, heard.at);
     const w = cutWindow(heard.pcm, heard.at, end, spans, { last: heard.last });
     // Never the same stretch twice.
     at = Math.max(w.t1, heard.at + 1);
+    next = heard.last || at >= OPENING ? Promise.resolve(null) : sound.read(at, LIVE.size);
+    next.catch(() => {});
     if (w.heard) {
+      to = w.heard.at;
+      tell(likely ? 'check' : 'hear');
+      await asr.ready;
       const r = await asr.transcribe(
         w.heard.pcm,
         w.heard.at,
