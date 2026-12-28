@@ -50,6 +50,10 @@ through its own player (YouTube, Netflix and most paid services) cannot be read.
 
 ## Install
 
+- Chrome, Edge, Brave: from the
+  [Chrome Web Store](https://chromewebstore.google.com/detail/ankammblafmhonfkldccpmdpamgfnmcd).
+  Each release reaches the store by itself, after Google reviews it.
+
 From a release (`extension-v*` on the releases page):
 
 - Chrome: unzip `subtitledb-chrome-<v>.zip`, open `chrome://extensions`, turn on
