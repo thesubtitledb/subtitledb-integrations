@@ -81,8 +81,10 @@ export function fromPlayer(video: HTMLVideoElement, speed = WORDS): Sound {
   let going = false;
   /** Where it came to, until sound comes from there. */
   let sent: number | null = null;
-  /** How far what is heard is before the time the player gives, lately, in seconds at 1x. */
-  let leads: number[] = [];
+  /** How far what is heard is before the time the player gives, in seconds at 1x. */
+  let lead = 0;
+  /** Silent pieces, until it is known whether they are the film's. */
+  let held: Float32Array[] = [];
   let over = false;
   let wake = () => {};
   const stop = () => {
@@ -118,15 +120,25 @@ export function fromPlayer(video: HTMLVideoElement, speed = WORDS): Sound {
         // is behind what is heard by a tenth of a second or so, times the speed.
         from = sent !== null && Math.abs(now - sent) < JUMP * fast ? sent : Math.max(0, now);
         sent = null;
-        leads = [];
+        held = [];
       }
       // A player that has to wait for more of the film gives out silence, which is no part of it.
-      const lead = (from + have / rate - now) / fast;
-      if (mono.every((x) => x === 0)) {
-        if (leads.length && lead > middle(leads) + SLIVER) continue;
-      } else leads = [...leads.slice(-24), lead];
-      parts.push(mono);
-      have += n;
+      if (have && mono.every((x) => x === 0)) {
+        if (video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) continue;
+        held.push(mono);
+        if (held.length < SILENT) continue;
+      } else {
+        held.push(mono);
+        const silent = held.reduce((k, p) => k + p.length, -n);
+        const ahead = (from + (have + silent) / rate - now) / fast;
+        if (ahead < lead - CAUGHT_UP) held = [mono];
+      }
+      for (const p of held) {
+        parts.push(p);
+        have += p.length;
+      }
+      held = [];
+      lead = (from + (have - n) / rate - now) / fast;
       wake();
     }
   })().catch(stop);
@@ -200,10 +212,10 @@ export function fromPlayer(video: HTMLVideoElement, speed = WORDS): Sound {
   };
 }
 
-/** Silence that puts the count of samples ahead by this much, in seconds at 1x, was put in. */
-const SLIVER = 0.01;
-
-const middle = (l: number[]) => [...l].sort((a, b) => a - b)[l.length >> 1] as number;
+/** After a stall the player's time catches up with the sound by more than this, in seconds. */
+const CAUGHT_UP = 0.015;
+/** So many silent pieces in a row are the film's own. */
+const SILENT = 10;
 
 /** Where a player gives the centre of surround sound, which has the voices. */
 const CENTRE = 2;
