@@ -174,11 +174,14 @@ try {
     await until('the line moved off 0:00', async () => (await showing()) === '');
   });
 
-  await step('remove takes it off the page', async () => {
+  await step('remove takes it off the video, and leaves the bar', async () => {
+    await run(`document.querySelector('[data-shift="-1000"]').click();`);
+    await until('the line back', async () => (await showing()) === 'Hello from a file');
     await run(`document.getElementById('nowRemove').click();`);
     await until('the panel gone', () => run(`return document.getElementById('now').hidden;`));
+    await until('the line gone', async () => (await showing()) === '');
     await wd('POST', '/session/:s/window', { handle: pageHandle });
-    await until('the overlay gone', () => run(`return !document.querySelector('tsdb-subtitles');`));
+    await until('the bar', () => run(`return Boolean(document.querySelector('tsdb-subtitles'));`));
   });
 } catch (e) {
   failed = true;
