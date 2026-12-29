@@ -86,9 +86,9 @@ const STREAMS = `${FILMS},hls,dash,webvtt,live_flv,rtsp,rtp`;
 const input = (source: string): string[] => {
   const local = source.startsWith('file:');
   const name = local ? source : source.replace(/[?#].*/s, '');
-  if (/\.ffconcat$/i.test(name)) return ['-i', source];
   const stream = !local || /\.(m3u8?|mpd)$/i.test(name);
-  return ['-format_whitelist', stream ? STREAMS : FILMS, '-i', source];
+  const formats = /\.ffconcat$/i.test(name) ? `${STREAMS},concat` : stream ? STREAMS : FILMS;
+  return ['-format_whitelist', formats, '-i', source];
 };
 
 /** Looks at a film, and picks the soundtrack in `language`, or else its default one. */

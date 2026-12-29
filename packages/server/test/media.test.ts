@@ -47,6 +47,14 @@ describe('a list of other files', () => {
     await expect(read(film, 0, 3)).rejects.toThrow(/whitelist/);
   });
 
+  it('names films and streams, and nothing that ffmpeg would wait for', async () => {
+    const session =
+      'v=0\no=- 0 0 IN IP4 127.0.0.1\ns=x\nc=IN IP4 127.0.0.1\nt=0 0\nm=audio 18998 RTP/AVP 0\n';
+    await writeFile(join(dir, 'a.sdp'), session);
+    await writeFile(join(dir, 'wait.ffconcat'), 'ffconcat version 1.0\nfile a.sdp\n');
+    await expect(open(join(dir, 'wait.ffconcat'))).rejects.toThrow(/Format not on whitelist/);
+  });
+
   it('is read as a stream too', async () => {
     const hls = ['-c:a', 'aac', '-hls_time', '2'];
     await make('stream.m3u8', '-f', 'lavfi', '-i', 'sine=d=6', ...hls);

@@ -91,6 +91,12 @@ subtitle is printed.
 
 `FFMPEG_PATH` and `FFPROBE_PATH` name programs that are not in the path.
 
+## Films at an address
+
+A film can be an `https://` address too. A playlist or a redirect there can make ffmpeg ask other
+hosts. If you take addresses from people you do not know, run this where the network reaches public
+hosts only, and nothing of your own.
+
 ## Licences
 
 MIT. Contains [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT) and the voice detector
