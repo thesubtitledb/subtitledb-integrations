@@ -1,7 +1,8 @@
 import { SingleFlightCache } from './cache.js';
 import { type ClientOptions, createClient, type SubtitleDbClient } from './client.js';
-import { CONVERTIBLE, checkFormat, plainFile, toVtt } from './convert.js';
+import { CONVERTIBLE, plainFile, toVtt } from './convert.js';
 import { SubtitleDbAbort, SubtitleDbError } from './errors.js';
+import { checkFormat } from './format.js';
 import { type IdentifyOptions, identify, isResolvable, type MediaHint } from './identify.js';
 import { baseLanguage, corpusLanguage, localeLanguages } from './languages.js';
 import { type Candidate, findSubtitles, type MatchResult, PAGE } from './match.js';

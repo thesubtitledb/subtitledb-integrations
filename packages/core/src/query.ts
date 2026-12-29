@@ -12,8 +12,9 @@
  * it runs and tests under Node with no browser globals.
  */
 import type { ClientOptions, SubtitleDbClient } from './client.js';
-import { CONVERTIBLE, checkFormat, plainFile, toVtt } from './convert.js';
+import { CONVERTIBLE, plainFile, toVtt } from './convert.js';
 import { SubtitleDbError } from './errors.js';
+import { checkFormat } from './format.js';
 import { isResolvable, type MediaHint } from './identify.js';
 import { type Candidate, candidateLabel, type MatchTier, PAGE, trackLanguage } from './match.js';
 import { createSession } from './session.js';
