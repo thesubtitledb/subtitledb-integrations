@@ -77,9 +77,11 @@ const waiting = (w: 'load' | 'play') => t(w === 'play' ? 'ai.why.notStarted' : '
  * The same in one line, for the menu on the video, and what goes under it: the last words that
  * were heard, when there are any.
  */
-export function lineFor(s: AiStatus): { text: string; more: string } {
+export function lineFor(s: AiStatus): { text: string; more: string; part?: number } {
   if (s.phase === 'syncing')
     return { text: t('sync.auto'), more: s.waits ? waiting(s.waits) : t('ai.listening') };
+  if (s.phase === 'loading' && s.waits && s.step !== 'model')
+    return { text: waiting(s.waits), more: '' };
   const steps = stepsFor(s);
   const at = steps.find((x) => x.state === 'now') ?? steps.find((x) => x.value);
   // A lookup runs while it goes on listening.
@@ -87,9 +89,11 @@ export function lineFor(s: AiStatus): { text: string; more: string } {
   const text =
     at?.value === t('ai.engine') ? at.value : [at?.label, at?.value].filter(Boolean).join(' ');
   const last = at?.said?.at(-1)?.text;
-  if (last) return { text, more: last };
+  const part = at?.part === undefined ? {} : { part: at.part };
+  if (last) return { text, more: last, ...part };
   return {
     text,
+    ...part,
     more: (at?.part === undefined || at.value ? also?.label : at.more) || at?.more || '',
   };
 }

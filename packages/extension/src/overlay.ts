@@ -56,8 +56,8 @@ const CSS = `
   border-radius:8px;background:rgba(28,28,30,.62)}
 .bar.open .chip,.bar .chip:hover{background:rgba(28,28,30,.92)}
 .bar .chip span:last-child{overflow:hidden;text-overflow:ellipsis;line-height:1.4}
-.bar .spin{flex:none;width:10px;height:10px;box-sizing:border-box;border-radius:50%;
-  border:1.5px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .9s linear infinite}
+.bar .spin{flex:none;width:14px;height:14px;box-sizing:border-box;border-radius:50%;
+  border:2px solid rgba(255,255,255,.3);border-top-color:#64b5ff;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .bar .menu{width:216px;max-width:100%;padding:4px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
 .bar .menu button.row{display:flex;align-items:center;gap:9px;width:100%;height:30px;padding:0 8px;border-radius:7px}
@@ -69,7 +69,14 @@ const CSS = `
 .bar .pair>span{flex:1;overflow:hidden;text-overflow:ellipsis;line-height:1.4;color:rgba(235,235,245,.6)}
 .bar .pair button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border-radius:7px}
 .bar output{min-width:50px;text-align:center}
-.bar .say{padding:5px 8px 6px}
+.bar .menu button.row:disabled{color:rgba(235,235,245,.42);background:none;cursor:default}
+.bar .row .spin{width:15px;height:15px}
+.bar .row.busy svg{display:none}
+.bar .now{margin:1px 4px 5px;border-radius:8px;background:rgba(255,255,255,.08);overflow:hidden}
+.bar .now button.row{border-radius:0;border-top:1px solid rgba(255,255,255,.08)}
+.bar .now .bit{height:3px;margin:0 10px 9px;border-radius:2px;overflow:hidden;background:rgba(255,255,255,.14);direction:ltr}
+.bar .now .bit i{display:block;height:100%;border-radius:2px;background:#0a84ff;transition:width .4s linear}
+.bar .say{padding:8px 10px 7px}
 .bar .say b,.bar .say small{display:block;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:1.4;font-weight:500}
 .bar .say small{color:rgba(235,235,245,.6);font-weight:400}
 .bar hr{all:unset;display:block;height:1px;margin:4px 8px;background:rgba(255,255,255,.12)}
@@ -314,6 +321,9 @@ export class Overlay {
   private readonly subs = part();
   private readonly ask = part();
   private readonly far = part();
+  private readonly bit = document.createElement('div');
+  /** Turns in the button that was pressed, as the one in the label does. */
+  private readonly turning = document.createElement('span');
   private readonly say = document.createElement('b');
   private readonly saySmall = document.createElement('small');
   private readonly identifyBtn: HTMLButtonElement;
@@ -449,8 +459,14 @@ export class Overlay {
       },
       true,
     );
+    // Under the button that was pressed, whichever that is.
+    this.run.className = 'now';
+    this.bit.className = 'bit';
+    this.bit.append(document.createElement('i'));
+    this.turning.className = 'spin';
     this.run.append(
       said,
+      this.bit,
       row(t('ai.stop'), 'stop', () => a.stop()),
     );
 
@@ -497,7 +513,6 @@ export class Overlay {
     // Last, for it grows as it goes: what is pressed must not move from under the pointer.
     this.far.append(line(), this.moreBtn, this.progress.el);
     menu.append(
-      this.run,
       this.subs,
       this.ask,
       line(),
@@ -678,8 +693,10 @@ export class Overlay {
 
   private readonly moved = (e: PointerEvent) => {
     this.pointer = { x: e.clientX, y: e.clientY };
-    const r = this.player;
-    if (!r) return;
+    if (!this.player) return;
+    // As it is now: a player may grow around a video that stays as it is.
+    const r = playerRect(this.video, this.video.getBoundingClientRect());
+    this.player = r;
     if (
       e.clientX >= r.left &&
       e.clientX <= r.right &&
@@ -717,11 +734,13 @@ export class Overlay {
     const line = lineFor(s);
     const runs = Boolean(line.text);
     const some = this.cues.length > 0;
-    this.run.hidden = !runs;
-    this.subs.hidden = runs || !some;
-    this.ask.hidden = runs;
+    this.showRun(runs ? this.pressed(s) : null, line.part);
+    this.subs.hidden = !some || (runs && s.phase !== 'syncing');
     for (const e of this.extra) e.hidden = !this.cues2.length;
-    for (const b of [this.syncBtn, this.identifyBtn, this.writeBtn]) b.hidden = !this.can;
+    for (const b of [this.syncBtn, this.identifyBtn, this.writeBtn]) {
+      b.hidden = !this.can;
+      b.disabled = runs;
+    }
     write(this.say, line.text);
     // Its place is kept, for the same reason.
     this.saySmall.textContent = line.more || '\u00a0';
@@ -746,6 +765,26 @@ export class Overlay {
     write(this.label, text);
     this.spin.hidden = !busy;
     this.placed = '';
+  }
+
+  /** The button that what runs was started with. */
+  private pressed(s: AiStatus): HTMLButtonElement {
+    if (s.phase === 'syncing') return this.syncBtn;
+    return s.find ? this.identifyBtn : this.writeBtn;
+  }
+
+  /** What happens is told under its button, which turns and cannot be pressed meanwhile. */
+  private showRun(at: HTMLButtonElement | null, part: number | undefined): void {
+    this.run.hidden = !at;
+    if (at && this.run.previousSibling !== at) at.after(this.run);
+    if (this.turning.parentNode !== at) {
+      this.turning.parentElement?.classList.remove('busy');
+      this.turning.remove();
+      at?.prepend(this.turning);
+      at?.classList.add('busy');
+    }
+    // Its place is kept: Stop must not move from under the pointer.
+    (this.bit.firstChild as HTMLElement).style.width = `${((part ?? 0) * 100).toFixed(1)}%`;
   }
 
   private drawProgress(): void {
@@ -797,8 +836,8 @@ export class Overlay {
       (!fs || contains(fs, this.video));
     // A button reached with the keyboard keeps the bar up while it has focus; one that was
     // clicked has it too, and does not.
-    // The same while somebody points at how far a run is, to read it.
-    const read = this.menuOpen && !this.progress.el.hidden && this.menu.matches(':hover');
+    // The same while somebody points at it, to read what it says.
+    const read = this.menuOpen && this.bar.matches(':hover');
     const up =
       this.useful &&
       (performance.now() < this.barUntil ||

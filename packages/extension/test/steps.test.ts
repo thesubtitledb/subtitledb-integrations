@@ -42,7 +42,7 @@ describe('what is shown of a run', () => {
       { state: 'wait', label: 'Listening' },
       { state: 'wait', label: 'Searching SubtitleDB' },
     ]);
-    expect(lineFor(s)).toEqual({ text: 'AI model', more: 'Downloading 11 MB of 44 MB' });
+    expect(lineFor(s)).toMatchObject({ text: 'AI model', more: 'Downloading 11 MB of 44 MB' });
   });
 
   it('how far it has listened, the words, the last line and the lookups', () => {
@@ -58,7 +58,7 @@ describe('what is shown of a run', () => {
       },
       { state: 'wait', label: 'Searching SubtitleDB', value: '1 / 4' },
     ]);
-    expect(lineFor(hearing)).toEqual({
+    expect(lineFor(hearing)).toMatchObject({
       text: 'Listening 1:05 / 10:00',
       more: 'Said last',
     });
@@ -68,7 +68,7 @@ describe('what is shown of a run', () => {
   it('the download while the opening is heard already', () => {
     const s: AiStatus = { ...hearing, words: 0, said: [], model: { loaded: 11e6, total: 44e6 } };
     expect(stepsFor(s).map((x) => x.state)).toEqual(['now', 'now', 'wait']);
-    expect(lineFor(s)).toEqual({ text: 'AI model', more: 'Downloading 11 MB of 44 MB' });
+    expect(lineFor(s)).toMatchObject({ text: 'AI model', more: 'Downloading 11 MB of 44 MB' });
   });
 
   it('that a paused video has to play', () => {
@@ -82,7 +82,7 @@ describe('what is shown of a run', () => {
       total: 9,
       quality: 'fast',
     } as const;
-    expect(lineFor({ ...early, waits: 'play' }).more).toBe('Press play first');
+    expect(lineFor({ ...early, waits: 'play' }).text).toBe('Press play first');
     expect(lineFor({ ...none, waits: 'load' }).more).toBe('Waiting for the video');
     // What it heard stays.
     expect(lineFor({ ...hearing, waits: 'load' }).more).toBe('Said last');

@@ -250,13 +250,18 @@ test('the bar can be closed for a video, and turned off for all', async ({ open 
   await expect.poll(() => barButtons(page)).toContain('Close for this video');
   await barButton(page, 'Close for this video');
   await gone();
-  // Nor after the page is loaded again and the popup opened on it.
-  await page.reload();
-  const again = await openPopup(popup.context(), page.url());
+  // Nor when the popup is opened on it again.
+  let again = await openPopup(popup.context(), page.url());
   await page.bringToFront();
   await gone();
 
-  // Off and on again brings it back, closed or not.
+  // Loading the page again brings it back, and turning it off and on.
+  await page.reload();
+  await over();
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Close for this video');
+  await barButton(page, 'Close for this video');
+  await gone();
+  again = await openPopup(popup.context(), page.url());
   await again.locator('#setBtn').click();
   await again.locator('#barOn').uncheck();
   await again.locator('#barOn').check();

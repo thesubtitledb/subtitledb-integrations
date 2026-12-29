@@ -223,8 +223,14 @@ test('the bar comes before the player loads anything, and what is pressed waits 
   await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
   await barButton(page, 'AI transcription');
   await expect.poll(() => said(page)).toContain('Press play first');
+  // It says so in the menu too, for as long as the mouse is on that, and is not to be pressed.
+  await barButtons(page);
+  await page.waitForTimeout(4000);
+  expect(await named(page, 'button')).toContain('Stop');
   await page.mouse.click(500, 200);
-  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/Listening 0:\d\d \/ 11:40/);
+  await expect
+    .poll(() => said(page), { timeout: 60_000 })
+    .toMatch(/First line at 0:\d\d|Listening 0:\d\d/);
 });
 
 test('a subtitle picked before the player loads anything is there when it plays', async ({
@@ -252,7 +258,9 @@ test('the bar and what was pressed go to the video a player makes when it is pla
   await barButton(page, 'AI transcription');
   await expect.poll(() => said(page)).toContain('Press play first');
   await page.mouse.click(500, 200);
-  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/Listening 0:\d\d \/ 11:40/);
+  await expect
+    .poll(() => said(page), { timeout: 60_000 })
+    .toMatch(/First line at 0:\d\d|Listening 0:\d\d/);
 });
 
 test('the bar goes from a video that turns out to be short, and stays closed once closed', async ({
@@ -272,6 +280,16 @@ test('the bar goes from a video that turns out to be short, and stays closed onc
   await page.mouse.click(500, 200);
   await page.waitForTimeout(2500);
   await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+
+  // Loaded again it is there, and stays when the film is played.
+  await page.reload();
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(1, { timeout: 20_000 });
+  await page.mouse.click(500, 200);
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(200);
+    await page.mouse.move(300 + (i % 2) * 9, 200);
+    await expect(page.locator('tsdb-subtitles')).toHaveCount(1, { timeout: 1 });
+  }
 });
 
 test('the bar comes on a film inside a component', async ({ context }) => {
@@ -439,7 +457,7 @@ test('how far it is, in the menu, and closing that takes the subtitle too', asyn
   // Its names and what stands beside them.
   await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/Small model.*\| \d+%/);
   await expect.poll(() => said(page)).toMatch(/First line after.*\| \d+\.\d s/);
-  // It stays while the mouse rests on it, which the menu by itself does not.
+  // It stays while the mouse rests on it.
   await page.waitForTimeout(4000);
   expect(await said(page)).toContain('First line after');
   // It goes with the menu.

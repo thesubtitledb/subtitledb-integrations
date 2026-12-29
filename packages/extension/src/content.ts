@@ -104,36 +104,24 @@ export function start(): ContentApi {
 /** The bar is seen for this long when the popup is first opened on a page. */
 const BAR_PEEK_MS = 4000;
 
-/** Videos the bar was closed on, for as long as the tab is open. */
-const KEY_CLOSED = 'tsdb-bar-closed';
+/** An ad or a clip says so at once, but a player may begin with the length of what it has. */
+const SHORT_MS = 2500;
 
-function readClosed(): string[] {
-  try {
-    const got = JSON.parse(sessionStorage.getItem(KEY_CLOSED) ?? '[]');
-    return Array.isArray(got) ? got : [];
-  } catch {
-    return closedHere;
-  }
+const pageNow = () => location.pathname + location.search;
+
+/**
+ * Videos the bar was closed on. It is not kept: a page that is loaded again has its bar again. A
+ * length is not known before a player has loaded anything, and may change a little after.
+ */
+let closed: Array<{ page: string; duration: number }> = [];
+
+function isClosed(v: HTMLVideoElement): boolean {
+  const c = closed.find(
+    (x) => x.page === pageNow() && !(Math.abs(x.duration - (v.duration || x.duration)) >= 2),
+  );
+  if (c && !c.duration) c.duration = v.duration || Number.NaN;
+  return Boolean(c);
 }
-
-let closedHere: string[] = [];
-
-function saveClosed(keys: string[]): void {
-  closedHere = keys;
-  try {
-    sessionStorage.setItem(KEY_CLOSED, JSON.stringify(keys));
-  } catch {
-    // A page without storage: it is closed until the page is left.
-  }
-}
-
-/** The next one in the same player has another length or address. */
-const videoKey = (v: HTMLVideoElement) =>
-  `${location.pathname}${location.search} ${Math.round(v.duration) || 0}`;
-
-/** The same, where its length was not known before. */
-const sameKey = (was: string, now: string) =>
-  was === now || (was.endsWith(' 0') && was === now.replace(/\S+$/, '0'));
 
 function create(): ContentApi {
   const ids = new WeakMap<HTMLVideoElement, number>();
@@ -154,6 +142,8 @@ function create(): ContentApi {
   /** It was opened on one of another frame, and nothing has played here since. */
   let away = false;
   let timer: ReturnType<typeof setInterval> | undefined;
+  /** Since when the video with the bar is too short for it, or 0. */
+  let short = 0;
   /** What the video with the bar was playing when that was put on it. */
   let film = { src: '', duration: 0, page: '' };
 
@@ -187,7 +177,7 @@ function create(): ContentApi {
       settings = readSettings(changes[KEY_SETTINGS].newValue);
       overlay?.setRemoveHi(settings.hi === 'remove');
       // Turned on again: also where it was closed.
-      if (settings.bar && !was) saveClosed([]);
+      if (settings.bar && !was) closed = [];
       refresh();
     }
   });
@@ -210,7 +200,7 @@ function create(): ContentApi {
     offer();
   };
 
-  const barOn = (v: HTMLVideoElement) => settings.bar && !readClosed().includes(videoKey(v));
+  const barOn = (v: HTMLVideoElement) => settings.bar && !isClosed(v);
 
   /**
    * Another video is in the player: what was found, said or written for the one before goes,
@@ -221,17 +211,15 @@ function create(): ContentApi {
     if (!overlay) return;
     const { currentSrc: src, duration } = overlay.video;
     // An ad, or a clip that did not say so at first.
-    if (duration < FILM && !chosen && !busy()) return drop();
+    if (duration < FILM && !chosen && !busy()) {
+      short ||= performance.now();
+      if (performance.now() - short > SHORT_MS) drop();
+      return;
+    }
+    short = 0;
     // Not known yet: a player that feeds the video itself may say it is without an end at first.
     if (!duration || !Number.isFinite(duration)) return;
-    const page = location.pathname + location.search;
-    // Closed before its length was known.
-    if (!film.duration && src === film.src) {
-      const now = videoKey(overlay.video);
-      const closed = readClosed();
-      if (closed.some((k) => k !== now && sameKey(k, now)))
-        saveClosed([...closed.filter((k) => !sameKey(k, now)), now]);
-    }
+    const page = pageNow();
     const same = src === film.src || !film.duration || Math.abs(duration - film.duration) < 0.5;
     if (same && (src === film.src || page === film.page || !film.duration)) {
       film = { src, duration, page: src === film.src ? film.page : page };
@@ -277,7 +265,8 @@ function create(): ContentApi {
     },
     async pick(hint, name) {
       const language = setup?.languages[0] ?? 'en';
-      const was = videoKey(video);
+      const { currentSrc: src, duration } = video;
+      const page = pageNow();
       const file = fileName(video.currentSrc);
       const got = await within(
         ask('tsdb-subtitle', {
@@ -289,7 +278,8 @@ function create(): ContentApi {
       );
       if (!got) return t('res.noneLang', languageLabel(language));
       // Another video by now.
-      if (overlay?.video !== video || !sameKey(was, videoKey(video))) return null;
+      const other = video.duration !== duration && video.currentSrc !== src && duration > 0;
+      if (overlay?.video !== video || page !== pageNow() || other) return null;
       await globalThis.__tsdb?.load({ ...got, vid: idOf(video) });
       overlay?.tell(name);
       return null;
@@ -309,7 +299,7 @@ function create(): ContentApi {
   };
 
   const close = (video: HTMLVideoElement) => {
-    saveClosed([...readClosed(), videoKey(video)]);
+    closed.push({ page: pageNow(), duration: video.duration });
     refresh();
   };
 
@@ -551,7 +541,7 @@ function create(): ContentApi {
         strength: found.strength,
         ...(found.also?.length ? { also: found.also } : {}),
         loaded: state(),
-        closed: Boolean(videos[0] && readClosed().includes(videoKey(videos[0].v))),
+        closed: Boolean(videos[0] && isClosed(videos[0].v)),
       };
     },
 
@@ -609,7 +599,7 @@ function create(): ContentApi {
     },
 
     reopen() {
-      saveClosed([]);
+      closed = [];
       refresh();
       overlay?.peek(BAR_PEEK_MS);
     },
