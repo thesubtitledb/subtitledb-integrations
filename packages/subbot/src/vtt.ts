@@ -11,12 +11,12 @@ export function formatTimestamp(seconds: number): string {
   return `${two(h)}:${two(m)}:${two(sec)}.${String(ms).padStart(3, '0')}`;
 }
 
-/** The cues as a WebVTT file. Text is escaped so a line with `<` cannot become markup. */
+/** The cues as a WebVTT file. ‹ and › for < and >, so a line cannot become markup. */
 export function cuesToVtt(cues: readonly Cue[]): string {
   const lines = ['WEBVTT', ''];
   for (const c of cues) {
     if (c.end <= c.start) continue;
-    const text = c.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const text = c.text.replace(/&/g, '&amp;').replace(/</g, '‹').replace(/>/g, '›');
     lines.push(`${formatTimestamp(c.start)} --> ${formatTimestamp(c.end)}`, text, '');
   }
   return `${lines.join('\n')}\n`;

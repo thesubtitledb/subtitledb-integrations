@@ -7,7 +7,7 @@
  *
  * Deliberately small: this is a format shim, not a subtitle engine. It carries cue
  * timing and text, keeps the inline tags WebVTT shares with SubRip, drops the styling
- * markup it cannot express rather than showing it, and escapes the rest. A player that renders ASS
+ * markup it cannot express, and replaces every other angle bracket. A player that renders ASS
  * properly should keep taking the ASS and never call this.
  */
 
@@ -30,43 +30,99 @@ function normaliseNewlines(s: string): string {
   return stripBom(s).replace(/\r\n?/g, '\n');
 }
 
-/** Tags WebVTT understands, kept as they are. */
-const VTT_TAGS = /^\/?(?:[biu]|ruby|rt|v(?:\s[^>]*)?|c(?:\.[^>]*)?|lang(?:\s[^>]*)?)$/i;
-
 /**
- * Styling markup WebVTT has no equivalent for, dropped with its text kept.
- *
- * <font color> is everywhere in the SubRip corpus. Escaping it is safe but wrong to
- * look at: the viewer reads a line of markup instead of the dialogue. Removing the
- * tag is just as safe, because nothing angle-bracketed reaches the document either
- * way, and it leaves the words behind.
+ * What may stay of a cue's markup. A subtitle is third party text, and there are caption
+ * renderers that decode a cue and put it into the page as HTML. So the tags of WebVTT stay,
+ * rebuilt with nothing in them but a class or a name, and every other < and > becomes ‹ or ›,
+ * which mean nothing to any parser however often the text is decoded.
  */
-const DROP_TAGS = /^\/?font(?:\s[^>]*)?$/i;
+const TAG = /^(\/?)(v|c|lang|b|i|u|ruby|rt)((?:\.[^\s.]*)*)(?:\s([\s\S]*))?$/i;
 
-/**
- * Everything in neither list is escaped, because a subtitle is untrusted third party
- * text being injected into a document. So is a lone `<` or `>` outside a tag.
- */
-function escapeCueText(s: string): string {
-  // Only a bare ampersand. WebVTT decodes character references, so escaping one that
-  // is already a reference shows the viewer "&amp;" where the writer wrote "&".
+/** <00:00:01.000>, the moment the next words light up. */
+const TIME_TAG = /^(?:\d{2,4}:)?[0-5]\d:[0-5]\d\.\d{3}$/;
+
+/** <font color> is everywhere in the SubRip corpus: the tag goes, the words stay. */
+const FONT_TAG = /<\/?font(?:\s[^<>]*)?>/gi;
+
+/** References to ASCII characters, in every form a browser reads: the ";" may be missing. */
+const REF =
+  /&(?:#0*([1-9]\d{0,2})(?!\d)|#x0*([1-9a-f][\da-f]?)(?![\da-f])|(amp|lt|gt|quot|(?:apos|num|semi|nvlt|nvgt|tab|newline)(?=;)));?/gi;
+
+const NAMED: Record<string, string> = {
+  amp: '&',
+  lt: '‹',
+  gt: '›',
+  quot: '"',
+  apos: "'",
+  num: '#',
+  semi: ';',
+  nvlt: '‹',
+  nvgt: '›',
+  tab: ' ',
+  newline: ' ',
+};
+
+/** One round of what a browser does, with ‹ and › for < and >. Others stay references. */
+function decodeRefs(s: string): string {
+  return s.replace(REF, (whole, dec?: string, hex?: string, name?: string) => {
+    if (name) return NAMED[name.toLowerCase()] as string;
+    const n = dec ? Number(dec) : Number.parseInt(hex as string, 16);
+    if (n > 127) return whole;
+    if (n === 60) return '‹';
+    return n === 62 ? '›' : n < 32 ? ' ' : String.fromCharCode(n);
+  });
+}
+
+/** No reference left that is a < or >, or becomes one when it is decoded more than once. */
+function plainRefs(s: string): string {
+  if (!s.includes('&')) return s;
+  const out = s.replace(REF, (whole) =>
+    /^[‹›]$/.test(decodeRefs(whole)) ? decodeRefs(whole) : whole,
+  );
+  let now = decodeRefs(out);
+  let next = decodeRefs(now);
+  if (next === now) return out;
+  for (let i = 0; i < 5 && next !== now; i++) {
+    now = next;
+    next = decodeRefs(now);
+  }
+  return next === now ? now : now.replaceAll('&', '');
+}
+
+/** Letters, digits and what joins them. A dash only inside a word, so no tag ends in "-->". */
+function plainName(s: string): string {
   return s
-    .replace(/&(?!(?:[a-zA-Z][a-zA-Z0-9]*|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;')
-    .replace(/<([^<>]*)>|[<>]/g, (whole, inner: string | undefined) => {
-      if (inner === undefined) return whole === '<' ? '&lt;' : '&gt;';
-      if (VTT_TAGS.test(inner)) return whole;
-      if (DROP_TAGS.test(inner)) return '';
-      return `&lt;${inner}&gt;`;
-    });
+    .replace(/['’]/g, '’')
+    .replace(/[^\p{L}\p{M}\p{N}._’-]+/gu, ' ')
+    .replace(/-(?![\p{L}\p{N}])/gu, '')
+    .trim();
+}
+
+function plainTag(inner: string): string {
+  if (TIME_TAG.test(inner)) return `<${inner}>`;
+  const m = TAG.exec(inner);
+  if (!m) return `‹${inner}›`;
+  const tag = (m[2] as string).toLowerCase();
+  if (m[1]) return `</${tag}>`;
+  const cls = plainName(m[3] as string).replace(/[ ’]/g, '');
+  const name = tag === 'v' || tag === 'lang' ? plainName(m[4] ?? '') : '';
+  return `<${tag}${cls}${name ? ` ${name}` : ''}>`;
+}
+
+function plainMarkup(s: string): string {
+  return plainRefs(s.replace(FONT_TAG, '')).replace(
+    /<([^<>]*)>|[<>]/g,
+    (whole, inner: string | undefined) =>
+      inner === undefined ? (whole === '<' ? '‹' : '›') : plainTag(inner),
+  );
 }
 
 /**
- * One cue's text, ready for a WebVTT parser.
+ * One converted cue's text.
  *
- * Two jobs beyond escaping. SubRip in this corpus routinely carries ASS override
- * blocks such as {\an8}, which a viewer would otherwise read as dialogue. And a
- * literal "-->" inside the payload ends the cue as far as the parser is concerned,
- * truncating this cue and inventing the next one.
+ * SubRip in this corpus routinely carries ASS override blocks such as {\an8}, which a viewer
+ * would otherwise read as dialogue. Only a bare ampersand is escaped: WebVTT decodes character
+ * references, and "&amp;amp;" would show the viewer the markup.
  */
 function cueText(s: string): string {
   // A line that held only an override block is empty now, and an empty line ends a cue.
@@ -74,7 +130,7 @@ function cueText(s: string): string {
     .split('\n')
     .filter((l) => l.trim() !== '')
     .join('\n');
-  return escapeCueText(text).replace(/-->/g, '--&gt;');
+  return plainMarkup(text).replace(/&(?!(?:[a-zA-Z][a-zA-Z0-9]*|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
 }
 
 /** `1:2:3,40` and `01:02:03.400` both become `01:02:03.400`. */
@@ -215,14 +271,55 @@ export function assToVtt(input: string): string {
   return out.join('\n');
 }
 
+/** A timing line, and what follows the two times on it. */
+const TIMING = /^(\s*[\d:.,]+\s*-->\s*[\d:.,]+)([\s\S]*)$/;
+
 /**
- * Convert one subtitle to WebVTT. Already-VTT input is returned with only its BOM and
- * line endings normalised, because re-parsing correct VTT can only lose information.
+ * A WebVTT or SubRip file with the same markup as a converted one. A file that holds nothing else
+ * comes back byte for byte.
  */
+function plainVtt(text: string): string {
+  const out: string[] = [];
+  let block: string[] = [];
+  const flush = () => {
+    if (block.length > 0) out.push(plainMarkup(block.join('\n')));
+    block = [];
+  };
+  for (const line of text.split('\n')) {
+    const m = TIMING.exec(line);
+    if (!m && line.trim() !== '') {
+      block.push(line);
+      continue;
+    }
+    flush();
+    out.push(
+      m ? (m[1] as string) + (m[2] as string).replace(/[^\p{L}\p{N}\s:%.,_-]+/gu, '') : line,
+    );
+  }
+  flush();
+  return out.join('\n');
+}
+
+/**
+ * A file for a player that reads its format itself: the same file, with the markup a page
+ * may get. Formats that hold no markup come back as they are.
+ */
+export function plainFile(text: string, format: string): string {
+  const f = format.toLowerCase();
+  if (f === 'vtt' || f === 'srt') return plainVtt(text);
+  if (f !== 'ass' && f !== 'ssa') return text;
+  // Only the lines of dialogue: an embedded font is text with < and > in it.
+  return text
+    .split('\n')
+    .map((l) => (/dialogue/i.test(l) ? plainMarkup(l) : l))
+    .join('\n');
+}
+
+/** Convert one subtitle to WebVTT. A WebVTT file keeps its styles, notes and settings. */
 export function toVtt(text: string, format: string): string {
   const f = format.toLowerCase();
   if (f === 'vtt') {
-    const s = normaliseNewlines(text);
+    const s = plainVtt(normaliseNewlines(text));
     return /^WEBVTT/.test(s) ? s : `WEBVTT\n\n${s}`;
   }
   if (f === 'srt') return srtToVtt(text);

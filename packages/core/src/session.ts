@@ -1,6 +1,6 @@
 import { SingleFlightCache } from './cache.js';
 import { type ClientOptions, createClient, type SubtitleDbClient } from './client.js';
-import { CONVERTIBLE, toVtt } from './convert.js';
+import { CONVERTIBLE, plainFile, toVtt } from './convert.js';
 import { SubtitleDbAbort, SubtitleDbError } from './errors.js';
 import { type IdentifyOptions, identify, isResolvable, type MediaHint } from './identify.js';
 import { baseLanguage, corpusLanguage, localeLanguages } from './languages.js';
@@ -528,7 +528,7 @@ export class SubtitleSession {
           convertedFrom: got.format,
         };
       }
-      return { candidate, text: got.text, format: got.format };
+      return { candidate, text: plainFile(got.text, got.format), format: got.format };
     } catch (err) {
       this.report(err);
       return null;

@@ -340,6 +340,17 @@ describe('client side conversion', () => {
     expect(loaded?.text).toBe(SRT_TEXT);
   });
 
+  it('hands over a file with no markup in it but the tags of a cue', async () => {
+    const text = `${SRT_TEXT}<i>a</i> <img src=x onerror="b">\n`;
+    const { s } = session([BY_IMDB, { match: /\/get\/114415$/, text }], {
+      formats: ['srt', 'vtt'],
+      convertTo: 'vtt',
+    });
+    const pick = (await s.resolve({ imdbId: 'tt0133093' })).candidates[0];
+    if (!pick) throw new Error('expected a candidate');
+    expect((await s.load(pick))?.text).toBe(`${SRT_TEXT}<i>a</i> ‹img src=x onerror="b"›\n`);
+  });
+
   it('matches the declared format regardless of case on either side', async () => {
     // `formats` is hand written per adapter and the corpus stores whatever it stored,
     // so SRT and srt arrive here from opposite directions and have to agree.
