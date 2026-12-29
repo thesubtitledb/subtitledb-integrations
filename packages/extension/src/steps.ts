@@ -31,7 +31,7 @@ export function stepsFor(s: AiStatus): Step[] {
   const last = s.find ? [search] : [];
 
   const coming = (loaded: number, total: number) =>
-    total && loaded < total
+    loaded && loaded < total
       ? model('now', { more: t('ai.model', mb(loaded), mb(total)), part: loaded / total })
       : model('now', { value: t('ai.engine') });
 
@@ -84,7 +84,7 @@ export function lineFor(s: AiStatus): { text: string; more: string; part?: numbe
     if (s.search) return { text: t('step.search'), more: languageLabel(s.to) };
     const more = languageLabel(s.to);
     if (!s.ready)
-      return s.total && s.loaded < s.total
+      return s.loaded && s.loaded < s.total
         ? { text: t('ai.model', mb(s.loaded), mb(s.total)), more, part: s.loaded / s.total }
         : { text: t('ai.engine'), more };
     const part = s.count ? s.done / s.count : 0;
@@ -137,7 +137,8 @@ export function labelFor(
     case 'listening':
     case 'live':
     case 'hearing':
-      if (coming?.total && coming.loaded < coming.total)
+      // Nothing of it yet: it may be stored, and be there at once.
+      if (coming?.loaded && coming.loaded < coming.total)
         return is(t('ai.model', mb(coming.loaded), mb(coming.total)), true);
       if ((s.phase === 'hearing' || s.phase === 'loading') && s.waits)
         return is(waiting(s.waits), true);
