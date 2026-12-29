@@ -25,6 +25,7 @@ import {
   toAsk,
   wordCount,
 } from '@subtitledb/subbot/server';
+import { Ahead, STRETCH } from './ahead.js';
 import { CLIENT } from './api.js';
 import { lastSaid, type Written } from './shared.js';
 import type { Sound } from './sound.js';
@@ -140,27 +141,42 @@ export async function findBySound(
     return false;
   };
 
-  /** Short parts until enough was said to name most films, then longer ones: those are heard better. */
-  const size = (at: number) => {
-    const first = cues[0]?.start;
-    return first === undefined || at < first + FIRST ? PART : LIVE.size;
+  const film = new Ahead(sound);
+  /** Something was heard that is no words: music, say. */
+  let wordless = false;
+  const early = (at: number) => at < (cues[0]?.start ?? at) + FIRST;
+  /**
+   * The next part, fetched while the one before is written down. Short ones until enough was
+   * said to name most films, then longer ones: those are heard better. While nobody speaks it
+   * reads far ahead, but for a player's own sound: that is only there as far as it has loaded.
+   */
+  const read = (at: number, silent: boolean) => {
+    if (cues.length || !silent || sound.has?.()) return film.read(at, early(at) ? PART : LIVE.size);
+    film.fetch(at, OPENING);
+    return film.read(at, STRETCH, 1);
   };
 
-  // It is fetched while the one before is written down.
-  let next = sound.read(0, PART);
+  let next = film.read(0, PART);
   for (let at = 0; at < OPENING; ) {
-    const heard = await next;
+    let heard = await next;
     signal.throwIfAborted();
     // The next part that is there may be far into the film.
     if (!heard || heard.at >= OPENING) break;
-    const end = heard.at + heard.pcm.length / RATE;
+    let end = heard.at + heard.pcm.length / RATE;
     // An opening without words is over before the model is in.
     await asr.ears;
     const spans = await asr.listen(heard.pcm, heard.at);
+    // The first words are written down in short parts, however much was read.
+    const words = (spans[0]?.[0] ?? end) + PART;
+    if (early(heard.at) && words < end) {
+      const pcm = heard.pcm.slice(0, Math.round((words - heard.at) * RATE));
+      heard = { at: heard.at, pcm, last: false };
+      end = words;
+    }
     const w = cutWindow(heard.pcm, heard.at, end, spans, { last: heard.last });
     // Never the same stretch twice.
     at = Math.max(w.t1, heard.at + 1);
-    next = heard.last || at >= OPENING ? Promise.resolve(null) : sound.read(at, size(at));
+    next = heard.last || at >= OPENING ? Promise.resolve(null) : read(at, !w.heard || wordless);
     next.catch(() => {});
     if (w.heard) {
       to = w.heard.at;
@@ -181,6 +197,7 @@ export async function findBySound(
       signal.throwIfAborted();
       const lines = linesFrom(r, w.heard, w.t1, 'live').cues;
       cues.push(...lines);
+      wordless = !cues.length;
       if (!lang && lines.length) {
         const n = (tongues.get(r.lang) ?? 0) + 1;
         tongues.set(r.lang, n);

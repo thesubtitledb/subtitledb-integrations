@@ -215,6 +215,52 @@ describe('findBySound', () => {
     expect(told[0]).toBeLessThan(20);
   });
 
+  it('reads far ahead, side by side, until somebody speaks, and then in short parts', async () => {
+    const calls = api({});
+    const quiet = {
+      ...asr,
+      listen: async (pcm: Int16Array, t0: number) =>
+        (await asr.listen(pcm, t0)).filter(([a]) => a >= 100),
+    };
+    const wrote: number[] = [];
+    const transcribe: Ears['transcribe'] = (pcm, ...how) => {
+      wrote.push(pcm.length / RATE);
+      return asr.transcribe(pcm, ...how);
+    };
+    let going = 0;
+    let most = 0;
+    const sound = film(600);
+    const read = async (at: number, size: number) => {
+      most = Math.max(most, ++going);
+      await new Promise((ok) => setTimeout(ok, 5));
+      going--;
+      return sound.read(at, size);
+    };
+    expect(await findBySound({ ...sound, read }, { ...quiet, transcribe }, options())).toBe(true);
+    expect(most).toBe(3);
+    // One by one, five seconds each, it was twenty before the first words.
+    expect(sound.reads).toBeLessThan(12);
+    expect(wrote[0]).toBeLessThanOrEqual(5);
+    expect(calls.words[0]).toBeLessThanOrEqual(20);
+  });
+
+  it('reads what a player was given in short parts, as it may not have more yet', async () => {
+    api({});
+    const quiet = {
+      ...asr,
+      listen: async (p: Int16Array, t0: number) => (t0 < 60 ? [] : asr.listen(p, t0)),
+    };
+    const sizes: number[] = [];
+    const sound = film(600);
+    const read = (at: number, size: number) => {
+      sizes.push(size);
+      return sound.read(at, size);
+    };
+    const has = () => [[0, 600]] as const;
+    expect(await findBySound({ ...sound, read, has }, quiet, options())).toBe(true);
+    expect(Math.max(...sizes)).toBe(5);
+  });
+
   it('leaves what is far into the film alone', async () => {
     const calls = api({});
     const sound = film(4000);
