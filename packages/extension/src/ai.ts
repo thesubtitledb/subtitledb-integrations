@@ -128,7 +128,10 @@ function create(): AiApi {
 
   const set = (s: AiStatus) => {
     if (s.phase === 'live' && s.language) tongue = s.language;
+    const news = s.phase !== status.phase;
     status = s;
+    // The label need not wait for its next look.
+    if (news) queueMicrotask(() => globalThis.__tsdb?.tell());
   };
 
   const stop = () => {

@@ -1082,6 +1082,29 @@ input[type="range"]::-moz-range-thumb {
   font-size: 12px;
   color: var(--ink-2);
 }
+.ai-s.found {
+  color: var(--ink);
+}
+.ai-s.found::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 10px;
+  margin-inline-end: 8px;
+  border: solid var(--green);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.ai-s.none {
+  color: var(--ink);
+  cursor: pointer;
+}
+.ai-s.none::before {
+  content: "\2715";
+  margin-inline-end: 6px;
+  font-weight: 700;
+  color: var(--red);
+}
 .ai-s.bad {
   color: var(--red);
 }

@@ -19,6 +19,7 @@ import { Overlay } from './overlay.js';
 import type { Near } from './progress.js';
 import { nameOnly, type SearchActions } from './searchbox.js';
 import {
+  type AiStatus,
   ask,
   DEFAULT_DUAL,
   DEFAULT_SETTINGS,
@@ -76,6 +77,8 @@ export interface ContentApi {
   loadSecond(req: SecondRequest): Promise<Loaded | null>;
   /** What the menu on the video shows beside the run itself. */
   near(): Near | null;
+  /** A run says something else than before. */
+  tell(): void;
   /** How sure it is where these cues belong beside the subtitle on screen, 0 to 1. */
   timing(cues: Cue[]): Promise<number>;
   offsetSecond(ms: number): Loaded | null;
@@ -109,6 +112,18 @@ const BAR_PEEK_MS = 4000;
 
 /** An ad or a clip says so at once, but a player may begin with the length of what it has. */
 const SHORT_MS = 2500;
+
+/** So long what a press says has to be drawn, before the work begins. */
+const DRAWN = 30;
+
+const starts = (find: boolean): AiStatus => ({
+  phase: 'loading',
+  step: 'engine',
+  loaded: 0,
+  total: 0,
+  quality: 'fast',
+  find,
+});
 
 const pageNow = () => location.pathname + location.search;
 
@@ -162,6 +177,10 @@ function create(): ContentApi {
   /** It was opened on one of another frame, and nothing has played here since. */
   let away = false;
   let timer: ReturnType<typeof setInterval> | undefined;
+  /** What a press started, until that itself says how it goes. */
+  let pressed: AiStatus | null = null;
+  /** The last press. */
+  let last: object | null = null;
   /** Since when the video with the bar is too short for it, or 0. */
   let short = 0;
   /** What the video with the bar was playing when that was put on it. */
@@ -313,7 +332,7 @@ function create(): ContentApi {
     if (!overlay) return;
     overlay.setBar(barOn(overlay.video));
     overlay.setStatus(
-      globalThis.__tsdbAi?.status() ?? { phase: 'idle' },
+      pressed ?? globalThis.__tsdbAi?.status() ?? { phase: 'idle' },
       !unreadable(overlay.video),
     );
   };
@@ -325,14 +344,28 @@ function create(): ContentApi {
 
   const draw = (video: HTMLVideoElement, lines: Cue[], language: string) => {
     const vid = idOf(video);
-    const go = (fn: (s: Setup) => unknown) => () => {
+    const go = (fn: (s: Setup) => unknown, says?: AiStatus) => () => {
+      const mine = {};
+      last = mine;
+      // At once, whatever that waits for.
+      pressed = says ?? null;
+      refresh();
       const now = () => {
+        if (last !== mine) return;
+        pressed = null;
         if (setup && overlay?.video === video) fn({ ...setup, vid });
         refresh();
       };
-      // It comes after the bar, and may just be on its way.
-      if (globalThis.__tsdbAi) now();
-      else ask('tsdb-film', {}).then(now, (err) => console.warn('SubtitleDB: no AI', err));
+      const failed = (err: unknown) => {
+        console.warn('SubtitleDB: no AI', err);
+        if (last !== mine) return;
+        pressed = { phase: 'error', message: 'ai.err' };
+        refresh();
+      };
+      // It comes after the bar, and may just be on its way. What was said is drawn first.
+      if (!globalThis.__tsdbAi) ask('tsdb-film', {}).then(now, failed);
+      else if (says) setTimeout(now, DRAWN);
+      else now();
     };
     document.dispatchEvent(new Event(YIELD));
     const { currentSrc: src, duration } = video;
@@ -350,13 +383,16 @@ function create(): ContentApi {
         remove: clear,
         swap,
         hideSecond: () => hideSecond(!loaded?.second?.hidden),
-        identify: go((s) => globalThis.__tsdbAi?.find({ ...s, spoken: '' })),
-        transcribe: go((s) => globalThis.__tsdbAi?.start(s)),
-        sync: go(() => {
-          const ai = globalThis.__tsdbAi;
-          if (ai?.status().phase === 'syncing') ai.stop();
-          else ai?.sync(vid);
-        }),
+        identify: go((s) => globalThis.__tsdbAi?.find({ ...s, spoken: '' }), starts(true)),
+        transcribe: go((s) => globalThis.__tsdbAi?.start(s), starts(false)),
+        sync: go(
+          () => {
+            const ai = globalThis.__tsdbAi;
+            if (ai?.status().phase === 'syncing') ai.stop();
+            else ai?.sync(vid);
+          },
+          { phase: 'syncing' },
+        ),
         stop: go(() => globalThis.__tsdbAi?.finish()),
         open() {
           const ai = globalThis.__tsdbAi;
@@ -682,6 +718,7 @@ function create(): ContentApi {
     },
 
     near: () => overlay?.near() ?? null,
+    tell: () => refresh(),
     offset,
     hide,
     clear,

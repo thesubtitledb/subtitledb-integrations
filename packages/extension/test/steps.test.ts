@@ -135,11 +135,19 @@ describe('the label on the video', () => {
 
   it('tells what came of it, and with a subtitle on only for a moment', () => {
     const named: AiStatus = { phase: 'identified', title: { name: 'Sintel', hint: {} } };
-    expect(says(named, { fresh: true, lines: true, first: 107 }).text).toBe('Sintel');
+    expect(says(named, { fresh: true, lines: true, first: 107 })).toEqual({
+      text: 'Found Sintel',
+      busy: false,
+      found: true,
+    });
     expect(says(named, { lines: true, first: 107 }).text).toBe('First line at 1:47');
     expect(says(named, { lines: true }).text).toBe('Subtitles');
-    expect(says({ phase: 'unknown' }).text).toBe('Not recognised');
-    expect(says({ phase: 'idle' }, { told: 'Sintel', lines: true }).text).toBe('Sintel');
+    expect(says({ phase: 'unknown' })).toEqual({
+      text: "Couldn't detect title. Search instead.",
+      busy: false,
+      none: true,
+    });
+    expect(says({ phase: 'idle' }, { told: 'Sintel', lines: true }).text).toBe('Found Sintel');
     expect(says({ phase: 'idle' })).toEqual({ text: 'Subtitles', busy: false });
   });
 });

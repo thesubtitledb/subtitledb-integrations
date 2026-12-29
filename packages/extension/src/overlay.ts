@@ -70,6 +70,10 @@ const CSS = `
 .bar .pair>span{flex:1;overflow:hidden;text-overflow:ellipsis;line-height:1.4;color:rgba(235,235,245,.6)}
 .bar .pair button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border-radius:7px}
 .bar output{min-width:50px;text-align:center}
+.bar .found,.bar .none{display:flex;flex:none;color:#30d158}
+.bar .none{color:#ff453a}
+.bar .found[hidden],.bar .none[hidden]{display:none}
+.bar .found svg,.bar .none svg{stroke-width:2.6}
 .bar .menu button.row:disabled{color:rgba(235,235,245,.42);background:none;cursor:default}
 .bar .row .spin{width:15px;height:15px}
 .bar .row.busy svg{display:none}
@@ -177,6 +181,8 @@ export interface OverlayOptions {
 }
 
 type IconName =
+  | 'none'
+  | 'found'
   | 'earlier'
   | 'later'
   | 'hide'
@@ -196,6 +202,8 @@ type IconName =
 
 /** Icon paths; built with createElementNS, as pages with Trusted Types refuse innerHTML. */
 const ICON: Record<IconName, string[]> = {
+  found: ['M4 10.5 8.2 15 16 5.5'],
+  none: ['M5 5l10 10M15 5 5 15'],
   swap: ['M6.5 16V4M3 7.5 6.5 4 10 7.5', 'M13.5 4v12M10 12.5l3.5 3.5 3.5-3.5'],
   repeat: ['M4 10a6 6 0 1 0 2-4.5L4 7.3', 'M4 3.5v3.8h3.8'],
   earlier: ['M8 5 3 10l5 5M3 10h11'],
@@ -309,6 +317,8 @@ export class Overlay {
   private readonly bar = document.createElement('div');
   private readonly chip = document.createElement('button');
   private readonly spin = document.createElement('span');
+  private readonly check = document.createElement('span');
+  private readonly cross = document.createElement('span');
   private readonly label = document.createElement('span');
   private readonly menu = document.createElement('div');
   private menuOpen = false;
@@ -425,12 +435,19 @@ export class Overlay {
     chip.setAttribute('aria-expanded', 'false');
     this.label.setAttribute('aria-live', 'polite');
     this.spin.className = 'spin';
-    chip.append(this.spin, this.label);
+    this.cross.className = 'none';
+    this.cross.append(icon(ICON.none));
+    this.check.className = 'found';
+    this.check.append(icon(ICON.found));
+    chip.append(this.spin, this.check, this.cross, this.label);
     // A finger has no way to point: it opens and closes the menu by a press.
     chip.addEventListener('pointerenter', (e) => e.pointerType !== 'touch' && this.unfold());
     chip.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (this.menuOpen && (e as PointerEvent).pointerType !== 'mouse') this.fold();
+      if (!this.cross.hidden) {
+        this.fold();
+        this.search.start();
+      } else if (this.menuOpen && (e as PointerEvent).pointerType !== 'mouse') this.fold();
       else this.unfold();
     });
     bar.addEventListener('pointerenter', () => clearTimeout(this.folding));
@@ -742,7 +759,7 @@ export class Overlay {
     if (far && this.more && this.menuOpen) this.drawProgress();
 
     const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
-    const { text, busy } = labelFor(s, {
+    const { text, busy, found, none } = labelFor(s, {
       told: performance.now() < this.newsUntil ? this.told : '',
       fresh: performance.now() < this.newsUntil,
       lines: some,
@@ -750,6 +767,8 @@ export class Overlay {
     });
     write(this.label, text);
     this.spin.hidden = !busy;
+    this.check.hidden = !found;
+    this.cross.hidden = !none;
     this.placed = '';
   }
 
@@ -832,8 +851,8 @@ export class Overlay {
       (!fs || contains(fs, this.video));
     // A button reached with the keyboard keeps the bar up while it has focus; one that was
     // clicked has it too, and does not.
-    // The same while somebody points at it, to read what it says.
-    const read = this.menuOpen && this.bar.matches(':hover');
+    // The same while something runs and somebody points at it, to read how it goes.
+    const read = this.menuOpen && !this.run.hidden && this.bar.matches(':hover');
     const up =
       this.useful &&
       (performance.now() < this.barUntil ||

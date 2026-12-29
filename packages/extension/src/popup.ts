@@ -1106,6 +1106,8 @@ let near: Near | null = null;
 /** How a run ended. */
 function aiText(s: AiStatus): string {
   switch (s.phase) {
+    case 'identified':
+      return s.title?.name ? t('find.found', s.title.name) : '';
     case 'complete':
       return t('ai.done');
     case 'unknown':
@@ -1147,6 +1149,8 @@ function renderAi(s: AiStatus): void {
   $('aiText').hidden = !text;
   $('aiText').textContent = text;
   $('aiText').classList.toggle('bad', mine.phase === 'error');
+  $('aiText').classList.toggle('found', mine.phase === 'identified');
+  $('aiText').classList.toggle('none', mine.phase === 'unknown');
 }
 
 /** Auto sync of the subtitle on screen, for a video whose sound can be read. */
@@ -1164,6 +1168,7 @@ const syncSaid = (s: AiStatus) => (s.phase === 'synced' ? aiText(s) : '');
 async function runSync(): Promise<void> {
   if (!target || !loaded) return;
   if (currentAi.phase === 'syncing') return stopAi();
+  renderAi({ phase: 'syncing' });
   const [res] = await run([target.frameId], (vid: number) => globalThis.__tsdbAi?.sync(vid), [
     loaded.vid,
   ]).catch(() => []);
@@ -1282,7 +1287,7 @@ function pollAi(named = false): void {
 async function found(title: FoundTitle | null): Promise<void> {
   await scan().catch(() => {});
   loaded = frames.find((f) => f.loaded)?.loaded ?? null;
-  renderAi({ phase: 'idle' });
+  renderAi({ phase: 'identified', title });
   renderNow();
   if (!title) return;
   fillFound(title);
@@ -1643,6 +1648,11 @@ function wireStatic(): void {
   );
   $('aiStart').onclick = () => void runAi(false);
   $('aiStop').onclick = () => void stopAi();
+  $('aiText').onclick = () => {
+    if (currentAi.phase !== 'unknown') return;
+    input('q').focus();
+    input('q').select();
+  };
   const look = new CSSStyleSheet();
   look.replaceSync(RUN_CSS);
   document.adoptedStyleSheets = [look];

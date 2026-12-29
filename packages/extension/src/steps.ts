@@ -114,7 +114,10 @@ export interface Around {
  * The label on the video: one thing at a time, and nothing that counts. What runs, by the name
  * of the button that started it, until its first line is known. Then when that comes.
  */
-export function labelFor(s: AiStatus, a: Around): { text: string; busy: boolean } {
+export function labelFor(
+  s: AiStatus,
+  a: Around,
+): { text: string; busy: boolean; found?: boolean; none?: boolean } {
   const is = (text: string, busy = false) => ({ text, busy });
   const first = a.first === null ? '' : t('bar.first', clock(a.first));
   const coming =
@@ -135,18 +138,20 @@ export function labelFor(s: AiStatus, a: Around): { text: string; busy: boolean 
     case 'syncing':
       return is(s.waits ? waiting(s.waits) : t('sync.auto'), true);
   }
+  // Named by its sound, or picked in the search.
+  const name = a.told || (s.phase === 'identified' && (a.fresh || !a.lines) ? s.title?.name : '');
+  if (name) return { text: t('find.found', name), busy: false, found: true };
   const over =
-    s.phase === 'identified'
-      ? s.title?.name
-      : s.phase === 'synced' || s.phase === 'error'
-        ? t(s.message)
-        : s.phase === 'complete'
-          ? t('ai.done')
-          : s.phase === 'unknown'
-            ? t(s.late ? 'find.late' : 'find.none')
-            : '';
+    s.phase === 'synced' || s.phase === 'error'
+      ? t(s.message)
+      : s.phase === 'complete'
+        ? t('ai.done')
+        : s.phase === 'unknown'
+          ? t(s.late ? 'find.late' : 'find.none')
+          : '';
   // With a subtitle on, what became of the rest is soon of no interest.
-  const news = a.told || ((a.fresh || !a.lines) && over);
+  const news = (a.fresh || !a.lines) && over;
+  if (news && s.phase === 'unknown') return { text: news, busy: false, none: true };
   return is(news || first || t('bar.name'));
 }
 
