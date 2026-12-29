@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { orEnglish } from '../src/window.js';
+import { englishFirst, orEnglish } from '../src/window.js';
 
 describe('orEnglish', () => {
   const window = (lang: string, odds: number) => ({
@@ -13,10 +13,15 @@ describe('orEnglish', () => {
   });
   it('takes a language for what it is once it was clearly heard, and rare ones for English', async () => {
     const sure = new Set<string>();
+    const sureToo = new Set<string>();
     const ask = async (lang: string, odds: number, speech = 4) => {
       const { english, ...r } = window(lang, odds);
-      return (await orEnglish(r as Awaited<ReturnType<typeof english>>, speech, sure, english))
-        .lang;
+      const as = await orEnglish(r as Awaited<ReturnType<typeof english>>, speech, sure, english);
+      // Written in English first it comes to the same.
+      const other = async (l: string) => ({ lang: l, segments: ['a line'] });
+      const first = await englishFirst(await english(), speech, sureToo, other);
+      expect(first.lang).toBe(as.lang);
+      return as.lang;
     };
     expect(await ask('de', 3)).toBe('en');
     expect(await ask('de', 200)).toBe('de');

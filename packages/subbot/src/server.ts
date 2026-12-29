@@ -14,12 +14,12 @@ export type { Heard, Stretch } from './window.js';
 export {
   cutWindow,
   divides,
+  englishFirst,
   halves,
   linesFrom,
   OTHER,
   oddsOf,
   optionsFor,
-  orEnglish,
   partOf,
   speechIn,
   together,

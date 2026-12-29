@@ -14,10 +14,10 @@ import {
   type Cue,
   cutWindow,
   EARLY,
+  englishFirst,
   LIVE,
   linesFrom,
   optionsFor,
-  orEnglish,
   RATE,
   says,
   speechIn,
@@ -181,7 +181,7 @@ export async function findBySound(
     if (w.heard) {
       to = w.heard.at;
       tell('hear');
-      const how = optionsFor(w.heard, lang || 'auto');
+      const how = optionsFor(w.heard, lang || 'en');
       if (!asr.up) {
         // The half of the model that listens comes first, and English is written before the last
         // words are in.
@@ -189,11 +189,9 @@ export async function findBySound(
         await (!lang || lang === 'en' ? asr.early : asr.ready);
       }
       const { pcm, at: from } = w.heard;
-      const write = (o: typeof how) => asr.transcribe(pcm, from, w.t1, o);
-      const first = await write(how);
-      const r = lang
-        ? first
-        : await orEnglish(first, speechIn(w.heard), clear, () => write({ ...how, language: 'en' }));
+      const write = (language: string) => asr.transcribe(pcm, from, w.t1, { ...how, language });
+      const first = await write(how.language);
+      const r = lang ? first : await englishFirst(first, speechIn(w.heard), clear, write);
       signal.throwIfAborted();
       const lines = linesFrom(r, w.heard, w.t1, 'live').cues;
       cues.push(...lines);

@@ -170,27 +170,51 @@ export const trust = (lang: string, odds: number): number =>
  */
 const FOREIGN = 10;
 
+type Said = { lang: string; likely?: [string, number]; segments: unknown[] };
+
 /**
  * `r`, or the same window written in English: what it is taken for from a few words is often
  * wrong. A language is `sure` once one window was clearly in it, and the next need not be. Where
  * that is English another takes as much as later in a film: a halting speaker in a hall was 130
  * times likelier to be Turkish, a sentence after clear English.
  */
-export async function orEnglish<
-  T extends { lang: string; likely?: [string, number]; segments: unknown[] },
->(r: T, speech: number, sure: Set<string>, again: () => Promise<T>): Promise<T> {
+export async function orEnglish<T extends Said>(
+  r: T,
+  speech: number,
+  sure: Set<string>,
+  again: () => Promise<T>,
+): Promise<T> {
   if (r.lang === 'en') {
     if (speech >= OTHER.speech && r.segments.length) sure.add('en');
     return r;
   }
   const as = await again();
-  if (!as.likely) return as;
-  const [lang] = as.likely;
-  const odds = trust(...as.likely);
+  return as.likely && believed(as.likely, sure) ? r : as;
+}
+
+/**
+ * The same from the other end, for who writes in English first: `as` is that, and `other` writes
+ * the window in the language it is in. Music sounds like Javanese or Latin, and a model that
+ * writes it in those takes seconds for nothing.
+ */
+export async function englishFirst<T extends Said>(
+  as: T,
+  speech: number,
+  sure: Set<string>,
+  other: (lang: string) => Promise<T>,
+): Promise<T> {
+  if (as.likely) return believed(as.likely, sure) ? other(as.likely[0]) : as;
+  if (speech >= OTHER.speech && as.segments.length) sure.add('en');
+  return as;
+}
+
+function believed(likely: [string, number], sure: Set<string>): boolean {
+  const [lang] = likely;
+  const odds = trust(...likely);
   const english = sure.has('en');
   const clear = odds >= (english ? OTHER.odds : FOREIGN);
   if (clear) sure.add(lang);
-  return clear || (sure.has(lang) && odds > (english ? OTHER.known : 1)) ? r : as;
+  return clear || (sure.has(lang) && odds > (english ? OTHER.known : 1));
 }
 
 export const together = (odds: number[]): number => odds.reduce((n, x) => n * x, 1);

@@ -244,6 +244,23 @@ describe('findBySound', () => {
     expect(calls.words[0]).toBeLessThanOrEqual(20);
   });
 
+  it('writes what sounds a little foreign once, in English, and a film in another language in that', async () => {
+    api({});
+    const told: string[] = [];
+    const sounds =
+      (odds: number): Ears['transcribe'] =>
+      async (pcm, t0, t1, o) => {
+        told.push(o.language);
+        const r = await asr.transcribe(pcm, t0, t1, o);
+        return { ...r, lang: o.language, ...(o.language === 'en' && { likely: ['de', odds] }) };
+      };
+    expect(await findBySound(film(600), { ...asr, transcribe: sounds(3) }, options())).toBe(true);
+    expect([...new Set(told)]).toEqual(['en']);
+    told.length = 0;
+    await findBySound(film(600), { ...asr, transcribe: sounds(200) }, options());
+    expect(told.slice(0, 2)).toEqual(['en', 'de']);
+  });
+
   it('reads what a player was given in short parts, as it may not have more yet', async () => {
     api({});
     const quiet = {
