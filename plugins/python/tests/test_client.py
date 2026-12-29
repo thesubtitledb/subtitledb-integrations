@@ -17,7 +17,15 @@ import urllib.request
 
 import pytest
 import subtitledb
-from subtitledb.client import VERSION, Client, SubtitleDbError, _imdb, _ours
+from subtitledb.client import (
+    DEFAULT_API_BASE,
+    MAX_BODY,
+    VERSION,
+    Client,
+    SubtitleDbError,
+    _imdb,
+    _ours,
+)
 
 
 class FakeResponse(io.BytesIO):
@@ -350,15 +358,39 @@ def test_imdb_normalisation(value, want):
 
 
 @pytest.mark.parametrize(
-    ("url", "ok"),
+    ("api", "url", "ok"),
     [
-        ("https://api.example.test/get/1", True),
-        ("https://files.example.test/x", True),
-        ("https://example.test/x", True),
-        ("https://api.example.test.evil.com/x", False),
-        ("https://evil.com/x", False),
-        ("not a url", False),
+        (DEFAULT_API_BASE, "https://api.thesubtitledb.org/get/1", True),
+        (DEFAULT_API_BASE, "https://files.thesubtitledb.org/x", True),
+        (DEFAULT_API_BASE, "https://thesubtitledb.org/x", True),
+        (DEFAULT_API_BASE, "http://files.thesubtitledb.org/x", False),
+        (DEFAULT_API_BASE, "http://api.thesubtitledb.org/get/1", False),
+        (DEFAULT_API_BASE, "https://api.thesubtitledb.org.example.com/x", False),
+        (DEFAULT_API_BASE, "https://notthesubtitledb.org/x", False),
+        (DEFAULT_API_BASE, "ftp://api.thesubtitledb.org/x", False),
+        (DEFAULT_API_BASE, "not a url", False),
+        ("https://subs.example.co.uk", "https://subs.example.co.uk/x", True),
+        ("https://subs.example.co.uk", "https://other.co.uk/x", False),
+        ("https://subs.example.co.uk", "https://files.thesubtitledb.org/x", False),
+        ("http://192.168.1.5:8080", "http://192.168.1.5:8080/x", True),
+        ("http://192.168.1.5:8080", "https://192.168.1.5/x", True),
     ],
 )
-def test_which_hosts_count_as_ours(url, ok):
-    assert _ours(url, "https://api.example.test") is ok
+def test_which_hosts_count_as_ours(api, url, ok):
+    assert _ours(url, api) is ok
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_an_answer_is_read_up_to_a_limit(packed):
+    # Packed, this is 20 KB on the wire.
+    body = b" " * (MAX_BODY + 1)
+    headers = {"Content-Encoding": "gzip"} if packed else {}
+    c = client_with([FakeResponse(gzip.compress(body) if packed else body, headers)] * 1)
+    with pytest.raises(SubtitleDbError, match="larger than 20 MB"):
+        c.by_imdb("tt1")
+
+
+def test_an_answer_of_exactly_the_limit_is_read():
+    body = b"{}" + b" " * (MAX_BODY - 2)
+    c = client_with([FakeResponse(gzip.compress(body), {"Content-Encoding": "gzip"})])
+    assert c.by_imdb("tt1") == {}

@@ -35,6 +35,9 @@ Emby:
 | Subtitles per language, 100 to 2000                  | 500                             |
 | API address                                          | `https://api.thesubtitledb.org` |
 
+With another address set, subtitles are downloaded from that host only, so a mirror has to
+serve the files itself.
+
 [src/SubtitleDb.Jellyfin](src/SubtitleDb.Jellyfin/README.md) says what each Jellyfin
 setting does.
 

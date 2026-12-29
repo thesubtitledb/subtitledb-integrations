@@ -118,6 +118,15 @@ namespace SubtitleDb.Tests
                 Syncer.PathFor("/m", "/media/The Thing (2011).mp4", "eng", "SRT"));
         }
 
+        [Fact]
+        public void Only_a_known_extension_and_language_become_part_of_the_name()
+        {
+            Assert.Throws<ArgumentException>(() => Syncer.PathFor("/m", "/media/Film.mkv", "eng", "srt/../../x.txt"));
+            Assert.Equal(
+                Path.Combine("/m", "Film.SYNCED - TSDb.und.srt"),
+                Syncer.PathFor("/m", "/media/Film.mkv", "../../x", "srt"));
+        }
+
         /// <summary>
         /// The browser's auto sync is the same code in TypeScript. Its tests write these answers,
         /// for a made-up film and its lines spoiled in several ways.

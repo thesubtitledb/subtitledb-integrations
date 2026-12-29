@@ -23,6 +23,9 @@ The settings are on the plugin's page, under Dashboard > Plugins > TSDb.
 | Subtitles per language                    | 500                             | The most results to offer for each language, from 100 to 2000. Past 100, each further 100 is one more request.                                                                                                                                                                                        |
 | API address                               | `https://api.thesubtitledb.org` | Leave this alone unless you run your own mirror of the API.                                                                                                                                                                                                                                           |
 
+With another address set, subtitles are downloaded from that host only, so a mirror has to
+serve the files itself.
+
 ## The SYNCED copy
 
 While a copy is being lined up, every line starts with "(syncing)". When the match is

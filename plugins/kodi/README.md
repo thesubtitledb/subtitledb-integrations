@@ -56,6 +56,9 @@ Settings > Add-ons > My add-ons > Subtitles > SubtitleDB > Configure.
 | Subtitles per language, 100 to 2000 | 500                             |
 | API address                         | `https://api.thesubtitledb.org` |
 
+With another address set, subtitles are downloaded from that host only, so a mirror has to
+serve the files itself.
+
 ## Kodi details it handles
 
 - A stack plays several files as one, and the first file's name is used.

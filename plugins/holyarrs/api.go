@@ -51,16 +51,16 @@ func newAPI(base string) *apiClient {
 
 // ours is true for the API host and the files host it redirects to.
 func (c *apiClient) ours(u *url.URL) bool {
-	host, base := u.Hostname(), c.base.Hostname()
+	host, base := strings.ToLower(u.Hostname()), strings.ToLower(c.base.Hostname())
 	if u.Scheme != c.base.Scheme || host == "" {
 		return false
 	}
-	if host == base {
-		return true
-	}
-	parts := strings.Split(base, ".")
-	root := strings.Join(parts[max(0, len(parts)-2):], ".")
-	return strings.HasSuffix(host, "."+root)
+	// A mirror has the one host its address names.
+	return host == base || u.Scheme == "https" && inOurDomain(host) && inOurDomain(base)
+}
+
+func inOurDomain(host string) bool {
+	return strings.HasSuffix("."+host, ".thesubtitledb.org")
 }
 
 type statusError struct {

@@ -626,12 +626,18 @@ end
 --- True for the API's host and the files host it redirects to, nothing else. VLC
 --- follows a redirect before this file sees it, so the address a download starts
 --- from is the one that can be checked.
+--- A mirror has the one host its address names. Never from https down to http.
 function S.ours(url)
   local host, base = S.host(url), S.host(S.API_BASE)
   if not host or not base then return false end
-  if host == base then return true end
-  local root = string.match(base, "([^%.]+%.[^%.]+)$")
-  return root ~= nil and (host == root or string.sub(host, -(#root + 1)) == "." .. root)
+  local secure = string.match(url, "^[hH][tT][tT][pP][sS]:") ~= nil
+  if host == base then
+    return secure or not string.match(S.API_BASE, "^[hH][tT][tT][pP][sS]:")
+  end
+  local function in_our_domain(name)
+    return string.match("." .. name, "%.thesubtitledb%.org$") ~= nil
+  end
+  return secure and in_our_domain(host) and in_our_domain(base)
 end
 
 --- nil when a downloaded body can be a subtitle, else what it is instead. A captive
@@ -670,15 +676,20 @@ function S.with_user_agent(fn)
   return a, b
 end
 
+--- The most bytes of one answer that are read.
+S.MAX_BODY = 20 * 1024 * 1024
+
 --- Read a URL whole. Replaced in tests; in VLC this is the only network call.
 function S.fetch(url)
   return S.with_user_agent(function()
     local stream = vlc.stream(url)
     if not stream then return nil, S.NO_ANSWER .. S.API_BASE end
-    local chunks = {}
+    local chunks, size = {}, 0
     while true do
       local chunk = stream:read(65536)
       if not chunk or #chunk == 0 then break end
+      size = size + #chunk
+      if size > S.MAX_BODY then return nil, "The answer is too large" end
       chunks[#chunks + 1] = chunk
     end
     return table.concat(chunks)
