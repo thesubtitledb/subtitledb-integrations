@@ -1,22 +1,54 @@
-/** Puts the bar on a film that spot.ts saw: what the popup does when it is opened. */
+/**
+ * Puts the bar on a film that spot.ts saw: what the popup does when it is opened. It also does
+ * the lookups of the search on the video, as a page may forbid them to a script that is in it,
+ * and sees to it that a speech model is downloaded once.
+ */
 import { localeLanguages } from '@subtitledb/core';
+import { MODEL_BYTES, modelUrl } from '@subtitledb/subbot';
 import { tagRequests } from './api.js';
+import { bestFile } from './files.js';
 import { loadMessages, locale, messages, pickLocale } from './i18n.js';
-import { KEY_LANG, KEY_SETTINGS, readSettings, type Setup } from './shared.js';
+import {
+  type Asks,
+  KEY_LANG,
+  KEY_SETTINGS,
+  MODEL_CACHE,
+  NOW,
+  readSettings,
+  type Setup,
+} from './shared.js';
+import { posterUrl, seasons, suggest } from './titles.js';
 
-chrome.runtime.onMessage.addListener((m, from, answer: (on: boolean) => void) => {
-  const sender = from as { tab?: { id?: number }; frameId?: number };
-  const tabId = sender.tab?.id;
-  if ((m as { type?: unknown } | null)?.type !== 'tsdb-film' || tabId === undefined) return false;
-  offer({ tabId, frameIds: [sender.frameId ?? 0] }).then(answer, (err) => {
-    console.warn('SubtitleDB: no bar on the video', err);
-    answer(false);
-  });
+type From = { tab?: { id?: number }; frameId?: number };
+type Does = { [K in keyof Asks]: (m: Asks[K]['ask'], from: From) => Promise<Asks[K]['got']> };
+
+const does: Does = {
+  async 'tsdb-film'(_, { tab, frameId }) {
+    return tab?.id === undefined ? false : offer({ tabId: tab.id, frameIds: [frameId ?? 0] });
+  },
+  'tsdb-model': ({ model }) => keepModel(model),
+  'tsdb-titles': ({ q }) => suggest(q),
+  'tsdb-seasons': ({ imdb }) => seasons(imdb),
+  'tsdb-poster': async ({ path }) => picture(path),
+  'tsdb-subtitle': ({ hint, language, video }) => bestFile(hint, language, video),
+};
+
+chrome.runtime.onMessage.addListener((m, from, answer: (got: { ok: unknown } | null) => void) => {
+  const type = (m as { type?: unknown } | null)?.type;
+  // The worker frame has its own, which it answers itself.
+  if (typeof type !== 'string' || !Object.hasOwn(does, type)) return false;
+  void tagRequests();
+  (does[type as keyof Asks] as (m: unknown, from: unknown) => Promise<unknown>)(m, from).then(
+    (ok) => answer({ ok }),
+    (err) => {
+      console.warn(`SubtitleDB: ${type}`, err);
+      answer(null);
+    },
+  );
   return true;
 });
 
 async function offer(target: { tabId: number; frameIds: number[] }): Promise<boolean> {
-  void tagRequests();
   const saved = await chrome.storage.sync.get([KEY_LANG, KEY_SETTINGS]);
   const { ui, quality, spoken } = readSettings(saved[KEY_SETTINGS]);
   await loadMessages(ui || pickLocale(chrome.i18n.getUILanguage()));
@@ -28,11 +60,57 @@ async function offer(target: { tabId: number; frameIds: number[] }): Promise<boo
     quality,
     spoken,
   };
-  await chrome.scripting.executeScript({ target, files: ['content.js', 'ai.js'] });
+  await chrome.scripting.executeScript({ ...NOW, target, files: ['content.js', 'ai.js'] });
   const [got] = await chrome.scripting.executeScript({
+    ...NOW,
     target,
     func: (s: Omit<Setup, 'vid'>) => globalThis.__tsdb?.film(s),
     args: [setup],
   });
   return got?.result === true;
+}
+
+async function picture(path: string): Promise<string> {
+  const url = posterUrl(path);
+  const r = url ? await fetch(url) : null;
+  if (!r?.ok) throw new Error(`the poster answered ${r?.status}`);
+  let all = '';
+  for (const b of new Uint8Array(await r.arrayBuffer())) all += String.fromCharCode(b);
+  return btoa(all);
+}
+
+const coming = new Map<string, Promise<boolean>>();
+
+/**
+ * The worker that listens keeps the model once it has it all, some seconds after it began. A page
+ * that is left or a run that ends before that would mean the whole download again.
+ */
+function keepModel(model: string): Promise<boolean> {
+  let on = coming.get(model);
+  if (!on) {
+    on = download(model).finally(() => coming.delete(model));
+    coming.set(model, on);
+  }
+  return on;
+}
+
+async function download(model: string): Promise<boolean> {
+  const size = Object.hasOwn(MODEL_BYTES, model) && MODEL_BYTES[model];
+  if (!size) return false;
+  const url = modelUrl(model);
+  const cache = await caches.open(MODEL_CACHE);
+  if (await cache.match(url)) return true;
+  // This script is put to sleep after half a minute in which it calls nothing.
+  const awake = setInterval(() => void chrome.storage.sync.get(KEY_LANG), 20_000);
+  try {
+    const r = await fetch(url);
+    const bytes = r.ok ? await r.arrayBuffer() : null;
+    // The sizes listed are rounded: this is for a page of text sent in its place.
+    if (!bytes || bytes.byteLength < size * 0.9) throw new Error(`the model answered ${r.status}`);
+    const headers = { 'content-type': 'application/octet-stream' };
+    await cache.put(url, new Response(bytes, { headers }));
+    return true;
+  } finally {
+    clearInterval(awake);
+  }
 }

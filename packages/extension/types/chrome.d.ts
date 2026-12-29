@@ -41,6 +41,7 @@ declare namespace chrome {
       files?: string[];
       func?: (...args: A) => T;
       args?: A;
+      injectImmediately?: boolean;
     }): Promise<InjectionResult<Awaited<T>>[]>;
   }
   namespace permissions {

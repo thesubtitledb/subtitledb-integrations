@@ -30,6 +30,11 @@ export function serve(port = 4180) {
     const rel = normalize(path.slice(prefix.length) || 'index.html');
     if (rel.startsWith('..')) return void res.writeHead(403).end();
     const file = join(dir, rel);
+    // An ad that begins and never ends, as a slow one on a page does.
+    if (rel === 'endless.html') {
+      res.writeHead(200, { 'content-type': TYPES['.html'] });
+      return void res.write('<!doctype html><p>ad');
+    }
     let size = 0;
     try {
       size = (await stat(file)).size;

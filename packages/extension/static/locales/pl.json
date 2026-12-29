@@ -60,6 +60,7 @@
   "file.load": "Otwórz plik",
   "file.notSub": "To nie jest plik napisów",
   "bar.label": "Sterowanie napisami",
+  "bar.first": "Pierwsza linia o $1",
   "bar.earlier": "Wcześniej",
   "bar.later": "Później",
   "bar.smaller": "Mniejszy tekst",

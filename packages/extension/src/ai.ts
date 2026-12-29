@@ -52,10 +52,12 @@ import { findBySound, OPENING } from './find.js';
 import {
   type AiStart,
   type AiStatus,
+  ask,
   type FindStart,
   type FoundTitle,
   type LoadRequest,
   lastSaid,
+  MODEL_CACHE,
   type Waits,
 } from './shared.js';
 import { open, type Played } from './sound.js';
@@ -81,7 +83,10 @@ declare global {
 
 if (!globalThis.__tsdbAi) globalThis.__tsdbAi = create();
 
-const CACHE = 'tsdb-subbot';
+const CACHE = MODEL_CACHE;
+
+/** The model is wanted again: it is kept, also when the run ends before the worker did that. */
+const keepModel = (model: string) => void ask('tsdb-model', { model }).catch(() => {});
 /** A film whose first loaded part starts later than this is not named: only openings are known. */
 const LATE = 120;
 
@@ -163,9 +168,13 @@ function create(): AiApi {
       },
       () => {},
     );
+    // The page is left while it listens.
+    const left = () => keepModel(model);
+    addEventListener('pagehide', left);
     const mineNow = {
       waits: () => (sound?.waits() ? stuck(video) : null),
       stop() {
+        removeEventListener('pagehide', left);
         ac.abort();
         asr.terminate();
         sound?.close();
@@ -223,6 +232,7 @@ function create(): AiApi {
       else live({ phase: 'error', message: explain(err) });
     } finally {
       mineNow.stop();
+      left();
     }
   };
 

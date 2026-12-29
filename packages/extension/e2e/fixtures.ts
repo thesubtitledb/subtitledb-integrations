@@ -88,9 +88,25 @@ export async function showing(popup: Popup): Promise<string> {
   return popup.evaluate(async (tabId) => {
     const got = await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
+      injectImmediately: true,
       func: () => globalThis.__tsdb?.showing() ?? '',
     });
     return got.map((g) => g.result ?? '').join('');
+  }, popup.tabId);
+}
+
+/** The lines of the subtitle that is on the video. */
+export async function cuesOn(popup: Popup): Promise<{ start: number; text: string }[]> {
+  return popup.evaluate(async (tabId) => {
+    const got = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const on = globalThis.__tsdb;
+        const vid = on?.scan().loaded?.vid;
+        return vid === undefined ? [] : (on?.cues(vid) ?? []);
+      },
+    });
+    return got[0]?.result ?? [];
   }, popup.tabId);
 }
 
@@ -100,6 +116,7 @@ export async function alignTo(popup: Popup, startMs: number): Promise<void> {
     async ([tabId, ms]) => {
       await chrome.scripting.executeScript({
         target: { tabId, allFrames: true },
+        injectImmediately: true,
         func: (m: number) => {
           globalThis.__tsdb?.offset(m);
         },
@@ -119,13 +136,27 @@ export const SRT = {
   ),
 };
 
+/** Whether the bar over the video can be seen. */
+export async function barShown(popup: Popup): Promise<boolean> {
+  return popup.evaluate(async (tabId) => {
+    const [got] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => globalThis.__tsdb?.barShown() ?? false,
+    });
+    return got?.result ?? false;
+  }, popup.tabId);
+}
+
 /** The names of the buttons in the bar over the video, those that can be seen. */
-export async function barButtons(page: Page): Promise<string[]> {
+export const barButtons = (page: Page) => named(page, 'button');
+
+/** The names of all of one kind in the box over the video, which no selector reaches. */
+export async function named(page: Page, role: string): Promise<string[]> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Accessibility.enable');
   const { nodes } = await cdp.send('Accessibility.getFullAXTree');
   await cdp.detach();
-  return nodes.filter((n) => n.role?.value === 'button').map((n) => String(n.name?.value));
+  return nodes.filter((n) => n.role?.value === role).map((n) => String(n.name?.value));
 }
 
 /**
@@ -133,15 +164,23 @@ export async function barButtons(page: Page): Promise<string[]> {
  * no selector reaches, so it is found in the accessibility tree and clicked where
  * it is drawn.
  */
-export async function barButton(page: Page, name: string): Promise<void> {
+export async function barButton(page: Page, name: string | RegExp, role = 'button'): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('DOM.enable');
   await cdp.send('Accessibility.enable');
   const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-  const node = nodes.find((n) => n.role?.value === 'button' && n.name?.value === name);
-  expect(node, `a bar button named ${name}`).toBeTruthy();
+  const node = nodes.find((n) => {
+    const is = String(n.name?.value);
+    return n.role?.value === role && (typeof name === 'string' ? is === name : name.test(is));
+  });
+  expect(node, `a ${role} named ${name}`).toBeTruthy();
   const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: node?.backendDOMNodeId });
   const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = model.content;
-  await page.mouse.click((x1 + x3) / 2, (y1 + y3) / 2);
+  const at = [(x1 + x3) / 2, (y1 + y3) / 2] as const;
+  // As a viewer does: the mouse is there first, and brings back a bar that has faded.
+  await page.mouse.move(at[0] + 2, at[1]);
+  await page.mouse.move(...at);
+  await page.waitForTimeout(100);
+  await page.mouse.click(...at);
   await cdp.detach();
 }

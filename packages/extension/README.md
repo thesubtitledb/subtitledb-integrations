@@ -11,18 +11,23 @@ posters; a show then offers its seasons and episodes. Each file gets a match sco
 name. Pick a file and it is drawn over the video, in
 fullscreen too. A file from the computer works the same way.
 
-A bar at the top of the video, shown while the mouse moves over it, does the same without the
+A bar at the top left of the video, shown while the mouse moves over it, does the same without the
 popup. It comes by itself when there is a film, playing or not: a video of two minutes or more that takes up a
 good part of the window. Until then there are only two small scripts on a page. Without a subtitle it
-offers "Auto identify video" and "AI transcription", and tells how far either is. With one it
+offers "Search", "Auto identify video" and "AI transcription", and tells how far those two are. With one it
 moves the lines in half-second steps, puts them in time ("Auto sync"), resizes them, and hides
-or removes them. It fades 2.5 s after the mouse stops and 0.6 s after it leaves the video. Its
+or removes them, and until the first line comes it says when that is. It fades 2.5 s after the mouse stops and 0.6 s after it leaves the video. Its
 cross closes it for that video, for as long as the tab is open; Settings turns it off for all,
 and turned on again it is back everywhere. The style page has
 presets, font, weight, size, text and background colour, text edge, background opacity
 and height; they apply on every site. Settings has the theme (dark by default, light, or
 following the system), the interface language, hearing-impaired text (shown or removed)
 and the bar.
+
+"Search" on the bar opens a field in its place, with the titles and their posters under it. A film's
+best fitting file goes on at once; a show asks for its season and episode first. Arrow keys, Enter
+and Escape work, and nothing that is typed there reaches the player. It closes by itself when the
+player is pressed. The other files of a title are in the popup.
 
 The interface is in 23 languages: en ar de es fr he hi id it ja ko nl pl pt_BR pt_PT ro
 ru sr tr uk vi zh_CN zh_TW, Arabic and Hebrew right to left. It follows the browser's
@@ -50,7 +55,7 @@ video in the same player, nothing is drawn, and what was running for the one bef
 length, on the same page address. A file picked while an ad plays is for the film after it.
 
 "Auto identify video" names a film the page does not: SubBot's small model (44 MB, downloaded
-once) writes down what is said on the device, and `/v1/by-cues` tells which film
+once for all sites, also when the page is left before it is all there) writes down what is said on the device, and `/v1/by-cues` tells which film
 begins like that. Only the written lines are sent, never the sound. The file is then
 put on the video, in time, in the viewer's language when there is one. The corpus is
 indexed by how films begin, so it listens from the start, for ten minutes at most. It asks after
@@ -71,8 +76,9 @@ opens, as a browser lists only its first 250 files, and those read for the film 
 tried first.
 
 While it runs, the popup lists the steps: the model and its download, how far it has listened,
-the words so far with the lines it heard and when, and the lookups. On the video there is a small
-line at the top with the last words, with more and Stop when the pointer moves. Closing the bar stops what runs.
+the words so far with the lines it heard and when, and the lookups. On the video the bar is a
+small box at the top left then, with how far it is, the last words and Stop. It fades out when the
+mouse rests, as the bar always does. Closing it stops what runs.
 
 "Auto sync" puts the subtitle on screen in time with the sound, with the engine of the CDN
 loader: [auto sync](../autosync/README.md) hears where somebody speaks in a few short
@@ -109,7 +115,8 @@ From a release (`extension-v*` on the releases page):
 sound a player loads, and tells of a video inside a component, whose events do not leave it. The
 second notes the playlists the page fetches, waits until there is a film, and then has
 `background.js` inject `content.js` and `ai.js` into that frame. The popup injects them into
-every frame of the tab, and calls them through `scripting.executeScript`. Nothing is sent
+every frame of the tab, and calls them through `scripting.executeScript`, always at once: by itself
+the browser waits for each frame to have loaded, and one endless ad would hold up everything. Nothing is sent
 anywhere before the viewer asks for something, and no website is named in the code.
 The content script lives in the extension's isolated world, so the page cannot see or
 call it.
@@ -124,7 +131,10 @@ call it.
 | `src/content.ts`              | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
 | `src/overlay.ts`              | a closed shadow root over the video's rectangle, with the bar; a text track when the video itself is fullscreen                                     |
 | `src/spot.ts`, `src/film.ts`  | waits until there is a film, and what counts as one                                                                                                 |
-| `src/background.ts`           | puts the bar on that film                                                                                                                           |
+| `src/background.ts`           | puts the bar on that film, looks things up for the search on it, and finishes the download of a model                                               |
+| `src/searchbox.ts`            | the search on the video                                                                                                                             |
+| `src/keys.ts`                 | keeps what is typed there from the page                                                                                                             |
+| `src/files.ts`                | the files of a title, and the one that fits best                                                                                                    |
 | `src/names.ts`, `src/hint.ts` | title, season and episode from the player, then page metadata, then the tab title                                                                   |
 | `src/ai.ts`                   | SubBot through a core session, as the loader runs it                                                                                                |
 | `src/find.ts`                 | names a film by its first lines                                                                                                                     |

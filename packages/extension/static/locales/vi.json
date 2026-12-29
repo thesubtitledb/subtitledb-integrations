@@ -60,6 +60,7 @@
   "file.load": "Mở tệp",
   "file.notSub": "Không phải tệp phụ đề",
   "bar.label": "Điều khiển phụ đề",
+  "bar.first": "Dòng đầu tiên lúc $1",
   "bar.earlier": "Sớm hơn",
   "bar.later": "Muộn hơn",
   "bar.smaller": "Chữ nhỏ hơn",

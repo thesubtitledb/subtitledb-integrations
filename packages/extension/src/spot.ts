@@ -4,13 +4,15 @@
  * reads nothing else, and sends nothing anywhere.
  */
 import { findVideos, INSIDE, isFilm, videosOf } from './film.js';
-import { KEY_SETTINGS, readSettings } from './shared.js';
+import { watchKeys } from './keys.js';
+import { ask, KEY_SETTINGS, readSettings } from './shared.js';
 import { watchStreams } from './streams.js';
 
 /** Milliseconds before it asks again, when the film was gone by the time the bar came. */
 const AGAIN = 1000;
 
 watchStreams();
+watchKeys();
 
 let wanted = false;
 let done = false;
@@ -24,8 +26,7 @@ function look(v: HTMLVideoElement): void {
       if (v.isConnected) look(v);
     }, AGAIN);
   try {
-    chrome.runtime
-      .sendMessage({ type: 'tsdb-film' })
+    ask('tsdb-film', {})
       .then((on) => on || again())
       .catch(again);
   } catch {

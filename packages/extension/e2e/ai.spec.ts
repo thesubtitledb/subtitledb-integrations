@@ -3,6 +3,8 @@ import {
   alignTo,
   barButton,
   barButtons,
+  barShown,
+  cuesOn,
   expect,
   ORIGIN,
   openPopup,
@@ -123,6 +125,21 @@ test('a film with no title is named by its sound', async ({ open, context }) => 
   await expect(popup.locator('#list .res').first()).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('tsdb-subtitles')).toHaveCount(1);
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
+  // Named is not enough: its lines are drawn, each at its time.
+  const lines = await cuesOn(popup);
+  expect(lines.length).toBeGreaterThan(0);
+  for (const c of [lines[0], lines.at(-1)]) {
+    if (!c) continue;
+    await page.evaluate(
+      (s) => {
+        const v = document.querySelector('video') as HTMLVideoElement;
+        v.pause();
+        v.currentTime = s;
+      },
+      (c.start + 100) / 1000,
+    );
+    await expect.poll(() => showing(popup)).toContain(c.text.split('\n')[0]?.trim() ?? '');
+  }
 });
 
 test('auto sync answers in the popup and on the bar', async ({ open }) => {
@@ -261,6 +278,30 @@ test('subtitles are written for a player that feeds the video itself', async ({
   await page.evaluate(() => document.querySelector('video')?.setAttribute('loop', ''));
   await expect.poll(() => showing(popup), { timeout: 240_000, intervals: [200] }).not.toBe('');
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
+});
+
+test('the bar fades while it listens, and the mouse brings it back', async ({ open, context }) => {
+  await context.route(/\/v1\/by-cues\b/, (r) =>
+    r.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { title: null, subtitles: [] },
+    }),
+  );
+  const { page, popup } = await open('/player.html');
+  await page.bringToFront();
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page)).toContain('AI transcription');
+  await barButton(page, 'AI transcription');
+  await expect.poll(() => barButtons(page)).toContain('Stop');
+  await expect.poll(() => barShown(popup), { timeout: 10_000 }).toBe(false);
+  expect(await barButtons(page)).toContain('Stop');
+  await page.mouse.move(220, 220);
+  await expect.poll(() => barShown(popup)).toBe(true);
+  await barButton(page, 'Stop');
+  // With or without a line by then.
+  await expect.poll(() => barButtons(page)).toContain('Search');
+  expect(await barButtons(page)).not.toContain('Stop');
 });
 
 /** The film of a File, and one that a player is given piece by piece and cannot be sure of. */

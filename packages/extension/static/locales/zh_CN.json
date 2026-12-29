@@ -60,6 +60,7 @@
   "file.load": "打开文件",
   "file.notSub": "不是字幕文件",
   "bar.label": "字幕控制",
+  "bar.first": "第一行在 $1",
   "bar.earlier": "提前",
   "bar.later": "延后",
   "bar.smaller": "缩小文字",

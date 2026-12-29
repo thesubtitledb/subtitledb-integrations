@@ -60,6 +60,7 @@
   "file.load": "Dosya aç",
   "file.notSub": "Altyazı dosyası değil",
   "bar.label": "Altyazı denetimleri",
+  "bar.first": "İlk satır $1 anında",
   "bar.earlier": "Daha erken",
   "bar.later": "Daha geç",
   "bar.smaller": "Daha küçük metin",

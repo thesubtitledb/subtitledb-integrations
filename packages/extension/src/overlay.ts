@@ -11,7 +11,8 @@
  * The box also holds the control bar: a small pill at the top of the video that
  * appears while the pointer moves over it. With a subtitle it moves the lines, puts them in
  * time with the sound, resizes them, hides them or takes them off. Without one it names the
- * film by its sound or has SubBot write what is said, and tells how far that is.
+ * film by its sound, has SubBot write what is said, and tells how far that is. A title can be
+ * searched for with or without one: searchbox.ts then takes the bar's place.
  *
  * A second subtitle, in another language, is drawn as a block of its own under or over
  * the first, or at the top of the video.
@@ -20,6 +21,8 @@ import type { Cue } from '@subtitledb/core';
 import { cueLines, cuesAt, formatOffset, repeatFrom, stacked } from './cues.js';
 import { withoutHearingImpaired } from './hi.js';
 import { isRtl, t } from './i18n.js';
+import { HOST } from './keys.js';
+import { SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
 import {
   type AiStatus,
   type Dual,
@@ -28,7 +31,7 @@ import {
   type Style,
   secondColor,
 } from './shared.js';
-import { lineFor } from './steps.js';
+import { clock, lineFor } from './steps.js';
 
 const CSS = `
 :host{all:initial}
@@ -39,14 +42,14 @@ const CSS = `
 .sub.blur{filter:blur(.3em)}
 .line{padding:.04em .34em;border-radius:.14em;text-align:center;white-space:pre-wrap;
   -webkit-box-decoration-break:clone;box-decoration-break:clone}
-.bar{position:absolute;top:12px;left:50%;transform:translate(-50%,-6px);display:flex;align-items:center;
+.bar{position:absolute;top:12px;left:12px;transform:translateY(-6px);display:flex;align-items:center;
   gap:2px;padding:4px;border-radius:999px;background:rgba(44,44,46,.86);color:#fff;
   -webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);
   box-shadow:0 0 0 .5px rgba(255,255,255,.12),0 6px 20px rgba(0,0,0,.35);
   font:500 13px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
-  opacity:0;pointer-events:none;transition:opacity .35s ease,transform .35s ease;white-space:nowrap;
-  font-variant-numeric:tabular-nums;max-width:calc(100% - 16px);box-sizing:border-box}
-.bar.on{opacity:1;transform:translate(-50%,0);pointer-events:auto;transition-duration:.15s}
+  opacity:0;pointer-events:none;transition:opacity 1.5s ease,transform 1.5s ease;white-space:nowrap;
+  font-variant-numeric:tabular-nums;max-width:calc(100% - 24px);box-sizing:border-box}
+.bar.on{opacity:1;transform:none;pointer-events:auto;transition-duration:.15s}
 .bar button{all:unset;box-sizing:border-box;height:30px;min-width:30px;padding:0 10px;border-radius:999px;
   display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:inherit}
 .bar button:hover{background:rgba(255,255,255,.14)}
@@ -58,7 +61,9 @@ const CSS = `
 .bar .say{display:flex;flex-direction:column;min-width:0;max-width:44ch;padding:0 6px}
 .bar .say b{font-weight:500}
 .bar .say small{font-size:11px;color:rgba(235,235,245,.6)}
-.bar .msg{padding:0 8px;color:rgba(235,235,245,.6)}
+.bar .msg{padding:0 8px;color:rgba(235,235,245,.6);max-width:26ch;overflow:hidden;text-overflow:ellipsis;
+  line-height:1.35}
+.bar .when{color:#fff;flex:none;max-width:none}
 .bar .spin{flex:none;width:14px;height:14px;margin-inline-start:8px;box-sizing:border-box;border-radius:50%;
   border:2px solid rgba(255,255,255,.25);border-top-color:#64b5ff;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -67,24 +72,35 @@ const CSS = `
 .bar output{min-width:52px;padding:0 6px;text-align:center;color:rgba(235,235,245,.6)}
 .bar i{width:1px;height:16px;background:rgba(255,255,255,.18);margin:0 3px}
 .bar svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.bar.mini .text,.bar.mini>i,.bar.mini>button,.bar.mini small,.bar.mini .words b{display:none}
-.bar.mini .words small{display:block;font-size:12px;color:inherit}
-.bar.mini{opacity:.8;padding:5px 8px 5px 0;font-size:12px}
+.bar.runs{gap:0;padding:2px;border-radius:14px;font-size:11px}
+.bar.runs button{height:24px;min-width:24px;padding:0 7px;border-radius:12px}
+.bar.runs .say{max-width:28ch;padding:0 4px}
+.bar.runs .say b,.bar.runs .say small{line-height:1.25}
+.bar.runs .say small{font-size:10px}
+.bar.runs .spin{width:11px;height:11px;margin-inline-start:6px}
+.bar.runs svg{width:13px;height:13px}
 .bar.small .text svg{display:none}
+.bar.small button{padding:0 7px;min-width:28px}
+.bar.small output{min-width:40px;padding:0}
 @media (prefers-reduced-motion:reduce){.bar{transition:none}}
-`;
+${SEARCH_CSS}`;
 
-/** The bar fades this long after the pointer last moved over the video. */
+/** The bar fades this long after the pointer last moved over the video, also while something runs. */
 const BAR_IDLE_MS = 2500;
-/** And this long after the pointer leaves the bar or the video. */
+/** And this long after the pointer leaves the video. */
 const BAR_LEAVE_MS = 600;
 /** The top of the video the bar takes, in px. */
 const BAR_ROOM = 58;
 /** A video narrower than this has no room for the second subtitle's buttons. */
 const BAR_WIDE = 640;
 /** Nor, narrower than this, for AI transcription beside a subtitle's own. */
-const BAR_FULL = 860;
+const BAR_FULL = 960;
 /** Nor, narrower than this, for the text size. */
+const BAR_SIZES = 580;
+/** Nor, narrower than this, for the text size beside a second subtitle's, or for any of them
+ * beside what a run came to. */
+const BAR_ROOMY = 860;
+/** Narrower than this it has words without pictures. */
 const BAR_MIN = 470;
 /** How long what a run came to stays up by itself. */
 const SAY_MS = 5000;
@@ -160,6 +176,7 @@ export interface OverlayOptions {
     stop(): void;
     /** No more bar on this video. */
     close(): void;
+    search: SearchActions;
     /** Left out on a site whose player breaks when it is seeked from outside. */
     repeat?: () => void;
   };
@@ -176,7 +193,9 @@ type IconName =
   | 'repeat'
   | 'sound'
   | 'write'
-  | 'sync';
+  | 'sync'
+  | 'search'
+  | 'back';
 
 /** Icon paths; built with createElementNS, as pages with Trusted Types refuse innerHTML. */
 const ICON: Record<IconName, string[]> = {
@@ -194,6 +213,8 @@ const ICON: Record<IconName, string[]> = {
   close: ['M5 5l10 10M15 5 5 15'],
   sound: ['M3 8.5v3M6.5 6v8M10 3.5v13M13.5 6v8M17 8.5v3'],
   write: ['M3 5h14v10H3zM6 11.5h3M11 11.5h3M6 8.5h8'],
+  search: ['M14 8.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z', 'M12.6 12.6 17 17'],
+  back: ['M12.5 4 6.5 10l6 6'],
   sync: [
     'M4 9a6 6 0 0 1 10.5-3L16 7.5M16 4v3.5h-3.5',
     'M16 11a6 6 0 0 1-10.5 3L4 12.5M4 16v-3.5h3.5',
@@ -285,19 +306,24 @@ export class Overlay {
   /** What a run came to, before a subtitle's buttons. */
   private readonly news = document.createElement('span');
   private newsUntil = 0;
+  /** The title that was picked in the search. */
+  private told = '';
+  /** When the first line comes, until it does: a film is named long before anybody speaks. */
+  private readonly when = document.createElement('span');
+  private readonly search: SearchBox;
+  /** The search beside a subtitle's buttons. */
+  private readonly findBtn: HTMLButtonElement;
+  private readonly root: ShadowRoot;
   private readonly syncBtn: HTMLButtonElement;
   private barOn: boolean;
   private status: AiStatus = { phase: 'idle' };
   /** Its sound can be listened to. */
   private can = false;
-  /** The bar has something to say, and stays up for it. */
-  private telling = false;
   private raf = 0;
   private placed = '';
   private track: TextTrack | null = null;
   private trackBuilt = false;
   private barUntil = 0;
-  private overBar = false;
   private rect: DOMRect | null = null;
   /** The video that the subtitle is on, and the page it started on. */
   private film = { src: '', duration: 0, page: '' };
@@ -319,8 +345,9 @@ export class Overlay {
     this.removeHi = o.removeHi ?? false;
     this.barOn = o.bar;
     this.language = o.language ?? '';
-    this.host = document.createElement('tsdb-subtitles');
+    this.host = document.createElement(HOST);
     const root = this.host.attachShadow({ mode: 'closed' });
+    this.root = root;
     const sheet = document.createElement('style');
     sheet.textContent = CSS;
     this.wrap = document.createElement('div');
@@ -362,7 +389,11 @@ export class Overlay {
     this.msg.className = 'msg';
     this.identifyBtn = named(t('find.sound'), icon(ICON.sound), () => a.identify());
     this.writeBtn = named(t('ai.title'), icon(ICON.write), () => a.transcribe());
-    this.ask.append(this.msg, this.identifyBtn, this.writeBtn);
+    this.search = new SearchBox(a.search, icon(ICON.back), () => this.peek(BAR_IDLE_MS));
+    if (isRtl()) this.search.el.dir = 'rtl';
+    const find = () => named(t('search.go'), icon(ICON.search), () => this.search.start());
+    this.findBtn = find();
+    this.ask.append(this.msg, find(), this.identifyBtn, this.writeBtn);
 
     this.spin.className = 'spin';
     const said = this.sayBox;
@@ -371,8 +402,9 @@ export class Overlay {
     said.append(this.say, this.saySmall);
     this.stopBtn = named(t('ai.stop'), document.createTextNode(''), () => a.stop());
     this.run.append(this.spin, said, this.stopBtn);
-    for (const e of [this.msg, this.news]) e.setAttribute('role', 'status');
+    for (const e of [this.msg, this.news, this.when]) e.setAttribute('role', 'status');
     this.news.className = 'msg';
+    this.when.className = 'msg when';
     this.againBtn = named(t('ai.title'), icon(ICON.write), () => a.transcribe());
 
     this.readout = document.createElement('output');
@@ -393,10 +425,12 @@ export class Overlay {
     if (a.repeat) this.extra.push(btn(t('bar.repeat'), icon(ICON.repeat), a.repeat));
     this.subs.append(
       this.news,
+      this.when,
       btn(t('bar.earlier'), icon(ICON.earlier), () => a.shift(-500)),
       this.readout,
       btn(t('bar.later'), icon(ICON.later), () => a.shift(500)),
       this.syncBtn,
+      this.findBtn,
       this.againBtn,
       this.size,
       sep(),
@@ -412,16 +446,11 @@ export class Overlay {
       btn(t('bar.close'), icon(ICON.close), () => a.close()),
     );
     quiet(bar);
-    bar.addEventListener('pointerenter', () => {
-      this.overBar = true;
-    });
-    bar.addEventListener('pointerleave', () => {
-      this.overBar = false;
-      this.barUntil = performance.now() + BAR_LEAVE_MS;
-    });
-    root.append(bar);
+    quiet(this.search.el);
+    root.append(bar, this.search.el);
     this.syncBar();
     document.addEventListener('pointermove', this.moved, { capture: true, passive: true });
+    document.addEventListener('pointerdown', this.elsewhere, true);
     this.tick();
   }
 
@@ -472,13 +501,31 @@ export class Overlay {
     this.barUntil = Math.max(this.barUntil, performance.now() + ms);
   }
 
+  /** Says which title a subtitle is for. */
+  tell(name: string): void {
+    this.told = name;
+    this.newsUntil = performance.now() + SAY_MS;
+    this.peek(SAY_MS);
+    this.syncBar();
+  }
+
+  /** A key pressed in our box: whether it is for the search. */
+  key(e: KeyboardEvent): boolean {
+    if (!this.search.open || !this.search.el.contains(this.root.activeElement)) return false;
+    this.search.key(e);
+    return true;
+  }
+
   /** What runs on this video, and what could. */
   setStatus(s: AiStatus, can: boolean): void {
     const ended = /^(unknown|error|synced|complete|identified)$/.test(s.phase);
     if (ended && s.phase !== this.status.phase) {
       this.newsUntil = performance.now() + SAY_MS;
-      this.peek(SAY_MS);
+      this.told = '';
     }
+    // What starts or ends is seen, also when it was started from the popup.
+    if (ended ? s.phase !== this.status.phase : this.status.phase === 'idle' && s.phase !== 'idle')
+      this.peek(SAY_MS);
     this.status = s;
     this.can = can;
     this.syncBar();
@@ -542,6 +589,7 @@ export class Overlay {
   destroy(): void {
     cancelAnimationFrame(this.raf);
     document.removeEventListener('pointermove', this.moved, { capture: true });
+    document.removeEventListener('pointerdown', this.elsewhere, true);
     this.host.remove();
     if (this.track) {
       this.track.mode = 'disabled';
@@ -566,6 +614,11 @@ export class Overlay {
     }
   };
 
+  /** A press on the player ends the search. */
+  private readonly elsewhere = (e: Event) => {
+    if (!e.composedPath().includes(this.host)) this.search.close();
+  };
+
   private syncBar(): void {
     this.readout.textContent = formatOffset(this.offsetMs);
     const label = t(this.hidden ? 'bar.show' : 'bar.hide');
@@ -584,13 +637,10 @@ export class Overlay {
     this.run.hidden = !runs;
     this.subs.hidden = runs || !this.cues.length;
     this.ask.hidden = runs || this.cues.length > 0;
-    // SubBot's lines are on the video once it is live: no need to hold the bar over them.
-    this.telling = runs && s.phase !== 'live' && s.phase !== 'paused';
+    this.bar.classList.toggle('runs', runs);
 
     write(this.say, line.text);
     write(this.saySmall, line.more);
-    // Then they are all there is of it while the viewer watches.
-    this.sayBox.classList.toggle('words', line.said === true);
     const failed =
       s.phase === 'unknown'
         ? s.late
@@ -601,22 +651,25 @@ export class Overlay {
           : '';
     write(this.msg, failed ? t(failed) : s.phase === 'complete' ? t('ai.done') : '');
     const news =
-      s.phase === 'identified'
+      this.told ||
+      (s.phase === 'identified'
         ? s.title?.name
         : s.phase === 'synced' || s.phase === 'error'
           ? t(s.message)
-          : s.phase === 'complete' && t('ai.done');
+          : s.phase === 'complete' && t('ai.done'));
     write(this.news, (performance.now() < this.newsUntil && news) || '');
+    const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
+    const ahead = first - this.video.currentTime > 1;
+    write(this.when, ahead ? t('bar.first', clock(first)) : '');
     this.identifyBtn.hidden = !this.can;
     this.writeBtn.hidden = !this.can;
 
-    this.syncBtn.hidden = !this.can;
     this.placed = '';
   }
 
   /** Whether the bar has anything to offer on this video. */
   private get useful(): boolean {
-    return this.barOn && (Boolean(this.ask.hidden) || this.can);
+    return this.barOn;
   }
 
   /**
@@ -655,19 +708,17 @@ export class Overlay {
       rect.width > 1 &&
       rect.height > 1 &&
       (!fs || contains(fs, this.video));
-    // A button reached with the keyboard keeps the bar up while it has focus.
-    const asked =
-      this.overBar || performance.now() < this.barUntil || this.bar.matches(':focus-within');
-    const up = this.useful && (this.telling || asked);
-    // While the viewer watches, a run shows no more than the last words, or how far it is.
-    this.bar.classList.toggle('mini', !asked);
+    // A button reached with the keyboard keeps the bar up while it has focus; one that was
+    // clicked has it too, and does not.
+    const up =
+      this.useful &&
+      (performance.now() < this.barUntil || this.bar.querySelector(':focus-visible') !== null);
     if (!up) this.bar.classList.remove('on');
     if (visible) this.rect = rect;
     // Hidden subtitles keep the box while there is a bar to bring them back. Without any it is
     // there for the bar alone, which the keyboard finds also when it is not seen.
     if (!visible || (this.hidden && !this.barOn) || (!this.cues.length && !this.useful)) {
       if (!visible) this.rect = null;
-      this.overBar = false;
       if (this.host.isConnected) this.host.remove();
       return;
     }
@@ -675,7 +726,8 @@ export class Overlay {
     if (this.host.parentNode !== parent) parent.appendChild(this.host);
     this.place(rect);
     this.paint();
-    this.bar.hidden = !this.useful;
+    if (!this.useful) this.search.close();
+    this.bar.hidden = !this.useful || this.search.open;
     this.bar.classList.toggle('on', up);
   };
 
@@ -706,8 +758,16 @@ export class Overlay {
       w.style.fontWeight = String(this.style.weight);
     }
     this.second.el.style.fontSize = `${this.dual.size}em`;
-    for (const e of this.extra) e.hidden = !this.cues2.length || r.width < BAR_WIDE;
-    this.size.hidden = r.width < BAR_MIN;
+    const brief = !this.news.hidden && r.width < BAR_ROOMY;
+    const two = this.cues2.length > 0 && r.width >= BAR_WIDE;
+    for (const e of this.extra) e.hidden = !two || brief;
+    if (!brief && r.width < BAR_SIZES) this.when.hidden = true;
+    const full = two || !this.when.hidden;
+    this.size.hidden = brief || r.width < (full ? BAR_ROOMY : BAR_SIZES);
+    for (const b of [this.syncBtn, this.findBtn])
+      b.hidden = brief || (b === this.syncBtn && !this.can);
+    // As much of the list as there is room for over the lines.
+    this.search.el.style.maxHeight = `${Math.max(120, Math.min(380, r.height * 0.75 - 12)).toFixed(0)}px`;
     this.againBtn.hidden = !this.can || r.width < BAR_FULL;
     this.bar.classList.toggle('small', r.width < BAR_MIN);
   }

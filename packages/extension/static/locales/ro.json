@@ -60,6 +60,7 @@
   "file.load": "Deschide fișier",
   "file.notSub": "Nu e un fișier de subtitrare",
   "bar.label": "Comenzi pentru subtitrări",
+  "bar.first": "Prima linie la $1",
   "bar.earlier": "Mai devreme",
   "bar.later": "Mai târziu",
   "bar.smaller": "Text mai mic",

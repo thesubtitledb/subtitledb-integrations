@@ -17,12 +17,12 @@ import {
   parseVtt,
   type QueryResult,
   type QuerySubtitle,
-  query,
   type SubtitleDbError,
   toVtt,
 } from '@subtitledb/core';
-import { apiFetch, CLIENT, tagRequests } from './api.js';
+import { tagRequests } from './api.js';
 import { formatOffset, sortCues } from './cues.js';
+import { cuesOf, filesIn } from './files.js';
 import { byFit, type Fit, fit } from './fit.js';
 import {
   bcp47,
@@ -54,6 +54,7 @@ import {
   KEY_STYLE,
   type Loaded,
   type LoadRequest,
+  NOW,
   PRESETS,
   type Preset,
   presetOf,
@@ -185,6 +186,7 @@ async function run<A extends unknown[], T>(
   args: A,
 ): Promise<{ frameId: number; result?: Awaited<T> }[]> {
   return chrome.scripting.executeScript({
+    ...NOW,
     target: frameIds === 'all' ? { tabId, allFrames: true } : { tabId, frameIds },
     func,
     args,
@@ -240,6 +242,7 @@ async function main(): Promise<void> {
   }
   try {
     await chrome.scripting.executeScript({
+      ...NOW,
       target: { tabId, allFrames: true },
       files: ['content.js'],
     });
@@ -637,20 +640,6 @@ async function search(): Promise<void> {
   }
 }
 
-function filesIn(hint: MediaHint, language: string): Promise<QueryResult> {
-  return query({
-    hint,
-    lang: language,
-    limit: 100,
-    clientName: CLIENT,
-    downloadClient: CLIENT,
-    fetch: apiFetch,
-    removeWatermark: true,
-    convertTo: 'vtt',
-    cues: true,
-  });
-}
-
 /** The first lookup that finds a title, in order; `notFound` if none does. */
 async function firstFound(tries: (() => Promise<QueryResult>)[], notFound: unknown) {
   for (const tr of tries) {
@@ -921,11 +910,6 @@ async function pick(
     return;
   }
   renderResults();
-}
-
-async function cuesOf(r: QuerySubtitle): Promise<Cue[]> {
-  const got = await r.load();
-  return sortCues(got.cues ?? parseVtt(got.text));
 }
 
 /** Put cues on the target video, and take any other subtitle off every other frame. */
@@ -1241,7 +1225,11 @@ const setUpQuietly = () =>
   void setUp().catch((err) => console.warn('SubtitleDB: no bar on the video', err));
 
 const injectAi = (frameId: number) =>
-  chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['ai.js'] });
+  chrome.scripting.executeScript({
+    ...NOW,
+    target: { tabId, frameIds: [frameId] },
+    files: ['ai.js'],
+  });
 
 /** Runs one of ai.ts's two jobs on the video. */
 async function runAi(find: boolean): Promise<void> {

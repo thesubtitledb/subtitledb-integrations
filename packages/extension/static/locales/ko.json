@@ -60,6 +60,7 @@
   "file.load": "파일 열기",
   "file.notSub": "자막 파일이 아님",
   "bar.label": "자막 제어기",
+  "bar.first": "첫 자막은 $1",
   "bar.earlier": "앞당기기",
   "bar.later": "늦추기",
   "bar.smaller": "텍스트 작게",

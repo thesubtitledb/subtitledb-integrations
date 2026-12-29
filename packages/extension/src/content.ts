@@ -13,9 +13,12 @@ import { together } from './cues.js';
 import { FILM, findVideos, INSIDE, isFilm, videosOf } from './film.js';
 import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
-import { t, useMessages } from './i18n.js';
+import { languageLabel, t, useMessages } from './i18n.js';
+import { watchKeys } from './keys.js';
 import { Overlay } from './overlay.js';
+import type { SearchActions } from './searchbox.js';
 import {
+  ask,
   DEFAULT_DUAL,
   DEFAULT_SETTINGS,
   DEFAULT_STYLE,
@@ -131,6 +134,8 @@ function create(): ContentApi {
   let film = { src: '', duration: 0, page: '' };
 
   watchStreams();
+  watchKeys();
+  globalThis.__tsdbKeys = (e) => overlay?.key(e) ?? false;
 
   chrome.storage.sync
     .get([KEY_STYLE, KEY_SETTINGS, KEY_DUAL])
@@ -215,6 +220,46 @@ function create(): ContentApi {
     overlay?.peek(BAR_PEEK_MS);
   };
 
+  /** For the search on the video. */
+  const search = (video: HTMLVideoElement): SearchActions => ({
+    guess() {
+      try {
+        return pageHint(document, video, location.hostname).hint.title ?? '';
+      } catch {
+        return '';
+      }
+    },
+    suggest: (q) => ask('tsdb-titles', { q }),
+    seasons: (imdb) => ask('tsdb-seasons', { imdb }),
+    async poster(path) {
+      try {
+        const bytes = Uint8Array.from(atob(await ask('tsdb-poster', { path })), (c) =>
+          c.charCodeAt(0),
+        );
+        return await createImageBitmap(new Blob([bytes]));
+      } catch {
+        // No poster is fine.
+        return null;
+      }
+    },
+    async pick(hint, name) {
+      const language = setup?.languages[0] ?? 'en';
+      const was = videoKey(video);
+      const file = fileName(video.currentSrc);
+      const got = await ask('tsdb-subtitle', {
+        hint,
+        language,
+        video: { duration: video.duration || 0, ...(file ? { file } : {}) },
+      });
+      if (!got) return t('res.noneLang', languageLabel(language));
+      // Another video by now.
+      if (overlay?.video !== video || videoKey(video) !== was) return null;
+      await globalThis.__tsdb?.load({ ...got, vid: idOf(video) });
+      overlay?.tell(name);
+      return null;
+    },
+  });
+
   const refresh = () => {
     turn();
     if (!overlay) return;
@@ -260,6 +305,7 @@ function create(): ContentApi {
           saveClosed([...readClosed(), videoKey(video)]);
           refresh();
         },
+        search: search(video),
         // The player of a protected video may stop with an error when that is seeked from outside.
         ...(video.mediaKeys ? {} : { repeat: () => overlay?.repeat() }),
       },

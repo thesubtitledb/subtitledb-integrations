@@ -83,6 +83,8 @@ beforeEach(() => {
     location: { pathname: '/w', search: '', hostname: 'x', href: 'https://x/w' },
     sessionStorage: none,
     innerWidth: 1200,
+    addEventListener() {},
+    removeEventListener() {},
     window: { top: 1 },
     document: page,
     chrome: {

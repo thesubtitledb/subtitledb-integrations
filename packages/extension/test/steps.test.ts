@@ -61,7 +61,6 @@ describe('what is shown of a run', () => {
     expect(lineFor(hearing)).toEqual({
       text: 'Listening 1:05 / 10:00',
       more: 'Said last',
-      said: true,
     });
     expect(lineFor({ ...hearing, said: [], doing: 'ask' }).more).toBe('Searching SubtitleDB');
   });

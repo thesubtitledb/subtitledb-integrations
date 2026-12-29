@@ -2,6 +2,8 @@
  * What the popup and the content script pass each other, and the settings both read.
  */
 import type { Cue, MediaHint } from '@subtitledb/core';
+import type { FitVideo } from './fit.js';
+import type { Season, Suggestion } from './titles.js';
 
 export interface VideoInfo {
   /** Stable for the life of the frame's content script. */
@@ -146,6 +148,35 @@ export interface LoadRequest {
   language: string;
   id: number;
   hint?: MediaHint;
+}
+
+/** What the page's scripts ask the background script for, and what each comes back with. */
+export interface Asks {
+  /** Puts the bar on the film in this frame: whether it is there. */
+  'tsdb-film': { ask: object; got: boolean };
+  /** Has a speech model on this device for the next time, when a run ended before it was kept. */
+  'tsdb-model': { ask: { model: string }; got: boolean };
+  'tsdb-titles': { ask: { q: string }; got: Suggestion[] };
+  'tsdb-seasons': { ask: { imdb: string }; got: Season[] };
+  /** The picture's bytes in base64: a message is JSON. */
+  'tsdb-poster': { ask: { path: string }; got: string };
+  /** The file that fits best, or null when there is none in this language. */
+  'tsdb-subtitle': {
+    ask: { hint: MediaHint; language: string; video: FitVideo };
+    got: Omit<LoadRequest, 'vid'> | null;
+  };
+}
+
+/** Asks the background script. Throws when it could not. */
+export async function ask<K extends keyof Asks>(
+  type: K,
+  more: Asks[K]['ask'],
+): Promise<Asks[K]['got']> {
+  const got = (await chrome.runtime.sendMessage({ ...more, type })) as {
+    ok: Asks[K]['got'];
+  } | null;
+  if (!got) throw new Error(`no answer to ${type}`);
+  return got.ok;
 }
 
 export type SecondRequest = Pick<LoadRequest, 'vid' | 'cues' | 'label' | 'language' | 'id'>;
@@ -311,6 +342,15 @@ export function readSettings(raw: unknown): Settings {
     spoken: typeof r.spoken === 'string' && /^[a-z]{0,3}$/.test(r.spoken) ? r.spoken : '',
   };
 }
+
+/**
+ * For every script put in a page: at once, not when all of the page is there. One ad that never
+ * ends loading would keep the popup and the bar waiting for as long.
+ */
+export const NOW = { injectImmediately: true } as const;
+
+/** Where the speech models are kept, once for all sites. */
+export const MODEL_CACHE = 'tsdb-subbot';
 
 /** chrome.storage.sync keys. */
 export const KEY_STYLE = 'style';

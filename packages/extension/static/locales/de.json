@@ -60,6 +60,7 @@
   "file.load": "Datei öffnen",
   "file.notSub": "Keine Untertiteldatei",
   "bar.label": "Untertitelsteuerung",
+  "bar.first": "Erste Zeile bei $1",
   "bar.earlier": "Früher",
   "bar.later": "Später",
   "bar.smaller": "Kleinerer Text",

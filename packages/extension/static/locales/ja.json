@@ -60,6 +60,7 @@
   "file.load": "ファイルを開く",
   "file.notSub": "字幕ファイルではありません",
   "bar.label": "字幕コントロール",
+  "bar.first": "最初の字幕は $1",
   "bar.earlier": "早く",
   "bar.later": "遅く",
   "bar.smaller": "文字を小さく",

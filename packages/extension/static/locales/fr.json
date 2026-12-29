@@ -60,6 +60,7 @@
   "file.load": "Ouvrir un fichier",
   "file.notSub": "Pas un fichier de sous-titres",
   "bar.label": "Commandes des sous-titres",
+  "bar.first": "Première ligne à $1",
   "bar.earlier": "Plus tôt",
   "bar.later": "Plus tard",
   "bar.smaller": "Texte plus petit",

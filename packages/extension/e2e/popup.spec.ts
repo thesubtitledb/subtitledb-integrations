@@ -3,6 +3,7 @@ import {
   alignTo,
   barButton,
   barButtons,
+  barShown,
   EXTENSION_ID,
   expect,
   ORIGIN,
@@ -198,23 +199,18 @@ test('the bar on the video syncs and resizes without the popup', async ({ open }
   await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
   await page.mouse.move((box?.x ?? 0) + 210, (box?.y ?? 0) + 210);
 
-  const barShown = () =>
-    popup.evaluate(async (tabId) => {
-      const [got] = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => globalThis.__tsdb?.barShown() ?? false,
-      });
-      return got?.result;
-    }, popup.tabId);
-  await expect.poll(barShown).toBe(true);
+  const shown = () => barShown(popup);
+  await expect.poll(shown).toBe(true);
   await page.mouse.move(900, 650);
   await page.mouse.move(905, 655);
-  await expect.poll(barShown, { timeout: 3000 }).toBe(false);
+  await expect.poll(shown, { timeout: 3000 }).toBe(false);
   await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
   await page.mouse.move((box?.x ?? 0) + 210, (box?.y ?? 0) + 210);
-  await expect.poll(barShown).toBe(true);
+  await expect.poll(shown).toBe(true);
 
   await barButton(page, 'Later');
+  // The mouse rests on the button it has clicked, and the bar goes all the same.
+  await expect.poll(shown).toBe(false);
   // The first line starts at 0:00; half a second later it is not on screen yet.
   await expect.poll(() => showing(popup)).toBe('');
   await barButton(page, 'Bigger text');
@@ -234,7 +230,7 @@ test('the bar on the video syncs and resizes without the popup', async ({ open }
   expect(await barButtons(page)).toContain('AI transcription');
   // Out of sight, but there for the keyboard.
   await page.mouse.move(900, 650);
-  await expect.poll(barShown).toBe(false);
+  await expect.poll(shown).toBe(false);
 });
 
 test('the bar can be closed for a video, and turned off for all', async ({ open }) => {
@@ -453,4 +449,15 @@ test('the worker frame refuses to start a worker without the extension’s token
     return got;
   }, EXTENSION_ID);
   expect(answered).toBe(false);
+});
+
+test('an ad on the page that never ends loading holds nothing up', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/slow.html`, { waitUntil: 'commit' });
+  await expect(page.locator('#v')).toBeVisible();
+  // Waits for the popup to have found the video.
+  const popup = await openPopup(context, page.url());
+  await expect(popup.locator('#findBtn')).toBeVisible();
+  await popup.locator('#file').setInputFiles(SRT);
+  await expect.poll(() => showing(popup), { timeout: 5000 }).toBe('Hello from a file');
 });

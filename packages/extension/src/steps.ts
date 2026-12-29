@@ -75,7 +75,7 @@ const waiting = (w: 'load' | 'play') => t(w === 'play' ? 'ai.why.notStarted' : '
  * The same in one line, for the bar on the video, and what goes under it: the last words that
  * were heard, when there are any.
  */
-export function lineFor(s: AiStatus): { text: string; more: string; said?: boolean } {
+export function lineFor(s: AiStatus): { text: string; more: string } {
   if (s.phase === 'syncing')
     return { text: t('sync.auto'), more: s.waits ? waiting(s.waits) : t('ai.listening') };
   const steps = stepsFor(s);
@@ -85,7 +85,7 @@ export function lineFor(s: AiStatus): { text: string; more: string; said?: boole
   const text =
     at?.value === t('ai.engine') ? at.value : [at?.label, at?.value].filter(Boolean).join(' ');
   const last = at?.said?.at(-1)?.text;
-  if (last) return { text, more: last, said: true };
+  if (last) return { text, more: last };
   return {
     text,
     more: (at?.part === undefined || at.value ? also?.label : at.more) || at?.more || '',

@@ -60,6 +60,7 @@
   "file.load": "פתיחת קובץ",
   "file.notSub": "לא קובץ כתוביות",
   "bar.label": "פקדי כתוביות",
+  "bar.first": "השורה הראשונה ב-$1",
   "bar.earlier": "מוקדם יותר",
   "bar.later": "מאוחר יותר",
   "bar.smaller": "טקסט קטן יותר",

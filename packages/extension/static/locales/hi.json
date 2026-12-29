@@ -60,6 +60,7 @@
   "file.load": "फ़ाइल खोलें",
   "file.notSub": "सबटाइटल फ़ाइल नहीं है",
   "bar.label": "सबटाइटल कंट्रोल",
+  "bar.first": "पहली पंक्ति $1 पर",
   "bar.earlier": "पहले",
   "bar.later": "बाद में",
   "bar.smaller": "छोटा टेक्स्ट",
