@@ -18,6 +18,7 @@ declare namespace chrome {
   }
   namespace i18n {
     function getUILanguage(): string;
+    function detectLanguage(text: string): Promise<{ languages: Array<{ language: string }> }>;
   }
   namespace tabs {
     interface Tab {

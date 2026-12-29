@@ -22,6 +22,8 @@ export interface From {
   live?: boolean;
 }
 
+/** So long a player may have nothing before it counts as one that cannot be heard, in ms. */
+const NONE_MS = 8000;
 /** How long the playlists a page has fetched are tried for. */
 const STREAMS_MS = 15_000;
 const ANSWER_MS = 2000;
@@ -38,6 +40,26 @@ function ask(src: string): Promise<{ answer: Answer; port: MessagePort } | null>
     };
     window.postMessage({ tsdb: 'sound', src }, '*', [port2]);
   });
+}
+
+/**
+ * What the player has of the film. Between an ad and that, or as it starts, there is nothing for
+ * a moment.
+ */
+async function given(video: HTMLVideoElement, signal: AbortSignal) {
+  const until = performance.now() + NONE_MS;
+  for (;;) {
+    const src = video.currentSrc || video.src;
+    const got = await ask(src);
+    signal.throwIfAborted();
+    // The page was open before the extension was there.
+    if (!got) throw new Error('no tap');
+    got.port.close();
+    if (got.answer.is !== 'none') return { src, answer: got.answer };
+    if (performance.now() > until) throw new Error('no sound');
+    await new Promise((ok) => setTimeout(ok, 300));
+    signal.throwIfAborted();
+  }
 }
 
 /** `spawn` is to try a playlist with. What it throws has a message of its own for the viewer. */
@@ -80,14 +102,7 @@ export async function sourceOf(
     };
     return { feed: async () => ({ kind, url }), open, asPlayed: false };
   }
-  const src = video.currentSrc || video.src;
-  const got = await ask(src);
-  signal.throwIfAborted();
-  // The page was open before the extension was there.
-  if (!got) throw new Error('no tap');
-  const { answer, port } = got;
-  port.close();
-  if (answer.is === 'none') throw new Error('no sound');
+  const { src, answer } = await given(video, signal);
   if (answer.is === 'file') {
     const { file: blob } = answer;
     return { feed: async () => ({ kind: 'blob', blob }), asPlayed: false };

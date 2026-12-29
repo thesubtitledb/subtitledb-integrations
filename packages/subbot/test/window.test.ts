@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { englishFirst, orEnglish } from '../src/window.js';
+import { RATE } from '../src/audio/resample.js';
+import type { Segment } from '../src/cues.js';
+import type { Span } from '../src/schedule.js';
+import { after, englishFirst, orEnglish, whole } from '../src/window.js';
 
 describe('orEnglish', () => {
   const window = (lang: string, odds: number) => ({
@@ -36,5 +39,29 @@ describe('orEnglish', () => {
     expect(await ask('de', 30)).toBe('de');
     expect(await ask('de', 3)).toBe('en');
     expect(await ask('ja', 900)).toBe('ja');
+  });
+});
+
+describe('a sentence that goes on', () => {
+  const tokens = ['It', ' is', ' not', ' ov', 'er', ' ye'].map((text, i) => ({
+    text,
+    t0: 10 + i / 2,
+    t1: 10.5 + i / 2,
+    p: 0.9,
+  }));
+  const said = [{ t0: 10, t1: 13, text: 'It is not over ye', nsp: 0, p: 0.9, tokens }];
+  const heard = { pcm: new Int16Array(3 * RATE), at: 10, spans: [[10, 13]] as Span[] };
+
+  it('is written without the word that is being said', () => {
+    expect(whole(said, heard, 13)).toMatchObject([{ text: 'It is not over', t1: 12.5 }]);
+    expect(whole(said, { ...heard, spans: [[10, 12.6]] }, 13)).toEqual(said);
+    const one = [{ ...said[0], text: 'It', tokens: undefined }] as unknown as Segment[];
+    expect(whole(one, heard, 13)).toEqual(one);
+  });
+
+  it('gives what was said after a pause in it', () => {
+    expect(after(said, 11.5)).toMatchObject([{ text: ' over ye', t0: 11.5 }]);
+    expect(after(said, 13)).toEqual([]);
+    expect(after(said, 9)).toEqual(said);
   });
 });

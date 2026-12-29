@@ -5,7 +5,7 @@
  */
 import type { Cue } from '@subtitledb/core';
 import { languageLabel, num, t } from './i18n.js';
-import type { AiStatus, Said } from './shared.js';
+import type { AiStatus, Said, Translation } from './shared.js';
 import { clock, lineFor, mb } from './steps.js';
 
 export interface Row {
@@ -124,6 +124,7 @@ export class RunView {
 
 /** Of the video, for the strip, in parts of its length: where somebody speaks, and the viewer. */
 export interface Near {
+  translation: Translation | null;
   /** What the label says. */
   label: string;
   lines: Array<[number, number]>;

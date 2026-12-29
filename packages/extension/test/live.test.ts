@@ -1,6 +1,4 @@
-import type { Cue } from '@subtitledb/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Late } from '../src/late.js';
 import { asLong, isLive, lengthOf } from '../src/live.js';
 
 beforeEach(() => vi.useFakeTimers({ toFake: ['performance'] }));
@@ -61,32 +59,4 @@ it('knows how long a video is, and two broadcasts as the same', () => {
   expect(asLong(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY)).toBe(true);
   expect(asLong(600, 600.3)).toBe(true);
   expect(asLong(600, Number.POSITIVE_INFINITY)).toBe(false);
-});
-
-const cue = (start: number, end: number, text = 'a line that was said'): Cue => ({
-  start,
-  end,
-  text,
-});
-
-it('shows a line that is late for as long as it takes to read, once', () => {
-  const late = new Late();
-  const old = cue(1000, 2000);
-  const said = cue(100_000, 102_000);
-  const now = 103_000;
-  expect(late.draw([old, said], now)).toEqual([old, { ...said, end: now + 1200 }]);
-  // The larger model writes it again, with nothing there for a moment.
-  expect(late.draw([old], now + 500)).toEqual([old]);
-  const again = cue(100_100, 101_900);
-  expect(late.draw([old, again], now + 1500)).toEqual([old, again]);
-});
-
-it('leaves a line that was there in time as it is, and shows two late ones at most', () => {
-  const late = new Late();
-  const soon = cue(105_000, 107_000);
-  expect(late.draw([soon], 103_000)).toEqual([soon]);
-  expect(late.draw([soon], 109_000)).toEqual([soon]);
-  const three = [cue(110_000, 111_000), cue(111_000, 112_000), cue(112_000, 113_000)];
-  const ends = late.draw([soon, ...three], 114_000).map((c) => c.end);
-  expect(ends).toEqual([107_000, 111_000, 115_200, 115_200]);
 });

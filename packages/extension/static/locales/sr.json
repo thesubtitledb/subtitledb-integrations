@@ -160,5 +160,15 @@
   "bar.close": "Zatvori za ovaj video",
   "ai.err": "Nije uspelo. Pokušajte ponovo.",
   "ai.none": "Nema govora",
-  "ai.err.sound": "Zvuk se ne može pročitati"
+  "ai.err.sound": "Zvuk se ne može pročitati",
+  "tr.title": "AI prevod",
+  "tr.to": "Prevedi na",
+  "tr.go": "Prevedi",
+  "tr.doing": "Prevođenje $1 / $2",
+  "tr.done": "Prevedeno: $1",
+  "tr.has": "Pronađeni titlovi: $1",
+  "tr.use": "Koristi ove",
+  "tr.anyway": "Ipak prevedi",
+  "tr.original": "Prikaži original",
+  "tr.no": "Ovaj jezik ne može da se prevede"
 }

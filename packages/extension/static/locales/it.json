@@ -160,5 +160,15 @@
   "bar.close": "Chiudi per questo video",
   "ai.err": "Non ha funzionato. Riprova.",
   "ai.none": "Nessun parlato trovato",
-  "ai.err.sound": "Impossibile leggere il suono"
+  "ai.err.sound": "Impossibile leggere il suono",
+  "tr.title": "Traduzione IA",
+  "tr.to": "Traduci in",
+  "tr.go": "Traduci",
+  "tr.doing": "Traduzione $1 / $2",
+  "tr.done": "Tradotto: $1",
+  "tr.has": "Sottotitoli trovati: $1",
+  "tr.use": "Usa questi",
+  "tr.anyway": "Traduci comunque",
+  "tr.original": "Mostra originale",
+  "tr.no": "Impossibile tradurre questa lingua"
 }

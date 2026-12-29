@@ -160,5 +160,15 @@
   "bar.close": "对此视频关闭",
   "ai.err": "未成功，请重试。",
   "ai.none": "没有人声",
-  "ai.err.sound": "无法读取声音"
+  "ai.err.sound": "无法读取声音",
+  "tr.title": "AI 翻译",
+  "tr.to": "翻译成",
+  "tr.go": "翻译",
+  "tr.doing": "正在翻译 $1 / $2",
+  "tr.done": "已翻译：$1",
+  "tr.has": "已有字幕：$1",
+  "tr.use": "使用这些字幕",
+  "tr.anyway": "仍然翻译",
+  "tr.original": "显示原文",
+  "tr.no": "无法翻译此语言"
 }

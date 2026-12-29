@@ -160,5 +160,15 @@
   "bar.close": "Închide pentru acest videoclip",
   "ai.err": "Nu a mers. Încearcă din nou.",
   "ai.none": "Nu s-a găsit vorbire",
-  "ai.err.sound": "Sunetul nu poate fi citit"
+  "ai.err.sound": "Sunetul nu poate fi citit",
+  "tr.title": "Traducere AI",
+  "tr.to": "Tradu în",
+  "tr.go": "Tradu",
+  "tr.doing": "Se traduce $1 / $2",
+  "tr.done": "Tradus: $1",
+  "tr.has": "Subtitrări găsite: $1",
+  "tr.use": "Folosește-le",
+  "tr.anyway": "Tradu oricum",
+  "tr.original": "Arată originalul",
+  "tr.no": "Limba aceasta nu poate fi tradusă"
 }

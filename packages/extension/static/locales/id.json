@@ -160,5 +160,15 @@
   "bar.close": "Tutup untuk video ini",
   "ai.err": "Tidak berhasil. Coba lagi.",
   "ai.none": "Tidak ada ucapan",
-  "ai.err.sound": "Suara tidak bisa dibaca"
+  "ai.err.sound": "Suara tidak bisa dibaca",
+  "tr.title": "Terjemahan AI",
+  "tr.to": "Terjemahkan ke",
+  "tr.go": "Terjemahkan",
+  "tr.doing": "Menerjemahkan $1 / $2",
+  "tr.done": "Diterjemahkan: $1",
+  "tr.has": "Subtitel ditemukan: $1",
+  "tr.use": "Pakai ini",
+  "tr.anyway": "Tetap terjemahkan",
+  "tr.original": "Tampilkan asli",
+  "tr.no": "Bahasa ini tidak bisa diterjemahkan"
 }

@@ -160,5 +160,15 @@
   "bar.close": "Close for this video",
   "ai.err": "Did not work. Try again.",
   "ai.none": "No speech found",
-  "ai.err.sound": "Cannot read the sound"
+  "ai.err.sound": "Cannot read the sound",
+  "tr.title": "AI translation",
+  "tr.to": "Translate to",
+  "tr.go": "Translate",
+  "tr.doing": "Translating $1 / $2",
+  "tr.done": "Translated: $1",
+  "tr.has": "$1 subtitles found",
+  "tr.use": "Use these",
+  "tr.anyway": "Translate anyway",
+  "tr.original": "Show original",
+  "tr.no": "Cannot translate this language"
 }

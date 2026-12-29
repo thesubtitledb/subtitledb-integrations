@@ -160,5 +160,15 @@
   "bar.close": "Für dieses Video schließen",
   "ai.err": "Hat nicht geklappt. Erneut versuchen.",
   "ai.none": "Keine Sprache gefunden",
-  "ai.err.sound": "Ton nicht lesbar"
+  "ai.err.sound": "Ton nicht lesbar",
+  "tr.title": "KI-Übersetzung",
+  "tr.to": "Übersetzen in",
+  "tr.go": "Übersetzen",
+  "tr.doing": "Übersetze $1 / $2",
+  "tr.done": "Übersetzt: $1",
+  "tr.has": "Untertitel gefunden: $1",
+  "tr.use": "Diese verwenden",
+  "tr.anyway": "Trotzdem übersetzen",
+  "tr.original": "Original anzeigen",
+  "tr.no": "Diese Sprache geht nicht"
 }

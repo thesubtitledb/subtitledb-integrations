@@ -160,5 +160,15 @@
   "bar.close": "Fermer pour cette vidéo",
   "ai.err": "Échec. Réessayez.",
   "ai.none": "Aucune parole trouvée",
-  "ai.err.sound": "Impossible de lire le son"
+  "ai.err.sound": "Impossible de lire le son",
+  "tr.title": "Traduction IA",
+  "tr.to": "Traduire en",
+  "tr.go": "Traduire",
+  "tr.doing": "Traduction $1 / $2",
+  "tr.done": "Traduit : $1",
+  "tr.has": "Sous-titres trouvés : $1",
+  "tr.use": "Les utiliser",
+  "tr.anyway": "Traduire quand même",
+  "tr.original": "Afficher l'original",
+  "tr.no": "Impossible de traduire cette langue"
 }

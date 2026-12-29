@@ -322,7 +322,7 @@ test('the bar comes before the player loads anything, and what is pressed waits 
     .toMatch(/First line at 0:\d\d|Listening 0:\d\d/);
 });
 
-for (const how of ['', '&anew'])
+for (const how of ['', '&anew', '&anew=over'])
   test(`a subtitle picked before the player loads anything is there when it plays${how}`, async ({
     context,
   }) => {
@@ -340,19 +340,61 @@ for (const how of ['', '&anew'])
     expect(await showing(popup)).toBe('Hello from a file');
   });
 
-test('the bar and what was pressed go to the video a player makes when it is played', async ({
+for (const how of ['&anew', '&anew=over'])
+  test(`the bar and what was pressed go to the video a player makes when it is played${how}`, async ({
+    context,
+  }) => {
+    const page = await context.newPage();
+    await page.goto(`${ORIGIN}/player.html?long=700&lazy&still${how}`);
+    await page.mouse.move(200, 200);
+    await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
+    await barButton(page, 'AI transcription');
+    await expect.poll(() => said(page)).toContain('Press play first');
+    await page.mouse.click(500, 200);
+    await expect
+      .poll(() => said(page), { timeout: 60_000 })
+      .toMatch(/First line at 0:\d\d|Listening 0:\d\d/);
+  });
+
+test('the next film has its own name, and the bar, before it is played', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700&named=Sintel`);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(1, { timeout: 20_000 });
+  const popup = await openPopup(context, page.url());
+  await expect(popup.locator('#q')).toHaveValue('Sintel');
+  await popup.locator('#file').setInputFiles(SRT);
+  await expect.poll(() => showing(popup)).toBe('Hello from a file');
+  await page.bringToFront();
+  await page.evaluate(() => (window as unknown as { another(t: string): void }).another('Heat'));
+  await page.waitForTimeout(1500);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(1);
+  expect(await showing(popup)).toBe('');
+  const again = await openPopup(context, page.url());
+  await expect(again.locator('#q')).toHaveValue('Heat');
+  // What is started on the video shows in the popup that is open.
+  await page.bringToFront();
+  await barButton(page, 'AI transcription');
+  await expect(again.locator('#aiStop')).toBeVisible({ timeout: 10_000 });
+});
+
+test('a subtitle picked for a film that was never played is not for the next one', async ({
   context,
 }) => {
   const page = await context.newPage();
-  await page.goto(`${ORIGIN}/player.html?long=700&lazy&anew&still`);
-  await page.mouse.move(200, 200);
-  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
-  await barButton(page, 'AI transcription');
-  await expect.poll(() => said(page)).toContain('Press play first');
+  await page.goto(`${ORIGIN}/player.html?long=700&named=Sintel&lazy&still`);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(1, { timeout: 20_000 });
+  const popup = await openPopup(context, page.url());
+  await popup.locator('#file').setInputFiles(SRT);
+  await expect.poll(() => showing(popup)).toBe('Hello from a file');
+  await page.bringToFront();
+  await page.evaluate(() => {
+    const w = window as unknown as { another(t: string, long: number): void };
+    w.another('Heat', 800);
+  });
   await page.mouse.click(500, 200);
-  await expect
-    .poll(() => said(page), { timeout: 60_000 })
-    .toMatch(/First line at 0:\d\d|Listening 0:\d\d/);
+  await expect.poll(() => page.evaluate(() => document.querySelector('video')?.duration)).toBe(800);
+  await expect.poll(() => showing(popup)).toBe('');
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(1);
 });
 
 test('the bar goes from a video that turns out to be short, and stays closed once closed', async ({
@@ -710,5 +752,8 @@ test('a broadcast of which only the last half minute is kept has the bar too', a
   await page.mouse.move(200, 200);
   await page.mouse.move(210, 210);
   await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
-  expect(await barButtons(page)).not.toContain('Auto identify video');
+  // It is a film until it has got longer.
+  await expect
+    .poll(() => barButtons(page), { timeout: 20_000 })
+    .not.toContain('Auto identify video');
 });

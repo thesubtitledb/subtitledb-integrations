@@ -139,3 +139,26 @@ it('knows a broadcast by its playlist too, where the player has not shown it yet
   const from = await sourceOf(video, () => w, new AbortController().signal);
   expect(from).toMatchObject({ asPlayed: true, live: true });
 });
+
+it('waits for a player that has no sound yet, as it starts or after an ad', async () => {
+  page();
+  const said = ['none', 'none', 'fed'];
+  const asked: string[] = [];
+  vi.stubGlobal('window', {
+    postMessage(m: { src: string }, _: string, [port]: MessagePort[]) {
+      asked.push(m.src);
+      port?.postMessage({ is: said.shift() });
+    },
+  });
+  const player = { ...video, currentSrc: 'blob:ad' };
+  setTimeout(() => {
+    player.currentSrc = 'blob:film';
+  }, 100);
+  const from = await sourceOf(
+    player as HTMLVideoElement,
+    workers(1).spawn,
+    new AbortController().signal,
+  );
+  expect(from.asPlayed).toBe(true);
+  expect(asked).toEqual(['blob:ad', 'blob:film', 'blob:film']);
+});

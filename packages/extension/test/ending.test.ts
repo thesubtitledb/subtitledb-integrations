@@ -23,6 +23,7 @@ vi.mock('../src/overlay.js', () => ({
     }
     here = () => true;
     setBar() {}
+    setTranslation() {}
     setStatus() {}
     setSecond() {}
     setOffset() {}

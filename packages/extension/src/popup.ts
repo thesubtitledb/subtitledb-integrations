@@ -36,6 +36,7 @@ import {
   pickLocale,
   t,
 } from './i18n.js';
+import { sameLanguage } from './mt-files.js';
 import { shorterTitles } from './names.js';
 import { edgeShadow, FAMILY } from './overlay.js';
 import { type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
@@ -72,7 +73,7 @@ import {
   TEXT_COLORS,
   within,
 } from './shared.js';
-import { clock, lineFor, mb } from './steps.js';
+import { clock, labelFor, mb } from './steps.js';
 import { posterUrl, type Season, type Suggestion, seasons, suggest } from './titles.js';
 
 const SITE = 'https://thesubtitledb.org';
@@ -81,7 +82,7 @@ const PAGE = 30;
 /** Files tried for the second subtitle before the best timed of them is kept. */
 const TRIES = 3;
 
-type Frame = FrameScan & { frameId: number; ai: AiStatus | null };
+type Frame = FrameScan & { frameId: number; ai: AiStatus | null; near: Near | null };
 interface Target {
   frameId: number;
   vid: number;
@@ -152,7 +153,7 @@ async function scan(): Promise<void> {
   const look = (frames: number[] | 'all') =>
     run(frames, () => {
       const tsdb = globalThis.__tsdb;
-      return tsdb ? { scan: tsdb.scan(), ai: globalThis.__tsdbAi?.status() ?? null } : null;
+      return tsdb ? { scan: tsdb.scan(), ai: tsdb.status(), near: tsdb.near() } : null;
     }, []);
   const got = await within(look('all'), FRAMES_S).catch(() => look([0]));
   frames = got
@@ -160,6 +161,7 @@ async function scan(): Promise<void> {
     .map((g) => ({
       ...(g.result?.scan as FrameScan),
       ai: g.result?.ai ?? null,
+      near: g.result?.near ?? null,
       frameId: g.frameId,
     }));
 }
@@ -261,6 +263,7 @@ function render(): void {
   ready = true;
   openPage(page);
   $('fileBtn').hidden = false;
+  near = frames.find((f) => f.frameId === target?.frameId)?.near ?? null;
   if (withAi?.ai?.phase === 'identified') {
     // Named while this was closed.
     if (withAi.ai.title && loaded) fillFound(withAi.ai.title);
@@ -271,6 +274,7 @@ function render(): void {
     if (withAi?.ai) pollAi();
   }
   setUpQuietly();
+  watchBar();
   if (isResolvableForm()) void search();
   else $('q').focus();
 }
@@ -1024,10 +1028,7 @@ function renderNow(): void {
   if (!loaded) return;
   renderSecond();
   $('nowLabel').textContent = loaded.label;
-  $('nowMeta').textContent =
-    loaded.id || loaded.label === t('ai.title')
-      ? languageLabel(loaded.language)
-      : t('now.fromFile');
+  renderMeta();
   $('nowOffset').textContent = formatOffset(loaded.offsetMs);
   $('nowReset').hidden = !loaded.offsetMs;
   const hide = $('nowHide');
@@ -1035,6 +1036,16 @@ function renderNow(): void {
   const label = loaded.hidden ? t('now.show') : t('now.hide');
   hide.title = label;
   hide.setAttribute('aria-label', label);
+}
+
+function renderMeta(): void {
+  if (!loaded) return;
+  const own =
+    loaded.id || loaded.label === t('ai.title')
+      ? languageLabel(loaded.language)
+      : t('now.fromFile');
+  const to = near?.translation?.to;
+  $('nowMeta').textContent = to ? `${own} → ${languageLabel(to)}` : own;
 }
 
 async function onTarget<T>(fn: (arg: T) => Loaded | null | undefined, arg: T): Promise<void> {
@@ -1061,6 +1072,8 @@ function aiText(s: AiStatus): string {
       return s.title?.name ? t('find.found', s.title.name) : '';
     case 'complete':
       return t('ai.done');
+    case 'translated':
+      return t('tr.done', languageLabel(s.to));
     case 'unknown':
       return t(s.late ? 'find.late' : 'find.none');
     case 'error':
@@ -1076,21 +1089,25 @@ function renderAi(s: AiStatus): void {
   currentAi = s;
   renderSync();
   const v = targetVideo();
-  const mine: AiStatus = s.phase.startsWith('sync') ? { phase: 'idle' } : s;
+  // What auto sync came to is told beside its button.
+  const mine: AiStatus = s.phase === 'synced' ? { phase: 'idle' } : s;
   const line = runView.show(mine);
   const running = Boolean(line);
-  const label = near?.label ?? '';
+  // The words on the video, or what they will be in a moment.
+  const none = { told: '', fresh: false, lines: false, first: null };
+  const label = near?.label ?? labelFor(mine, none).text;
   $('ai').hidden = !running;
   $('aiTitle').hidden = !label || label === line;
   $('aiTitle').textContent = label;
   $('tools').hidden = !v;
   for (const [id, on] of [
     ['findBtn', running && Boolean(mine.find)],
-    ['aiStart', running && !mine.find],
+    ['aiStart', running && !mine.find && !/^(translating|syncing)$/.test(mine.phase)],
   ] as const) {
     $<HTMLButtonElement>(id).disabled = Boolean(v?.aiBlocked) || on;
     $(id).classList.toggle('busy', on);
   }
+  renderTr(mine);
   const far = progressOf(mine);
   $('aiMore').hidden = !far;
   const more = Boolean(far) && $('aiMore').getAttribute('aria-expanded') === 'true';
@@ -1102,8 +1119,53 @@ function renderAi(s: AiStatus): void {
   $('aiText').hidden = !text;
   $('aiText').textContent = text;
   $('aiText').classList.toggle('bad', mine.phase === 'error');
-  $('aiText').classList.toggle('found', mine.phase === 'identified');
+  $('aiText').classList.toggle('found', /^(identified|translated)$/.test(mine.phase));
   $('aiText').classList.toggle('none', mine.phase === 'unknown');
+}
+
+let trOpen = false;
+
+/** AI translation of what is on the video: the button, and what it asks. */
+function renderTr(s: AiStatus): void {
+  const n = near?.translation ?? null;
+  const on = s.phase === 'translating';
+  const btn = $<HTMLButtonElement>('trBtn');
+  btn.hidden = !n?.can;
+  btn.disabled = on;
+  btn.classList.toggle('busy', on);
+  $('trName').textContent = t(n?.to && !on ? 'tr.original' : 'tr.title');
+  const q = n?.question ?? null;
+  if (!n?.can || n.to || on) trOpen = false;
+  $('tr').hidden = !trOpen && !q;
+  btn.setAttribute('aria-expanded', String(!$('tr').hidden));
+  $('trPick').hidden = Boolean(q);
+  $('trAsk').hidden = !q;
+  if (q) {
+    $('trHas').textContent = t('tr.has', languageLabel(q.to));
+    $('trTitle').textContent = q.title;
+  }
+  if (loaded) renderMeta();
+}
+
+function openTr(): void {
+  const n = near?.translation;
+  if (!n) return;
+  if (n.to) return void onVideo(() => globalThis.__tsdb?.original());
+  trOpen = !trOpen;
+  const codes = [...new Set([n.next, ...COMMON])].filter((c) => !sameLanguage(c, n.from));
+  const select = $<HTMLSelectElement>('trTo');
+  select.replaceChildren(
+    ...codes.map((c) => new Option(languageLabel(c), c, c === n.next, c === n.next)),
+  );
+  renderTr(currentAi);
+}
+
+/** Something of the content script that shows in what it says next. */
+async function onVideo<A extends unknown[]>(fn: (...a: A) => void, ...args: A): Promise<void> {
+  if (!target) return;
+  await run([target.frameId], fn, args).catch(() => {});
+  await onScreen();
+  pollAi();
 }
 
 /** Auto sync of the subtitle on screen, for a video whose sound can be read. */
@@ -1112,16 +1174,17 @@ function renderSync(): void {
   const on = s.phase === 'syncing';
   $('syncRow').hidden =
     !loaded || targetVideo()?.aiBlocked !== null || targetVideo()?.live === true;
-  $('syncLabel').textContent = t(on ? 'ai.stop' : 'sync.auto');
+  $<HTMLButtonElement>('syncBtn').disabled = on;
+  $('syncBtn').classList.toggle('busy', on);
   $('syncSpin').hidden = !on;
-  $('syncText').textContent = on ? lineFor(s).more : syncSaid(s);
+  $('syncText').textContent = syncSaid(s);
 }
 
 const syncSaid = (s: AiStatus) => (s.phase === 'synced' ? aiText(s) : '');
 
 async function runSync(): Promise<void> {
   if (!target || !loaded) return;
-  if (currentAi.phase === 'syncing') return stopAi();
+  near = null;
   renderAi({ phase: 'syncing' });
   const [res] = await run([target.frameId], (vid: number) => globalThis.__tsdbAi?.sync(vid), [
     loaded.vid,
@@ -1165,6 +1228,7 @@ const injectAi = (frameId: number) =>
 async function runAi(find: boolean): Promise<void> {
   if (!target) return;
   const tg = target;
+  near = null;
   renderAi({
     phase: 'loading',
     step: 'engine',
@@ -1200,11 +1264,14 @@ async function runAi(find: boolean): Promise<void> {
 async function onScreen(): Promise<void> {
   await scan().catch(() => {});
   loaded = frames.find((f) => f.loaded)?.loaded ?? null;
+  near = frames.find((f) => f.frameId === target?.frameId)?.near ?? null;
   renderNow();
+  renderTr(currentAi);
 }
 
 async function stopAi(): Promise<void> {
   stopAiPoll();
+  if (currentAi.phase === 'translating') return onVideo(() => globalThis.__tsdb?.original());
   if (target) await run([target.frameId], () => globalThis.__tsdbAi?.finish(), []).catch(() => {});
   renderAi({ phase: 'idle' });
   await onScreen();
@@ -1217,7 +1284,7 @@ function pollAi(named = false): void {
     if (!target) return;
     const [res] = await run(
       [target.frameId],
-      () => ({ s: globalThis.__tsdbAi?.status(), near: globalThis.__tsdb?.near() ?? null }),
+      () => ({ s: globalThis.__tsdb?.status(), near: globalThis.__tsdb?.near() ?? null }),
       [],
     ).catch(() => []);
     if (!aiTimer) return;
@@ -1229,12 +1296,27 @@ function pollAi(named = false): void {
       named = true;
       return found(s.title);
     }
-    if (/^(idle|error|complete|unknown|synced)$/.test(s.phase)) stopAiPoll();
+    if (/^(idle|error|complete|unknown|synced|translated)$/.test(s.phase)) stopAiPoll();
     // It was another episode, and is off again.
     if (named || /^(synced|complete|idle)$/.test(s.phase)) await onScreen();
     named = false;
     renderAi(s);
-  }, 600);
+  }, 300);
+}
+
+/** What is started on the video shows here as well. */
+function watchBar(): void {
+  setInterval(async () => {
+    if (aiTimer || !target) return;
+    const [res] = await run([target.frameId], () => globalThis.__tsdb?.status(), []).catch(
+      () => [],
+    );
+    const s = res?.result;
+    if (aiTimer || !s || !/^(loading|listening|live|hearing|syncing|translating)$/.test(s.phase))
+      return;
+    renderAi(s);
+    pollAi();
+  }, 1500);
 }
 
 /** The film is known, and its subtitle is on the video already. */
@@ -1609,6 +1691,18 @@ function wireStatic(): void {
     ),
   );
   $('aiStart').onclick = () => void runAi(false);
+  $('trBtn').onclick = openTr;
+  $('trGo').onclick = () => {
+    const to = $<HTMLSelectElement>('trTo').value;
+    const none = { loaded: 0, total: 0, ready: false, done: 0, count: 0 };
+    renderAi({ phase: 'translating', to, search: true, ...none });
+    void onVideo((code: string) => void globalThis.__tsdb?.translate(code), to);
+  };
+  for (const [id, use] of [
+    ['trUse', true],
+    ['trAnyway', false],
+  ] as const)
+    $(id).onclick = () => void onVideo((u: boolean) => globalThis.__tsdb?.answer(u), use);
   $('aiStop').onclick = () => void stopAi();
   $('aiText').onclick = () => {
     if (currentAi.phase !== 'unknown') return;

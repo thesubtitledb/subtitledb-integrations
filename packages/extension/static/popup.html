@@ -105,6 +105,21 @@
   <section class="tools" id="tools" hidden>
     <button class="btn ghost" type="button" id="findBtn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8.5v3M6.5 6v8M10 3.5v13M13.5 6v8M17 8.5v3"/></svg><span data-i18n="find.sound">Auto identify video</span></button>
     <button class="btn ghost" type="button" id="aiStart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14v9H3zM6 9h4M12 9h2M6 11.5h2M10 11.5h4"/></svg><span data-i18n="ai.title">AI transcription</span></button>
+    <button class="btn ghost" type="button" id="trBtn" aria-expanded="false" aria-controls="tr"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5h8.5M6.75 3v2M9.5 5c-.6 3.2-3 5.7-6.2 7M4.7 8c.8 1.9 2.2 3.2 4 4M9.8 17l3.7-8.7L17.2 17M11.2 14h4.6"/></svg><span id="trName">AI translation</span></button>
+  </section>
+  <section class="tile tr" id="tr" hidden>
+    <div class="tr-h" id="trPick">
+      <label class="row"><span data-i18n="tr.to">Translate to</span><select id="trTo"></select></label>
+      <button class="pill" type="button" id="trGo" data-i18n="tr.go">Translate</button>
+    </div>
+    <div id="trAsk" hidden>
+      <p class="ai-t" id="trHas"></p>
+      <p class="tr-t" id="trTitle"></p>
+      <div class="tr-h">
+        <button class="pill" type="button" id="trUse" data-i18n="tr.use">Use these</button>
+        <button class="pill" type="button" id="trAnyway" data-i18n="tr.anyway">Translate anyway</button>
+      </div>
+    </div>
   </section>
   <p class="ai-s" id="aiText" role="status" hidden></p>
   <section class="tile ai" id="ai" hidden>

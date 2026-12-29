@@ -125,19 +125,24 @@ describe('a run over what the player has', () => {
   });
 
   it.each([
-    // Cores, how many seconds ahead the player loads, and how late a line may be then.
-    [8, 12, 0],
-    [2, 12, 0],
-    [8, 2, 4],
-    [2, 2, 4],
+    // Cores, how many seconds ahead the player loads, how late a line may be then, and how many
+    // seconds somebody talks without a pause.
+    [8, 12, 0, 0],
+    [2, 12, 0, 0],
+    [8, 2, 4, 0],
+    [2, 2, 4, 0],
+    [8, 2, 2.5, 20],
+    [2, 2, 2.5, 20],
   ])(
-    'goes on with a broadcast until that ends, on %i cores and %i s ahead',
-    async (cores, ahead, late) => {
+    'goes on with a broadcast until that ends, on %i cores and %i s ahead, late by %f s, in talk of %i s',
+    async (cores, ahead, late, talk) => {
       vi.stubGlobal('navigator', { hardwareConcurrency: cores, deviceMemory: 8 });
       const [start, end] = [5000, 5700];
       const truth = [];
-      for (let t = 4900.5; t < end - 2; t += 2)
-        truth.push({ t0: t, t1: t + 1.4, text: `line at ${t}` });
+      for (let t = 4900.5; t < end - 2; t += 2) {
+        const pause = talk && t % (talk + 2) > 2 ? 0 : 0.6;
+        truth.push({ t0: t, t1: t + 2 - pause, text: `line at ${t}` });
+      }
       const msPerSec = { 'tiny-q8_0': 100, 'base-q8_0': 300, parakeet: 300 };
       const { spawn, log } = fakeSpawn({ truth, duration: end, msPerSec });
       const from = performance.now();
@@ -191,6 +196,9 @@ describe('a run over what the player has', () => {
       const all = truth.filter((l) => l.t0 > start);
       for (const l of all) expect(delays.get(l.text), l.text).toBeDefined();
       expect(Math.max(...[...delays.values()].slice(5))).toBeLessThanOrEqual(late);
+      // What is said without a pause is written while it is said, and again when there is more of it.
+      const again = log.windows.filter((w, i, all) => all.some((x, j) => j > i && x.t0 === w.t0));
+      if (talk && cores > 2) expect(again.length).toBeGreaterThan(20);
       // What it heard is let go of, and what came before is not asked for.
       const [kept = 0] = log.keeps.filter((k) => k.length).at(-1)?.[0] ?? [];
       expect(kept).toBeGreaterThan(end - 310);

@@ -7,7 +7,9 @@
   // A player that feeds the video itself. ?long= is how long it says the film is, ?list=
   // makes it read the playlist too, ?still= does not play it, and
   // ?inside= puts the video in a component. ?lazy= loads nothing before it is clicked, under
-  // a cover as many players have, and ?anew= makes a new video of it then.
+  // a cover as many players have, and ?anew= makes a new video of it then: ?anew=over leaves the
+  // first one under it. another() goes on to the next film as many sites do: the address and the
+  // title are new, what else the page says of itself is not, and it is not loaded yet.
   const q = new URLSearchParams(location.search);
   let v = document.querySelector('video');
   const list = '/media/hls-opus/audio.m3u8';
@@ -45,11 +47,27 @@
   if (q.has('anew'))
     pressed.then(() => {
       const other = v.cloneNode();
-      v.replaceWith(other);
+      if (q.get('anew') === 'over') {
+        v.style.position = other.style.position = 'absolute';
+        v.after(other);
+      } else v.replaceWith(other);
       v = other;
       next(Number(q.get('long')));
     });
   next(Number(q.get('long')));
+  window.another = (title, long) => {
+    history.pushState({}, '', '?watch=2');
+    document.title = title;
+    v.pause();
+    if (long) next(long);
+    else v.src = URL.createObjectURL(new MediaSource());
+  };
+  if (q.has('named')) {
+    document.title = q.get('named');
+    const meta = document.head.appendChild(document.createElement('meta'));
+    meta.setAttribute('property', 'og:title');
+    meta.content = document.title;
+  }
 </script>
 </body>
 </html>

@@ -160,5 +160,15 @@
   "bar.close": "Đóng cho video này",
   "ai.err": "Không thành công. Hãy thử lại.",
   "ai.none": "Không có lời nói",
-  "ai.err.sound": "Không đọc được âm thanh"
+  "ai.err.sound": "Không đọc được âm thanh",
+  "tr.title": "Dịch bằng AI",
+  "tr.to": "Dịch sang",
+  "tr.go": "Dịch",
+  "tr.doing": "Đang dịch $1 / $2",
+  "tr.done": "Đã dịch: $1",
+  "tr.has": "Đã có phụ đề: $1",
+  "tr.use": "Dùng phụ đề này",
+  "tr.anyway": "Vẫn dịch",
+  "tr.original": "Hiện bản gốc",
+  "tr.no": "Không thể dịch ngôn ngữ này"
 }

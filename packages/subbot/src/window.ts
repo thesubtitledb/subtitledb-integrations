@@ -6,7 +6,7 @@ import { audioCtxFor } from './asr/models.js';
 import type { AsrOptions } from './asr/protocol.js';
 import { quietestAt } from './audio/pcm.js';
 import { RATE } from './audio/resample.js';
-import { type Cue, segmentsToCues, type Tier, trimToSpeech } from './cues.js';
+import { type Cue, type Segment, segmentsToCues, type Tier, trimToSpeech } from './cues.js';
 import { digits } from './numbers.js';
 import { LEAST, phrase, SEAM, type Span } from './schedule.js';
 import type { Done } from './workers.js';
@@ -23,6 +23,8 @@ export interface Stretch {
   t0: number;
   t1: number;
   heard: Heard | null;
+  /** Whether it ends where the speaker does, and not in the middle of what is said. */
+  paused?: boolean;
 }
 
 /**
@@ -46,14 +48,19 @@ export const speechIn = ({ at, spans }: Heard): number =>
 /**
  * The first window of a sound that starts at `t0` and was asked for up to `t1`, with `said`
  * where somebody speaks in it. It ends in a pause, or where it is quietest near the end, and
- * the next one starts there. `at`, `soon` and `last` are those of `phrase`, in film time.
+ * the next one starts there. `at`, `soon` and `last` are those of `phrase`, in film time. With
+ * `whole` one without a pause goes on to the end of the sound.
  */
 export function cutWindow(
   pcm: Int16Array,
   t0: number,
   t1: number,
   said: readonly Span[],
-  { at: from = t0, ...how }: { at?: number; soon?: number; last?: boolean } = {},
+  {
+    at: from = t0,
+    whole = false,
+    ...how
+  }: { at?: number; soon?: number; last?: boolean; whole?: boolean } = {},
 ): Stretch {
   const len = pcm.length / RATE;
   const spans = said
@@ -68,7 +75,8 @@ export function cutWindow(
   const at = t0 + c.from;
   if (c.to === c.from) return { t0: from, t1: at, heard: null };
   // Nobody paused: the quietest point near the end.
-  const to = c.paused ? c.to : quietestAt(pcm, Math.max(c.from + LEAST / 2, len - 1.5), len);
+  const quiet = () => quietestAt(pcm, Math.max(c.from + LEAST / 2, len - 1.5), len);
+  const to = c.paused ? c.to : whole ? len : quiet();
   // What comes back may be a codec frame short of what was asked for.
   const end = to < len ? t0 + to : t1;
   const heard = {
@@ -76,7 +84,34 @@ export function cutWindow(
     at,
     spans: spans.filter(([a, b]) => b > at && a < end).map(([a, b]): Span => [a, Math.min(b, end)]),
   };
-  return { t0: Math.min(from, at), t1: end, heard };
+  return { t0: Math.min(from, at), t1: end, heard, paused: c.paused };
+}
+
+/** `segments` without the word that is still being said where the sound ends, at `edge`. */
+export function whole(segments: Segment[], { spans }: Heard, edge: number): Segment[] {
+  const last = segments.at(-1);
+  if (!last || (spans.at(-1)?.[1] ?? 0) < edge - 0.15) return segments;
+  const text = last.text.trimEnd().replace(/\s+\S+$/, '');
+  if (text === last.text.trimEnd()) return segments;
+  const { tokens } = last;
+  const from = tokens?.map((k) => /^\s/.test(k.text)).lastIndexOf(true) ?? -1;
+  const kept = from > 0 ? tokens?.slice(0, from) : undefined;
+  const t1 = kept?.at(-1)?.t1 ?? last.t1;
+  const rest = { ...last, text, t1 };
+  if (kept) rest.tokens = kept;
+  else delete rest.tokens;
+  return [...segments.slice(0, -1), rest];
+}
+
+/** What was said from `t` on, of `segments` with the time of each token. */
+export function after(segments: Segment[], t: number): Segment[] {
+  return segments.flatMap((s) => {
+    if (s.t0 >= t) return [s];
+    const from = s.tokens?.findIndex((k) => /^\s/.test(k.text) && k.t0 >= t - 0.05) ?? -1;
+    const tokens = from < 0 ? [] : (s.tokens?.slice(from) ?? []);
+    const text = tokens.map((k) => k.text).join('');
+    return text.trim() ? [{ ...s, t0: tokens[0]?.t0 ?? t, text, tokens }] : [];
+  });
 }
 
 /** What a model is asked about a window. */

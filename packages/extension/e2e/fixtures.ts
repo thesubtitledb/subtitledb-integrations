@@ -21,18 +21,25 @@ export const EXTENSION_ID = createHash('sha256')
 interface Fixtures {
   /** Whether the speech model may be downloaded, as it is when the extension is installed. */
   model: boolean;
+  /** The same for the models of AI translation. */
+  translator: boolean;
   context: BrowserContext;
   /** Opens a page, then the popup pointed at it, as a click on the toolbar button would. */
   open: (url: string) => Promise<{ page: Page; popup: Popup }>;
 }
 
 /** films.test is this server too, and to a browser a page without https, as localhost is not. */
-const rules = (model: boolean) =>
-  ['MAP films.test 127.0.0.1', ...(model ? [] : ['MAP huggingface.co 127.0.0.1:9'])].join(',');
+const rules = (model: boolean, translator: boolean) =>
+  [
+    'MAP films.test 127.0.0.1',
+    ...(model ? [] : ['MAP huggingface.co 127.0.0.1:9']),
+    ...(translator ? [] : ['MAP storage.googleapis.com 127.0.0.1:9']),
+  ].join(',');
 
 export const test = base.extend<Fixtures>({
   model: [false, { option: true }],
-  context: async ({ model }, use) => {
+  translator: [false, { option: true }],
+  context: async ({ model, translator }, use) => {
     const dir = await mkdtemp(join(tmpdir(), 'tsdb-ext-'));
     // The full Chromium build: the headless shell cannot load extensions.
     const context = await chromium.launchPersistentContext(dir, {
@@ -42,7 +49,7 @@ export const test = base.extend<Fixtures>({
       args: [
         `--disable-extensions-except=${DIST}`,
         `--load-extension=${DIST}`,
-        `--host-resolver-rules=${rules(model)}`,
+        `--host-resolver-rules=${rules(model, translator)}`,
       ],
     });
     await use(context);

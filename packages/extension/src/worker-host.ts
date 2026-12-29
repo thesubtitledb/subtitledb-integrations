@@ -19,10 +19,12 @@ chrome.runtime.onMessage.addListener((m, _sender, reply) => {
 });
 
 addEventListener('message', (e: MessageEvent) => {
-  const d = e.data as { tsdb?: unknown; token?: unknown } | null;
+  const d = e.data as { tsdb?: unknown; token?: unknown; translates?: unknown } | null;
   const port = e.ports[0];
   if (d?.tsdb !== 'spawn' || typeof d.token !== 'string' || !tokens.has(d.token) || !port) return;
-  const worker = new Worker('subbot-worker.js', { type: 'module' });
+  const worker = d.translates
+    ? new Worker('mt-worker.js')
+    : new Worker('subbot-worker.js', { type: 'module' });
   worker.onmessage = (ev) => port.postMessage({ k: 'm', m: ev.data });
   worker.onerror = (ev) => {
     ev.preventDefault();

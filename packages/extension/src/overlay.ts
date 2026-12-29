@@ -23,7 +23,9 @@ import { isRtl, languageLabel, t } from './i18n.js';
 import { HOST } from './keys.js';
 import { asLong, lengthOf } from './live.js';
 import { Look } from './look.js';
+import { sameLanguage } from './mt-files.js';
 import { marks, type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
+import { Roll } from './roll.js';
 import { SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
 import {
   type AiStatus,
@@ -34,6 +36,7 @@ import {
   type Font,
   type Style,
   secondColor,
+  type Translation,
 } from './shared.js';
 import { labelFor } from './steps.js';
 
@@ -46,6 +49,8 @@ const CSS = `
 .sub.blur{filter:blur(.3em)}
 .line{padding:.04em .34em;border-radius:.14em;text-align:center;white-space:pre-wrap;
   -webkit-box-decoration-break:clone;box-decoration-break:clone}
+.sub.roll{align-items:flex-start;width:21em}
+.sub.roll .line{white-space:pre;text-align:start}
 .pic{position:absolute;inset:0;overflow:hidden}
 .bar{position:absolute;display:flex;flex-direction:column;align-items:flex-start;gap:4px;color:#fff;
   font:500 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
@@ -58,7 +63,7 @@ const CSS = `
 .bar svg{flex:none;width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;
   stroke-linejoin:round}
 .bar .chip{display:flex;align-items:center;gap:6px;height:24px;max-width:100%;padding:0 9px;
-  border-radius:8px;background:rgba(28,28,30,.62)}
+  border-radius:8px;background:rgba(28,28,30,.8)}
 .bar.open .chip,.bar .chip:hover{background:rgba(28,28,30,.92)}
 .bar .chip span:last-child{overflow:hidden;text-overflow:ellipsis;line-height:1.4}
 .bar .spin{flex:none;width:14px;height:14px;box-sizing:border-box;border-radius:50%;
@@ -78,8 +83,11 @@ const CSS = `
 .bar .pair select:hover{background:rgba(255,255,255,.2)}
 .bar .pair select:focus-visible{outline:2px solid #0a84ff}
 .bar .pair option{color:#fff;background:#2c2c2e}
-.bar .look,.bar .menu.looking>*{display:none}
-.bar .menu.looking>.look{display:block}
+.bar .menu:not([data-page=look])>.look,.bar .menu:not([data-page=trans])>.trans,
+.bar .menu[data-page=look]>:not(.look),.bar .menu[data-page=trans]>:not(.trans){display:none!important}
+.bar .trans .pair>span{color:inherit}
+.bar .trans p{margin:0;padding:4px 8px 6px;line-height:1.4;overflow:hidden;text-overflow:ellipsis}
+.bar .trans p small{display:block;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--dim)}
 .bar .look .pair button{width:24px;font-size:15px}
 .bar .look output{min-width:42px}
 .bar .look .pair>span{color:inherit}
@@ -110,6 +118,10 @@ const BAR_IDLE_MS = 2500;
 const BAR_LEAVE_MS = 600;
 /** The menu closes this long after the pointer leaves it: it may cut a corner. */
 const MENU_LEAVE_MS = 300;
+/** Characters in a line of a broadcast, as on television. */
+const ROLL_CHARS = 38;
+/** A page of the menu may be so short that the pointer is no longer over it. */
+const PAGE_LEAVE_MS = 5000;
 /** From the player's edge to the label, in px, and the label's own height. */
 const EDGE = 8;
 const LABEL = 24;
@@ -187,6 +199,13 @@ export interface OverlayOptions {
     sync(): void;
     /** Ends what runs, and takes off what it wrote. */
     stop(): void;
+    /** Shows the lines in another language, or as they were. */
+    translate(to: string): void;
+    original(): void;
+    /** There is a subtitle in that language: whether to use it. */
+    answer(use: boolean | null): void;
+    /** Something may be translated into this language soon. */
+    translator(to: string): void;
     /** The menu is open: something may be started from it. */
     open(): void;
     /** No more bar on this video. */
@@ -204,6 +223,7 @@ export interface OverlayOptions {
 
 type IconName =
   | 'lang'
+  | 'trans'
   | 'look'
   | 'none'
   | 'found'
@@ -231,6 +251,10 @@ const ICON: Record<IconName, string[]> = {
   lang: [
     'M10 17.2a7.2 7.2 0 1 0 0-14.4 7.2 7.2 0 0 0 0 14.4Z',
     'M3 10h14M10 2.8c2.2 2 3.2 4.4 3.2 7.2s-1 5.2-3.2 7.2c-2.2-2-3.2-4.4-3.2-7.2s1-5.2 3.2-7.2Z',
+  ],
+  trans: [
+    'M2.5 5h8.5M6.750 3v2M9.5 5c-.6 3.2-3 5.7-6.2 7M4.7 8c.8 1.9 2.2 3.2 4 4',
+    'M9.8 17l3.7-8.7L17.2 17M11.2 14h4.6',
   ],
   look: [
     'M10 2.8a7.2 7.2 0 1 0 0 14.4c1.4 0 1.8-.9 1.4-1.8-.5-1.2.3-2.2 1.6-2.2h1.6a2.6 2.6 0 0 0 2.6-2.6c0-4.4-3.2-7.8-7.2-7.8Z',
@@ -360,6 +384,14 @@ export class Overlay {
   private readonly lang: HTMLSelectElement;
   private readonly look: Look;
   private readonly lookEl = part();
+  /** Into which language, and what there is in it already. */
+  private readonly trans = part();
+  private readonly toLang: HTMLSelectElement;
+  private readonly choose = part();
+  private readonly either = part();
+  private readonly there = document.createElement('p');
+  private readonly transBtn: HTMLButtonElement;
+  private translation: Translation | null = null;
   private asking = false;
   private missed = '';
   private readonly check = document.createElement('span');
@@ -516,7 +548,8 @@ export class Overlay {
     bar.addEventListener('pointerleave', () => {
       clearTimeout(this.folding);
       if (this.root.activeElement instanceof HTMLSelectElement) return;
-      this.folding = setTimeout(() => this.fold(), MENU_LEAVE_MS);
+      const turned = performance.now() - this.turnedAt < MENU_LEAVE_MS;
+      this.folding = setTimeout(() => this.fold(), turned ? PAGE_LEAVE_MS : MENU_LEAVE_MS);
     });
     menu.className = 'menu panel';
     menu.setAttribute('role', 'toolbar');
@@ -527,6 +560,11 @@ export class Overlay {
       'more',
       () => {
         this.more = !this.more;
+        // They may be under the edge of the menu on a small player.
+        requestAnimationFrame(() => {
+          const { menu, moreBtn } = this;
+          if (this.more) menu.scrollTop += moreBtn.offsetTop - menu.scrollTop - 8;
+        });
         this.syncBar();
       },
       true,
@@ -583,16 +621,60 @@ export class Overlay {
     };
     this.look = new Look({ pair, choice, press: sign }, (next) => a.restyle(next));
     this.look.show(o.style);
-    const looks = (on: boolean) => {
-      menu.classList.toggle('looking', on);
-      menu.scrollTop = 0;
-    };
+
     this.lookEl.append(
-      row(t('style.open'), 'back', () => looks(false), true),
+      row(t('style.open'), 'back', () => this.turnTo(), true),
       ...this.look.rows,
       row(t('style.reset'), 'repeat', () => a.restyle(DEFAULT_STYLE), true),
     );
     this.lookEl.classList.add('look');
+
+    this.toLang = choice(t('tr.to'), [], (code) => a.translator(code));
+    this.choose.append(
+      pair(t('tr.to'), this.toLang),
+      row(
+        t('tr.go'),
+        'trans',
+        () => {
+          this.turnTo();
+          a.translate(this.toLang.value);
+        },
+        true,
+      ),
+    );
+    const said = (use: boolean) => () => {
+      this.turnTo();
+      a.answer(use);
+    };
+    this.either.append(
+      this.there,
+      row(t('tr.use'), 'found', said(true), true),
+      row(t('tr.anyway'), 'trans', said(false), true),
+    );
+    this.trans.classList.add('trans');
+    this.trans.append(
+      row(
+        t('tr.title'),
+        'back',
+        () => {
+          this.turnTo();
+          if (this.translation?.question) a.answer(null);
+        },
+        true,
+      ),
+      this.choose,
+      this.either,
+    );
+    this.transBtn = row(
+      t('tr.title'),
+      'trans',
+      () => {
+        if (this.translation?.to) return a.original();
+        this.turnTo('trans');
+        a.translator(this.toLang.value);
+      },
+      true,
+    );
 
     this.search = new SearchBox(a.search, icon(ICON.back), () => this.peek(BAR_IDLE_MS));
     if (isRtl()) this.search.el.dir = 'rtl';
@@ -603,12 +685,14 @@ export class Overlay {
       language,
       this.identifyBtn,
       this.writeBtn,
-      row(t('style.open'), 'look', () => looks(true), true),
+      this.transBtn,
+      row(t('style.open'), 'look', () => this.turnTo('look'), true),
     );
     this.closeAllBtn = row(t('bar.closeAll'), 'remove', () => a.closeAll());
     this.closeAllBtn.classList.add('long');
     menu.append(
       this.lookEl,
+      this.trans,
       this.subs,
       this.ask,
       line(),
@@ -723,9 +807,45 @@ export class Overlay {
     return true;
   }
 
+  private turnedAt = Number.NEGATIVE_INFINITY;
+  private readonly roll = new Roll();
+
+  /** A page of the menu, or its first. */
+  private turnTo(page?: 'look' | 'trans'): void {
+    if (page) this.menu.dataset.page = page;
+    else delete this.menu.dataset.page;
+    this.menu.scrollTop = 0;
+    this.turnedAt = performance.now();
+    this.peek(PAGE_LEAVE_MS);
+  }
+
+  /** What the lines are in, and can be put into. */
+  setTranslation(n: Translation): void {
+    const was = this.translation;
+    this.translation = n;
+    if (!was || was.from !== n.from || was.next !== n.next) {
+      const codes = [...new Set([n.next, ...COMMON])].filter((c) => !sameLanguage(c, n.from));
+      codes.sort((x, y) => COMMON.indexOf(x) - COMMON.indexOf(y));
+      this.toLang.replaceChildren(...options(codes.map((c) => [c, languageLabel(c)])));
+      this.toLang.value = n.next;
+    }
+    const q = n.question;
+    this.choose.hidden = Boolean(q);
+    this.either.hidden = !q;
+    if (q && !was?.question) {
+      const title = document.createElement('small');
+      title.textContent = q.title;
+      title.title = q.title;
+      this.there.replaceChildren(t('tr.has', languageLabel(q.to)), title);
+      this.turnTo('trans');
+      this.peek(SAY_MS);
+    }
+    if (!n.can && this.menu.dataset.page === 'trans') this.turnTo();
+  }
+
   /** What runs on this video, and what could. */
   setStatus(s: AiStatus, can: boolean, live: boolean): void {
-    const ended = /^(unknown|error|synced|complete|identified)$/.test(s.phase);
+    const ended = /^(unknown|error|synced|complete|identified|translated)$/.test(s.phase);
     if (ended && s.phase !== this.status.phase) {
       this.newsUntil = performance.now() + SAY_MS;
       this.told = '';
@@ -850,12 +970,24 @@ export class Overlay {
     const some = this.cues.length > 0;
     const pressed = runs ? this.pressed(s) : null;
     this.showRun(pressed);
-    this.subs.hidden = !some || (runs && s.phase !== 'syncing');
+    this.subs.hidden = !some || (runs && s.phase !== 'syncing' && s.phase !== 'translating');
     for (const e of this.extra) e.hidden = !this.cues2.length;
     for (const b of [this.syncBtn, this.identifyBtn, this.writeBtn]) {
       // Of a broadcast no file is known.
       b.hidden = !this.can || (this.live && b !== this.writeBtn);
       b.disabled = b === pressed;
+    }
+    const n = this.translation;
+    this.transBtn.hidden = !n?.can;
+    this.transBtn.disabled = this.transBtn === pressed;
+    const shows = Boolean(n?.to) && this.transBtn !== pressed;
+    const name = t(shows ? 'tr.original' : 'tr.title');
+    const face = this.transBtn.querySelector('span:not(.spin)');
+    if (face && face.textContent !== name) {
+      face.textContent = name;
+      this.transBtn.title = name;
+      this.transBtn.setAttribute('aria-label', name);
+      this.transBtn.querySelector('svg')?.replaceWith(icon(shows ? ICON.repeat : ICON.trans));
     }
     // What runs is about to write some.
     this.closeAllBtn.hidden = !some && !runs;
@@ -870,16 +1002,19 @@ export class Overlay {
 
     const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
     const missed = performance.now() < this.newsUntil && this.missed;
-    const { text, busy, found, none } = this.asking
-      ? { text: t('step.search'), busy: true, found: false, none: false }
-      : missed
-        ? { text: missed, busy: false, found: false, none: true }
-        : labelFor(s, {
-            told: performance.now() < this.newsUntil ? this.told : '',
-            fresh: performance.now() < this.newsUntil,
-            lines: some,
-            first: !this.live && first - this.video.currentTime > 1 ? first : null,
-          });
+    const q = this.translation?.question;
+    const { text, busy, found, none } = q
+      ? { text: t('tr.has', languageLabel(q.to)), busy: false, found: true, none: false }
+      : this.asking
+        ? { text: t('step.search'), busy: true, found: false, none: false }
+        : missed
+          ? { text: missed, busy: false, found: false, none: true }
+          : labelFor(s, {
+              told: performance.now() < this.newsUntil ? this.told : '',
+              fresh: performance.now() < this.newsUntil,
+              lines: some,
+              first: !this.live && first - this.video.currentTime > 1 ? first : null,
+            });
     write(this.label, text);
     this.spin.hidden = !busy;
     this.check.hidden = !found;
@@ -890,6 +1025,7 @@ export class Overlay {
   /** The button that what runs was started with. */
   private pressed(s: AiStatus): HTMLButtonElement {
     if (s.phase === 'syncing') return this.syncBtn;
+    if (s.phase === 'translating') return this.transBtn;
     return s.find ? this.identifyBtn : this.writeBtn;
   }
 
@@ -917,6 +1053,7 @@ export class Overlay {
   near(): Near {
     const { currentTime, duration } = this.video;
     return {
+      translation: this.translation,
       label: this.label.textContent ?? '',
       lines: marks(this.cues, duration),
       at: duration > 0 ? Math.min(1, currentTime / duration) : 0,
@@ -925,7 +1062,7 @@ export class Overlay {
 
   /** The style of the subtitles is being set. */
   private get looking(): boolean {
-    return this.menuOpen && this.menu.classList.contains('looking');
+    return this.menuOpen && this.menu.dataset.page === 'look';
   }
 
   /** Whether the bar has anything to offer on this video. */
@@ -973,7 +1110,10 @@ export class Overlay {
     // A button reached with the keyboard keeps the bar up while it has focus; one that was
     // clicked has it too, and does not.
     // The same while something runs and somebody points at it, to read how it goes.
-    const read = this.menuOpen && (this.looking || !this.run.hidden) && this.bar.matches(':hover');
+    const read =
+      this.menuOpen &&
+      (Boolean(this.menu.dataset.page) || !this.run.hidden) &&
+      this.bar.matches(':hover');
     const up =
       this.useful &&
       (performance.now() < this.barUntil ||
@@ -1055,7 +1195,11 @@ export class Overlay {
       this.hidden || this.hidden2 ? [] : cuesAt(this.cues2, ms, this.offsetMs + this.offset2);
     const [upper, lower] = this.order() as [Block, Block];
     const lowerWasUp = !lower.el.hidden;
-    const drawn1 = this.draw(first, one, this.style.color);
+    const rolls = this.live && one === now;
+    first.el.classList.toggle('roll', rolls);
+    const drawn1 = rolls
+      ? this.drawRoll(first, ms - this.offsetMs)
+      : this.draw(first, one, this.style.color);
     const drawn2 = this.draw(second, two, secondColor(this.style, this.dual));
     const upperDrawn = upper === first ? drawn1 : drawn2;
     // When the lower line ends first it keeps its place, unseen, so the upper one does
@@ -1067,9 +1211,26 @@ export class Overlay {
     second.el.classList.toggle('blur', blur && !this.pointed(second.el));
   }
 
+  /** The lines of a broadcast, word by word. */
+  private drawRoll(b: Block, ms: number): boolean {
+    const wide = this.host.clientWidth * 0.9;
+    const em = Number.parseFloat(this.host.style.fontSize) || 20;
+    b.el.style.width = `${Math.min(21, wide / em).toFixed(1)}em`;
+    const most = Math.max(16, Math.min(ROLL_CHARS, Math.floor(wide / em / 0.52)));
+    const lines = this.hidden
+      ? []
+      : this.roll.step(this.cues, ms, performance.now(), most).map((l) => this.said(l));
+    const text = lines.join('\n');
+    return this.draw(b, text ? [{ start: 0, end: 0, text }] : [], this.style.color, text);
+  }
+
   /** Draws the cues in their block. False when they are what is there already. */
-  private draw(b: Block, active: Cue[], color: string): boolean {
-    const key = active.map((c) => `${c.start}-${c.end}`).join(',');
+  private draw(
+    b: Block,
+    active: Cue[],
+    color: string,
+    key = active.map((c) => `${c.start}-${c.end}`).join(','),
+  ): boolean {
     if (key === b.shown) return false;
     b.shown = key;
     this.hold(b, false);

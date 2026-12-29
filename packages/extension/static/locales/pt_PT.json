@@ -160,5 +160,15 @@
   "bar.close": "Fechar neste vídeo",
   "ai.err": "Não funcionou. Tente novamente.",
   "ai.none": "Nenhuma fala encontrada",
-  "ai.err.sound": "Não foi possível ler o som"
+  "ai.err.sound": "Não foi possível ler o som",
+  "tr.title": "Tradução com IA",
+  "tr.to": "Traduzir para",
+  "tr.go": "Traduzir",
+  "tr.doing": "A traduzir $1 / $2",
+  "tr.done": "Traduzido: $1",
+  "tr.has": "Legendas encontradas: $1",
+  "tr.use": "Usar estas",
+  "tr.anyway": "Traduzir na mesma",
+  "tr.original": "Mostrar original",
+  "tr.no": "Não é possível traduzir este idioma"
 }

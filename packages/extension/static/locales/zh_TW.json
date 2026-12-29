@@ -160,5 +160,15 @@
   "bar.close": "在此影片關閉",
   "ai.err": "未成功，請再試一次。",
   "ai.none": "沒有人聲",
-  "ai.err.sound": "無法讀取聲音"
+  "ai.err.sound": "無法讀取聲音",
+  "tr.title": "AI 翻譯",
+  "tr.to": "翻譯成",
+  "tr.go": "翻譯",
+  "tr.doing": "正在翻譯 $1 / $2",
+  "tr.done": "已翻譯：$1",
+  "tr.has": "已有字幕：$1",
+  "tr.use": "使用這些字幕",
+  "tr.anyway": "仍然翻譯",
+  "tr.original": "顯示原文",
+  "tr.no": "無法翻譯此語言"
 }

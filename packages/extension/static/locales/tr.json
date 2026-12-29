@@ -160,5 +160,15 @@
   "bar.close": "Bu video için kapat",
   "ai.err": "Olmadı. Yeniden deneyin.",
   "ai.none": "Konuşma bulunamadı",
-  "ai.err.sound": "Ses okunamıyor"
+  "ai.err.sound": "Ses okunamıyor",
+  "tr.title": "Yapay zekâ çevirisi",
+  "tr.to": "Şu dile çevir",
+  "tr.go": "Çevir",
+  "tr.doing": "Çevriliyor $1 / $2",
+  "tr.done": "Çevrildi: $1",
+  "tr.has": "Altyazı bulundu: $1",
+  "tr.use": "Bunu kullan",
+  "tr.anyway": "Yine de çevir",
+  "tr.original": "Orijinali göster",
+  "tr.no": "Bu dil çevrilemiyor"
 }

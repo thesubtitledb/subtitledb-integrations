@@ -80,6 +80,16 @@ const waiting = (w: 'load' | 'play') => t(w === 'play' ? 'ai.why.notStarted' : '
 export function lineFor(s: AiStatus): { text: string; more: string; part?: number } {
   if (s.phase === 'syncing')
     return { text: t('sync.auto'), more: s.waits ? waiting(s.waits) : t('ai.listening') };
+  if (s.phase === 'translating') {
+    if (s.search) return { text: t('step.search'), more: languageLabel(s.to) };
+    const more = languageLabel(s.to);
+    if (!s.ready)
+      return s.total && s.loaded < s.total
+        ? { text: t('ai.model', mb(s.loaded), mb(s.total)), more, part: s.loaded / s.total }
+        : { text: t('ai.engine'), more };
+    const part = s.count ? s.done / s.count : 0;
+    return { text: t('tr.doing', num(s.done), num(s.count)), more, part };
+  }
   if (s.phase === 'loading' && s.waits && s.step !== 'model')
     return { text: waiting(s.waits), more: '' };
   const steps = stepsFor(s);
@@ -137,10 +147,14 @@ export function labelFor(
       return is(t('ai.paused'));
     case 'syncing':
       return is(s.waits ? waiting(s.waits) : t('sync.auto'), true);
+    case 'translating':
+      return is(t(s.search ? 'step.search' : 'tr.title'), true);
   }
   // Named by its sound, or picked in the search.
   const name = a.told || (s.phase === 'identified' && (a.fresh || !a.lines) ? s.title?.name : '');
   if (name) return { text: t('find.found', name), busy: false, found: true };
+  if (s.phase === 'translated' && a.fresh)
+    return { text: t('tr.done', languageLabel(s.to)), busy: false, found: true };
   const over =
     s.phase === 'synced' || s.phase === 'error'
       ? t(s.message)

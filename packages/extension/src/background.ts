@@ -8,16 +8,22 @@ import { MODEL_BYTES, MODELS, modelUrl } from '@subtitledb/subbot';
 import { tagRequests, VERSION } from './api.js';
 import { bestFile } from './files.js';
 import { loadMessages, locale, messages, pickLocale } from './i18n.js';
+import { modelsFor, targetFrom } from './mt-files.js';
 import {
   type Asks,
+  DEFAULT_STYLE,
+  KEY_DARKER,
   KEY_LANG,
   KEY_READY,
   KEY_SETTINGS,
+  KEY_STYLE,
+  KEY_TO,
   MODEL_CACHE,
   NOW,
   type Ready,
   readSettings,
   type Setup,
+  type Style,
 } from './shared.js';
 import { posterUrl, seasons, suggest } from './titles.js';
 
@@ -31,6 +37,7 @@ const does: Does = {
   async 'tsdb-has-model'({ model }) {
     return Boolean(await (await caches.open(MODEL_CACHE)).match(modelUrl(model)));
   },
+  'tsdb-translator': ({ from, to }) => keepTranslator(from, to),
   'tsdb-titles': ({ q }) => suggest(q),
   'tsdb-seasons': ({ imdb }) => seasons(imdb),
   'tsdb-poster': async ({ path }) => picture(path),
@@ -78,15 +85,52 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 for (const on of [chrome.runtime.onInstalled, chrome.runtime.onStartup])
   on.addListener(() => void makeReady());
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'sync' && (changes[KEY_LANG] || changes[KEY_SETTINGS])) void makeReady();
+  if (area !== 'sync') return;
+  if (changes[KEY_LANG] || changes[KEY_SETTINGS]) void makeReady();
+  if (changes[KEY_LANG] || changes[KEY_TO]) nextTranslator();
 });
+
+/** What had the background of before, and was saved for another reason, gets the new one, once. */
+async function darker(): Promise<void> {
+  if ((await chrome.storage.local.get(KEY_DARKER))[KEY_DARKER]) return;
+  const saved = (await chrome.storage.sync.get(KEY_STYLE))[KEY_STYLE] as Partial<Style> | undefined;
+  if (saved?.box === 0.55)
+    await chrome.storage.sync.set({ [KEY_STYLE]: { ...saved, box: DEFAULT_STYLE.box } });
+  await chrome.storage.local.set({ [KEY_DARKER]: true });
+}
+chrome.runtime.onInstalled.addListener(() => void darker());
 
 // The model that both start with is here before it is first wanted. A browser that was not
 // online then has it after its next start.
 for (const on of [chrome.runtime.onInstalled, chrome.runtime.onStartup])
   on.addListener(() => {
-    keepModel(MODELS.fast.live).catch((err) => console.info('SubtitleDB: no model yet', err));
+    keepModel(MODELS.fast.live)
+      .catch((err) => console.info('SubtitleDB: no model yet', err))
+      .finally(nextTranslator);
   });
+
+/** So is what translates English, which most films are in, into the language that is offered. */
+function nextTranslator(): void {
+  chrome.storage.sync
+    .get([KEY_LANG, KEY_TO])
+    .then((got) =>
+      keepTranslator('en', targetFrom('en', [got[KEY_LANG], got[KEY_TO], ...localeLanguages()])),
+    )
+    .catch((err) => console.info('SubtitleDB: no translator yet', err));
+}
+
+const keepTranslator = (from: string, to: string): Promise<boolean> =>
+  awake(async () => Boolean(await modelsFor(from, to)));
+
+/** This script is put to sleep after half a minute in which it calls nothing. */
+async function awake<T>(work: () => Promise<T>): Promise<T> {
+  const calls = setInterval(() => void chrome.storage.sync.get(KEY_LANG), 20_000);
+  try {
+    return await work();
+  } finally {
+    clearInterval(calls);
+  }
+}
 
 type Place = { tabId: number; frameIds: number[] };
 
@@ -147,9 +191,7 @@ async function download(model: string): Promise<boolean> {
   const url = modelUrl(model);
   const cache = await caches.open(MODEL_CACHE);
   if (await cache.match(url)) return true;
-  // This script is put to sleep after half a minute in which it calls nothing.
-  const awake = setInterval(() => void chrome.storage.sync.get(KEY_LANG), 20_000);
-  try {
+  return awake(async () => {
     const r = await fetch(url);
     const bytes = r.ok ? await r.arrayBuffer() : null;
     // The sizes listed are rounded: this is for a page of text sent in its place.
@@ -157,7 +199,5 @@ async function download(model: string): Promise<boolean> {
     const headers = { 'content-type': 'application/octet-stream' };
     await cache.put(url, new Response(bytes, { headers }));
     return true;
-  } finally {
-    clearInterval(awake);
-  }
+  });
 }

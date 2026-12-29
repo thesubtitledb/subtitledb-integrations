@@ -111,7 +111,34 @@ type AiPhase =
   | { phase: 'identified'; title: FoundTitle | null; checking?: boolean }
   /** `late`: the start of the film was not there to be heard. */
   | { phase: 'unknown'; late?: boolean }
+  /** What is on the video is put into another language, or a subtitle in that is looked for. */
+  | {
+      phase: 'translating';
+      to: string;
+      search: boolean;
+      /** Bytes of the model, and lines, each of how many. */
+      loaded: number;
+      total: number;
+      ready: boolean;
+      done: number;
+      count: number;
+    }
+  | { phase: 'translated'; to: string }
   | { phase: 'error'; message: string };
+
+/** What the menu and the popup need for AI translation. */
+export interface Translation {
+  /** There are lines, or some are being written. */
+  can: boolean;
+  /** Their language, '' while that is not known. */
+  from: string;
+  /** The one they are shown in, when they are translated. */
+  to: string | null;
+  /** The one that is offered. */
+  next: string;
+  /** There is a subtitle in that language: that, or a translation? */
+  question: { to: string; title: string } | null;
+}
 
 export interface Loaded {
   vid: number;
@@ -173,6 +200,8 @@ export interface Asks {
   'tsdb-model': { ask: { model: string }; got: boolean };
   /** Whether that is on this device already. */
   'tsdb-has-model': { ask: { model: string }; got: boolean };
+  /** Has the models to translate with on this device. */
+  'tsdb-translator': { ask: { from: string; to: string }; got: boolean };
   'tsdb-titles': { ask: { q: string }; got: Suggestion[] };
   'tsdb-seasons': { ask: { imdb: string }; got: Season[] };
   /** The picture's bytes in base64: a message is JSON. */
@@ -230,7 +259,7 @@ export interface Style {
 export const DEFAULT_STYLE: Style = {
   size: 4.6,
   bottom: 8,
-  box: 0.55,
+  box: 0.8,
   color: '#ffffff',
   font: 'system',
   weight: 500,
@@ -377,8 +406,12 @@ export const NOW = { injectImmediately: true } as const;
 export const MODEL_CACHE = 'tsdb-subbot';
 
 /** chrome.storage.sync keys. */
+/** In storage.local: the background of saved styles is as dark as the new one's. */
+export const KEY_DARKER = 'darker';
 export const KEY_STYLE = 'style';
 export const KEY_LANG = 'lang';
+/** What was last translated into. */
+export const KEY_TO = 'translate';
 
 /** Languages offered before a title says which it has. Corpus codes. */
 export const COMMON = [

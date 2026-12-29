@@ -51,7 +51,6 @@ import { unreadable } from './ai-check.js';
 import { CLIENT } from './api.js';
 import { sortCues } from './cues.js';
 import { findBySound, OPENING } from './find.js';
-import { Late } from './late.js';
 import { asLong, isLive, lengthOf } from './live.js';
 import {
   type AiStart,
@@ -68,8 +67,11 @@ import {
 import { open, type Played } from './sound.js';
 import { byList, byPage, type From, sourceOf } from './source.js';
 import { stretch } from './stretches.js';
+import { Translated } from './translated.js';
 
 export interface AiApi {
+  /** Puts lines into another language. */
+  translator(to: string, at: () => number, changed: () => void): Translated;
   start(req: AiStart): AiStatus;
   /** Names the film by its first lines and puts its subtitle on. */
   find(req: FindStart): AiStatus;
@@ -246,7 +248,9 @@ function create(): AiApi {
       });
       if (mine !== run) return;
       const [first] = sound.has() ?? [];
-      if (!named) live({ phase: 'unknown', late: Boolean(first && first[0] > LATE) });
+      // The player has nothing, or little, of the opening: the viewer went on from there.
+      const late = first && (first[0] > LATE || video.currentTime > first[1] + LATE);
+      if (!named) live({ phase: 'unknown', late: Boolean(late) });
       else if (status.phase === 'identified') live({ ...status, checking: false });
     } catch (err) {
       // What is on stays, when it cannot be checked any further.
@@ -458,7 +462,6 @@ function create(): AiApi {
 
     writes = req.vid;
     tongue = req.spoken;
-    const late = from.live ? new Late() : null;
     session = createSession({
       formats: [...CONVERTIBLE],
       convertTo: 'vtt',
@@ -493,8 +496,7 @@ function create(): AiApi {
             // Those from before an ad stay until they are written again.
             const old = before.filter((b) => !now.some((c) => c.start < b.end && c.end > b.start));
             lines = old.length ? sortCues([...old, ...now]) : now;
-            const drawn = late ? late.draw(lines, video.currentTime * 1000) : lines;
-            globalThis.__tsdb?.write(req.vid, drawn, tongue);
+            globalThis.__tsdb?.write(req.vid, lines, tongue);
           },
           cacheName: CACHE,
         }),
@@ -517,6 +519,7 @@ function create(): AiApi {
   };
 
   return {
+    translator: (to, at, changed) => new Translated(to, spawnHere(null, true), at, changed),
     warm() {
       if (job) return;
       const kept = () => ask('tsdb-has-model', { model: MODELS.fast.live });
@@ -777,7 +780,7 @@ function bridge(from: From | null = null): Spawn {
   };
 }
 
-function spawnHere(from: From | null): Spawn {
+function spawnHere(from: From | null, translates = false): Spawn {
   const feed = from?.feed;
   const origin = new URL(chrome.runtime.getURL('')).origin;
   return () => {
@@ -811,7 +814,9 @@ function spawnHere(from: From | null): Spawn {
       else if (d.k === 'e') w.onerror?.({ message: d.message });
     };
     frameHost()
-      .then(({ win, token }) => win.postMessage({ tsdb: 'spawn', token }, origin, [ch.port2]))
+      .then(({ win, token }) =>
+        win.postMessage({ tsdb: 'spawn', token, translates }, origin, [ch.port2]),
+      )
       .catch((err) => w.onerror?.({ message: String(err?.message ?? err) }));
     return w;
   };

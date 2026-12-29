@@ -7,15 +7,16 @@
  * Injecting twice is harmless: the second run finds the first instance and stops.
  */
 import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
-import type { Cue } from '@subtitledb/core';
+import { type Cue, localeLanguages } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
 import { together } from './cues.js';
 import { FILM, findVideos, INSIDE, isFilm, videosOf } from './film.js';
-import { fileName } from './fit.js';
-import { type Found, pageHint } from './hint.js';
+import { type FitVideo, fileName } from './fit.js';
+import { type Found, outdated, pageHint } from './hint.js';
 import { languageLabel, t, useMessages } from './i18n.js';
 import { HOST, watchKeys } from './keys.js';
 import { isLive, lengthOf, watchLive } from './live.js';
+import { sameLanguage, targetFrom } from './mt-files.js';
 import { Overlay } from './overlay.js';
 import type { Near } from './progress.js';
 import { nameOnly, type SearchActions } from './searchbox.js';
@@ -31,6 +32,7 @@ import {
   KEY_LANG,
   KEY_SETTINGS,
   KEY_STYLE,
+  KEY_TO,
   type Loaded,
   type LoadRequest,
   readDual,
@@ -41,10 +43,12 @@ import {
   type Setup,
   STYLE_LIMITS,
   type Style,
+  type Translation,
   type VideoInfo,
   within,
 } from './shared.js';
 import { streams, watchStreams } from './streams.js';
+import type { Translated } from './translated.js';
 
 export interface ContentApi {
   scan(): FrameScan;
@@ -81,6 +85,14 @@ export interface ContentApi {
   near(): Near | null;
   /** A run says something else than before. */
   tell(): void;
+  /** What runs, or what a press on the video is about to start. */
+  status(): AiStatus;
+  /** Shows the lines in another language, unless there is a subtitle in that: then it asks. */
+  translate(to: string): Promise<void>;
+  /** The answer: that subtitle, or a translation all the same, or neither. */
+  answer(use: boolean | null): Promise<void>;
+  /** As they were written. */
+  original(): void;
   /** How sure it is where these cues belong beside the subtitle on screen, 0 to 1. */
   timing(cues: Cue[]): Promise<number>;
   offsetSecond(ms: number): Loaded | null;
@@ -114,6 +126,17 @@ const BAR_PEEK_MS = 4000;
 
 /** An ad or a clip says so at once, but a player may begin with the length of what it has. */
 const SHORT_MS = 2500;
+
+/** Seconds a subtitle is looked for before it is translated without. */
+const LOOK_UP_S = 10;
+
+/** The language some lines are in, or ''. */
+async function guessed(cues: Cue[]): Promise<string> {
+  const text = cues.slice(0, 200).map((c) => c.text.replace(/<[^>]+>/g, ''));
+  const got = await chrome.i18n.detectLanguage(text.join('\n')).catch(() => null);
+  const code = got?.languages[0]?.language ?? '';
+  return /^zh-(TW|Hant)/.test(code) ? 'zt' : code.replace(/^iw/, 'he').split('-')[0] || '';
+}
 
 /** So long what a press says has to be drawn, before the work begins. */
 const DRAWN = 30;
@@ -178,6 +201,14 @@ function create(): ContentApi {
   /** It was opened on one of another frame, and nothing has played here since. */
   let away = false;
   let timer: ReturnType<typeof setInterval> | undefined;
+  /** The lines as they were written, whatever they are shown in. */
+  let raw: { cues: Cue[]; language: string } = { cues: [], language: '' };
+  let translated: Translated | null = null;
+  /** A subtitle in this language is looked for, to have in place of a translation. */
+  let sought: { to: string } | null = null;
+  let question: { to: string; got: Omit<LoadRequest, 'vid'> } | null = null;
+  /** What was last translated into. */
+  let into: string | null = null;
   /** What a press started, until that itself says how it goes. */
   let pressed: AiStatus | null = null;
   /** The last press. */
@@ -185,7 +216,7 @@ function create(): ContentApi {
   /** Since when the video with the bar is too short for it, or 0. */
   let short = 0;
   /** What the video with the bar was playing when that was put on it. */
-  let film = { src: '', duration: 0, page: '' };
+  let film = { src: '', duration: 0, page: '', title: '' };
 
   watchStreams();
   watchLive();
@@ -193,8 +224,9 @@ function create(): ContentApi {
   globalThis.__tsdbKeys = (e) => overlay?.key(e) ?? false;
 
   chrome.storage.sync
-    .get([KEY_STYLE, KEY_SETTINGS, KEY_DUAL])
+    .get([KEY_STYLE, KEY_SETTINGS, KEY_DUAL, KEY_TO])
     .then((got) => {
+      into = (got[KEY_TO] as string | undefined) ?? null;
       style = readStyle(got[KEY_STYLE]);
       settings = readSettings(got[KEY_SETTINGS]);
       dual = readDual(got[KEY_DUAL]);
@@ -213,6 +245,7 @@ function create(): ContentApi {
       dual = readDual(changes[KEY_DUAL].newValue);
       overlay?.setDual(dual);
     }
+    if (changes[KEY_TO]) into = (changes[KEY_TO].newValue as string | undefined) ?? null;
     const lang = changes[KEY_LANG]?.newValue;
     if (typeof lang === 'string') speak(lang);
     if (changes[KEY_SETTINGS]) {
@@ -260,13 +293,16 @@ function create(): ContentApi {
     if (!overlay) return;
     const { currentSrc: src, duration } = overlay.video;
     const page = pageNow();
+    const { title } = document;
     const live = isLive(overlay.video);
     // A broadcast has a new address after an ad, and a length once it ends.
     if (live && page === film.page) {
-      film = { src, duration: Number.POSITIVE_INFINITY, page };
+      film = { src, duration: Number.POSITIVE_INFINITY, page, title };
       short = 0;
       return;
     }
+    // A site may give the film another address, or another title, while it is on.
+    const next = src && film.src && src !== film.src && page !== film.page && title !== film.title;
     // An ad, or a clip that did not say so at first.
     if (duration < FILM && !live && !chosen && !busy()) {
       short ||= performance.now();
@@ -275,10 +311,18 @@ function create(): ContentApi {
     }
     short = 0;
     // Not known yet: a player that feeds the video itself may say it is without an end at first.
-    if (!duration || !Number.isFinite(duration)) return;
-    const same = src === film.src || !film.duration || Math.abs(duration - film.duration) < 0.5;
+    if (!duration || !Number.isFinite(duration)) {
+      // The next film is there and was not played yet: nothing of the one before is for it.
+      if (!next || !overlay.video.paused || live) return;
+      globalThis.__tsdbAi?.stop();
+      drop();
+      return offer();
+    }
+    const same = film.duration
+      ? src === film.src || Math.abs(duration - film.duration) < 0.5
+      : !next;
     if (same && (src === film.src || page === film.page || !film.duration)) {
-      film = { src, duration, page: src === film.src ? film.page : page };
+      film = { src, duration, page: src === film.src ? film.page : page, title };
       return;
     }
     const ai = globalThis.__tsdbAi;
@@ -286,8 +330,8 @@ function create(): ContentApi {
     const writes = now && !now.find && /^(loading|listening|live|paused|complete)$/.test(now.phase);
     if (loaded || writes) {
       if (duration < FILM && page === film.page) return;
-      if (loaded && overlay.here()) {
-        film = { src, duration, page };
+      if (loaded && !next && overlay.here()) {
+        film = { src, duration, page, title };
         return;
       }
     }
@@ -295,6 +339,11 @@ function create(): ContentApi {
     drop();
     offer();
     overlay?.peek(BAR_PEEK_MS);
+  };
+
+  const fitOf = (video: HTMLVideoElement): FitVideo => {
+    const file = fileName(video.currentSrc);
+    return { duration: isLive(video) ? 0 : video.duration || 0, ...(file ? { file } : {}) };
   };
 
   /** For the search on the video. */
@@ -323,15 +372,7 @@ function create(): ContentApi {
       const language = setup?.languages[0] ?? 'en';
       const { currentSrc: src, duration } = video;
       const page = pageNow();
-      const file = fileName(video.currentSrc);
-      const got = await within(
-        ask('tsdb-subtitle', {
-          hint,
-          language,
-          video: { duration: isLive(video) ? 0 : video.duration || 0, ...(file ? { file } : {}) },
-        }),
-        40,
-      );
+      const got = await within(ask('tsdb-subtitle', { hint, language, video: fitOf(video) }), 40);
       if (!got) return t('res.noneLang', languageLabel(language));
       // Another video by now.
       const other = video.duration !== duration && video.currentSrc !== src && duration > 0;
@@ -342,17 +383,137 @@ function create(): ContentApi {
     },
   });
 
+  let noted = '';
   const refresh = () => {
+    // Says of which film it is while that is on.
+    if (pageNow() !== noted) {
+      noted = pageNow();
+      outdated(document);
+    }
     // Updated since. A subtitle stays until the page is left.
     if (!alive() && !loaded) return drop();
     turn();
     if (!overlay) return;
     overlay.setBar(barOn(overlay.video));
-    overlay.setStatus(
-      pressed ?? globalThis.__tsdbAi?.status() ?? { phase: 'idle' },
-      !unreadable(overlay.video),
-      isLive(overlay.video),
-    );
+    overlay.setTranslation(translation());
+    overlay.setStatus(status(), !unreadable(overlay.video), isLive(overlay.video));
+  };
+
+  // ---- the lines in another language
+
+  const running = () => {
+    const s = globalThis.__tsdbAi?.status();
+    return s && /^(loading|listening|live|paused|hearing|syncing)$/.test(s.phase) ? s : null;
+  };
+
+  /** What runs, one thing at a time. A translation follows what is being written. */
+  const status = (): AiStatus => {
+    if (pressed) return pressed;
+    const none = { loaded: 0, total: 0, ready: false, done: 0, count: 0 };
+    if (sought) return { phase: 'translating', ...none, to: sought.to, search: true };
+    const runs = running();
+    const s = translated?.state;
+    if (s && !s.error && (raw.cues.length ? !(s.ready && runs) : !runs)) {
+      if (!s.ready || s.done < s.count) return { phase: 'translating', ...s, search: false };
+      return { phase: 'translated', to: s.to };
+    }
+    if (s?.error && !runs) return { phase: 'error', message: s.error };
+    return globalThis.__tsdbAi?.status() ?? { phase: 'idle' };
+  };
+
+  const translation = (): Translation => {
+    const runs = running();
+    const from = raw.language || (runs && 'language' in runs && runs.language) || '';
+    const wanted = [setup?.languages[0], into, ...localeLanguages()];
+    return {
+      can: raw.cues.length > 0 || Boolean(runs && !runs.find && runs.phase !== 'syncing'),
+      from,
+      to: translated && !translated.state.error ? translated.state.to : null,
+      next: targetFrom(from, wanted),
+      question: question && { to: question.to, title: question.got.label },
+    };
+  };
+
+  /** Draws them, in whichever language. */
+  const show = (lines: Cue[], language: string) => {
+    raw = { cues: lines, language };
+    const by = translated;
+    by?.feed(lines);
+    const now = by?.lines();
+    overlay?.setCues(now ?? lines, now && by ? by.state.to : language);
+    if (by && lines.length) void begins(by);
+  };
+
+  /** The model is chosen by the language, which a file from disk does not say. */
+  const begins = async (by: Translated) => {
+    const from = raw.language || (await guessed(raw.cues));
+    if (translated !== by || !from) return;
+    if (sameLanguage(from, by.state.to)) return original();
+    by.start(from);
+  };
+
+  const original = () => {
+    sought = null;
+    question = null;
+    translated?.stop();
+    translated = null;
+    show(raw.cues, raw.language);
+    refresh();
+  };
+
+  const translate = async (to: string, anyway = false) => {
+    const video = overlay?.video;
+    if (!video) return;
+    if (translated) original();
+    question = null;
+    const mine = { to };
+    sought = mine;
+    into = to;
+    refresh();
+    void chrome.storage.sync.set({ [KEY_TO]: to }).catch(() => {});
+    const still = () => sought === mine && overlay?.video === video;
+    const got = anyway ? null : await ready(video, to);
+    if (!still()) return;
+    if (got) question = { to, got };
+    else {
+      if (!globalThis.__tsdbAi) await ask('tsdb-film', {}).catch(() => {});
+      if (!still()) return;
+      translated =
+        globalThis.__tsdbAi?.translator(
+          to,
+          () => video.currentTime * 1000 - (loaded?.offsetMs ?? 0),
+          () => {
+            show(raw.cues, raw.language);
+            refresh();
+          },
+        ) ?? null;
+      show(raw.cues, raw.language);
+    }
+    sought = null;
+    refresh();
+  };
+
+  /** The subtitle there is of this film in that language. */
+  const ready = async (video: HTMLVideoElement, language: string) => {
+    if (isLive(video)) return null;
+    try {
+      const hint = loaded?.hint ?? pageHint(document, video, location.hostname).hint;
+      if (!hint.title && !hint.imdbId && !hint.seriesImdbId) return null;
+      return await within(ask('tsdb-subtitle', { hint, language, video: fitOf(video) }), LOOK_UP_S);
+    } catch {
+      // It is translated then.
+      return null;
+    }
+  };
+
+  const answer = async (use: boolean | null) => {
+    const q = question;
+    const vid = overlay && idOf(overlay.video);
+    question = null;
+    refresh();
+    if (!q || use === null || vid === null) return;
+    if (!use) return translate(q.to, true);
+    await globalThis.__tsdb?.load({ ...q.got, vid });
   };
 
   const close = (video: HTMLVideoElement) => {
@@ -386,7 +547,12 @@ function create(): ContentApi {
       else now();
     };
     document.dispatchEvent(new Event(YIELD));
-    film = { src: video.currentSrc, duration: lengthOf(video), page: pageNow() };
+    film = {
+      src: video.currentSrc,
+      duration: lengthOf(video),
+      page: pageNow(),
+      title: document.title,
+    };
     overlay = new Overlay(video, lines, {
       style,
       dual,
@@ -427,7 +593,17 @@ function create(): ContentApi {
           },
           { phase: 'syncing' },
         ),
-        stop: go(() => globalThis.__tsdbAi?.finish()),
+        stop() {
+          if (status().phase === 'translating') original();
+          else go(() => globalThis.__tsdbAi?.finish())();
+        },
+        translate: (to) => void translate(to),
+        answer: (use) => void answer(use),
+        original,
+        translator(to) {
+          const from = raw.language || 'en';
+          if (!sameLanguage(from, to)) ask('tsdb-translator', { from, to }).catch(() => {});
+        },
         open() {
           const ai = globalThis.__tsdbAi;
           if (!unreadable(video) && !loaded) ai?.warm();
@@ -447,6 +623,7 @@ function create(): ContentApi {
         ...(video.mediaKeys ? {} : { repeat: () => overlay?.repeat() }),
       },
     });
+    raw = { cues: lines, language };
     refresh();
     timer ??= setInterval(refresh, 500);
   };
@@ -465,6 +642,11 @@ function create(): ContentApi {
     timer = undefined;
     overlay?.destroy();
     overlay = null;
+    translated?.stop();
+    translated = null;
+    sought = null;
+    question = null;
+    raw = { cues: [], language: '' };
     loaded = null;
     second = null;
     cues = [];
@@ -488,6 +670,19 @@ function create(): ContentApi {
     return Boolean(loaded) || !/^(idle|error|unknown|identified|synced)$/.test(phase);
   };
 
+  /** Whether `v` is what a player plays in place of `old`, which was there until it was pressed. */
+  const instead = (v: HTMLVideoElement, old: HTMLVideoElement): boolean => {
+    if (old === v || old.played.length || film.page !== pageNow()) return false;
+    if (!old.isConnected) return true;
+    if (v.paused || !old.paused) return false;
+    const [a, b] = [old.getBoundingClientRect(), v.getBoundingClientRect()];
+    const wide = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const high = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    const covered = wide > 0 && high > 0 && wide * high > (a.width * a.height) / 2;
+    const long = !old.duration || Math.abs(old.duration - v.duration) < 1;
+    return long && (covered || a.width * a.height < 4);
+  };
+
   /** The bar goes to this video. */
   const move = (v: HTMLVideoElement) => {
     const ai = globalThis.__tsdbAi;
@@ -495,12 +690,13 @@ function create(): ContentApi {
     // A player may make a new element of the film when it is first played: what was pressed
     // or picked before goes with it.
     const old = overlay?.video;
-    const anew = old && !old.isConnected && !old.played.length && film.page === pageNow();
+    const anew = old && instead(v, old);
     const runs =
       (was?.phase === 'loading' && was.waits) ||
       (anew && /^(loading|listening|hearing)$/.test(was?.phase ?? ''));
     const again = runs ? (was && 'find' in was && was.find ? 'find' : 'start') : null;
     const kept = anew && loaded ? { ...loaded, cues, more: second } : null;
+    const to = anew ? translated?.state.to : undefined;
     ai?.stop();
     drop();
     chosen = false;
@@ -508,7 +704,7 @@ function create(): ContentApi {
     setup = { ...setup, vid: idOf(v) };
     offer();
     overlay?.peek(BAR_PEEK_MS);
-    if (kept) void carry(kept, setup.vid);
+    if (kept) void carry(kept, setup.vid).then(() => (to ? translate(to, true) : undefined));
     else if (again) ai?.[again]({ ...setup, ...(again === 'find' ? { spoken: '' } : {}) });
   };
 
@@ -527,7 +723,9 @@ function create(): ContentApi {
     const was = overlay?.video ?? byId.get(setup.vid)?.deref();
     // Where the one before is gone the next need not play yet.
     const holds =
-      was?.isConnected && (busy() || !was.paused || (v.paused && (chosen || isFilm(was))));
+      was?.isConnected &&
+      !instead(v, was) &&
+      (busy() || !was.paused || (v.paused && (chosen || isFilm(was))));
     if (v === was) offer();
     else if (!holds) move(v);
     return Boolean(overlay);
@@ -666,10 +864,16 @@ function create(): ContentApi {
       const v = overlay?.video;
       if (loaded && (state() || (v?.isConnected && !(v.duration >= FILM)))) return;
       const was = loaded ? null : overlay;
+      const lines = raw;
+      const by = translated;
+      translated = null;
       drop();
       offer();
       // What a run has written so far.
-      if (was && overlay?.video === was.video) overlay.setCues(was.cues, was.language);
+      if (was && overlay?.video === was.video) {
+        translated = by;
+        show(lines.cues, lines.language);
+      } else by?.stop();
       if (first) overlay?.peek(BAR_PEEK_MS);
     },
 
@@ -689,7 +893,7 @@ function create(): ContentApi {
       if (!loaded || !overlay) return;
       cues = moved;
       loaded.count = moved.length;
-      overlay.setCues(moved);
+      show(moved, loaded.language);
       offset(0);
       if (second) void loadSecond(second);
     },
@@ -697,14 +901,23 @@ function create(): ContentApi {
     write(vid, lines, language) {
       const video = byId.get(vid)?.deref();
       if (loaded || !video?.isConnected) return;
-      if (overlay?.video === video) return overlay.setCues(lines, language);
+      if (overlay?.video === video) return show(lines, language);
       if (!lines.length) return;
       drop();
       draw(video, lines, language);
     },
 
-    keep(vid, lines, language) {
-      return this.load({ vid, cues: lines, label: t('ai.title'), language, id: 0 });
+    async keep(vid, lines, language) {
+      // It goes on in the language it is shown in.
+      const by = translated;
+      translated = null;
+      const got = await this.load({ vid, cues: lines, label: t('ai.title'), language, id: 0 });
+      if (by && got && !translated) {
+        translated = by;
+        show(lines, language);
+        refresh();
+      } else by?.stop();
+      return got;
     },
 
     reopen() {
@@ -755,6 +968,10 @@ function create(): ContentApi {
 
     near: () => overlay?.near() ?? null,
     tell: () => refresh(),
+    status,
+    translate: (to) => translate(to),
+    answer,
+    original,
     offset,
     hide,
     clear,
