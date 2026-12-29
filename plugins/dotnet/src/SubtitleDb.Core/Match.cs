@@ -423,7 +423,16 @@ namespace SubtitleDb.Core
                 bits.Add(row.Cues.ToString(CultureInfo.InvariantCulture) + " lines");
             }
 
-            return string.Join(" - ", bits);
+            return PlainText(string.Join(" - ", bits));
+        }
+
+        /// <summary>
+        /// Text from the API for a list the server's web page draws. Anyone can name an
+        /// upload, so what a page could read as markup is replaced.
+        /// </summary>
+        public static string PlainText(string text)
+        {
+            return text.Replace('<', '(').Replace('>', ')').Replace('&', '+').Replace('"', '\'');
         }
     }
 }
