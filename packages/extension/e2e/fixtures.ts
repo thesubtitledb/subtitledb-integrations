@@ -26,6 +26,10 @@ interface Fixtures {
   open: (url: string) => Promise<{ page: Page; popup: Popup }>;
 }
 
+/** films.test is this server too, and to a browser a page without https, as localhost is not. */
+const rules = (model: boolean) =>
+  ['MAP films.test 127.0.0.1', ...(model ? [] : ['MAP huggingface.co 127.0.0.1:9'])].join(',');
+
 export const test = base.extend<Fixtures>({
   model: [false, { option: true }],
   context: async ({ model }, use) => {
@@ -38,7 +42,7 @@ export const test = base.extend<Fixtures>({
       args: [
         `--disable-extensions-except=${DIST}`,
         `--load-extension=${DIST}`,
-        ...(model ? [] : ['--host-resolver-rules=MAP huggingface.co 127.0.0.1:9']),
+        `--host-resolver-rules=${rules(model)}`,
       ],
     });
     await use(context);

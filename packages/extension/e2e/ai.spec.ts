@@ -359,6 +359,18 @@ test('what the player has loaded is not downloaded again, and the label is besid
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
 });
 
+test('subtitles are written on a page without https', async ({ open }) => {
+  const { page, popup } = await open(`${ORIGIN.replace('localhost', 'films.test')}/player.html`);
+  expect(await page.evaluate(() => isSecureContext)).toBe(false);
+  await page.bringToFront();
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page)).toContain('AI transcription');
+  await barButton(page, 'AI transcription');
+  await page.evaluate(() => document.querySelector('video')?.setAttribute('loop', ''));
+  await expect.poll(() => showing(popup), { timeout: 240_000, intervals: [200] }).not.toBe('');
+});
+
 /** The film of a File, and one that a player is given piece by piece and cannot be sure of. */
 test('auto sync listens where there is no file to fetch', async ({ open }) => {
   const { page, popup } = await open('/stream.html');

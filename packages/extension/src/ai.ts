@@ -648,7 +648,8 @@ function frameHost(): Promise<{ win: Window; token: string }> {
     );
     frame.addEventListener('load', async () => {
       try {
-        const token = crypto.randomUUID();
+        // Not randomUUID(), which a page without https does not have.
+        const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
         const ok = await chrome.runtime.sendMessage({ type: 'tsdb-token', token });
         if (ok !== true) throw new Error('the SubBot worker frame did not answer');
         clearTimeout(timer);
