@@ -56,7 +56,7 @@
   },
   "devDependencies": {
     "@subtitledb/autosync": "0.1.0",
-    "@subtitledb/core": "0.5.14",
+    "@subtitledb/core": "0.5.15",
     "@subtitledb/subbot": "0.1.0"
   }
 }
