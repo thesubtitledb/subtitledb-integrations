@@ -12,6 +12,7 @@ import {
   oneAtATime,
   type PlayerInfo,
   type PlayerVia,
+  plainText,
   type ResolveResult,
   registerHandle,
   type SessionOptions,
@@ -251,7 +252,8 @@ export function attachSubtitleDb(
     putSetting({
       name: SETTING_NAME,
       html: 'SubtitleDB',
-      tooltip: result.title?.name ?? 'Subtitles',
+      // ArtPlayer draws a tooltip and html as HTML.
+      tooltip: plainText(result.title?.name ?? 'Subtitles'),
       selector,
       onSelect(item: { candidate: Candidate; html: string }) {
         void selectCandidate(item.candidate);

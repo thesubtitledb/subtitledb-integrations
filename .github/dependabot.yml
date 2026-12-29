@@ -17,6 +17,15 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
 
+  - package-ecosystem: pip
+    directory: /plugins/python
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      python:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directories:
       - /

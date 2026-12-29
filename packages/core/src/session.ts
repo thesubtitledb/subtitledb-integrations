@@ -1,7 +1,8 @@
 import { SingleFlightCache } from './cache.js';
 import { type ClientOptions, createClient, type SubtitleDbClient } from './client.js';
-import { CONVERTIBLE, toVtt } from './convert.js';
+import { CONVERTIBLE, plainFile, toVtt } from './convert.js';
 import { SubtitleDbAbort, SubtitleDbError } from './errors.js';
+import { checkFormat } from './format.js';
 import { type IdentifyOptions, identify, isResolvable, type MediaHint } from './identify.js';
 import { baseLanguage, corpusLanguage, localeLanguages } from './languages.js';
 import { type Candidate, findSubtitles, type MatchResult, PAGE } from './match.js';
@@ -502,6 +503,7 @@ export class SubtitleSession {
     // reported a budget it had not spent.
     const cached = this.textCache.get(key) !== undefined || this.textCache.pending(key);
     try {
+      checkFormat(sub.format, this.opts.formats);
       if (!cached && !this.budget(1)) {
         this.report(
           new SubtitleDbError({ message: 'request budget exhausted', code: 'budget_exhausted' }),
@@ -528,7 +530,7 @@ export class SubtitleSession {
           convertedFrom: got.format,
         };
       }
-      return { candidate, text: got.text, format: got.format };
+      return { candidate, text: plainFile(got.text, got.format), format: got.format };
     } catch (err) {
       this.report(err);
       return null;

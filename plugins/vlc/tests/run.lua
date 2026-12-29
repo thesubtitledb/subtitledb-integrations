@@ -459,6 +459,27 @@ test("a download is named so VLC picks it up on its own next time", function()
         "/media/Film.2023.en.srt")
 end)
 
+test("a language that is no code, and an odd id, never shape the path", function()
+  for _, language in ipairs({ "../../x", "en/../x", "english", "e", "e1", "en\n", "",
+                               "x\\..\\..\\folder\\evil.bat\0", "en\0", "..", "c:", "e:n" }) do
+    local candidate = { id = 7, row = { format = "srt", language = language } }
+    equal(S.target_path("file:///media/Film.mkv", candidate, true, "/tmp"),
+          "/media/Film.und.srt", language)
+  end
+  local candidate = { id = 7, row = { format = "srt", language = "fil" } }
+  equal(S.target_path("file:///media/Film.mkv", candidate, true, "/tmp"), "/media/Film.fil.srt")
+  candidate.id = "../a/_kOV-7"
+  equal(S.target_path(nil, candidate, true, "/cfg"), "/cfg/subtitledb-a_kOV-7.srt")
+  candidate.id = "x\\..\\..\\c:evil.bat\0"
+  equal(S.target_path(nil, candidate, true, "/cfg"), "/cfg/subtitledb-xcevilbat.srt")
+  candidate.row.format = "bat\0"
+  equal(S.target_path("file:///C:/m/Film.mkv", candidate, true, "/cfg"), "C:\\m\\Film.fil.srt")
+end)
+
+test("a message is never drawn as HTML", function()
+  equal(S.plain_text("3 subtitles for <b>Film</b> (2023)"), "3 subtitles for (b)Film(/b) (2023)")
+end)
+
 test("the stored format is kept, because it decides the parser", function()
   local candidate = { id = 7, row = { format = "ass", language = "fr" } }
   equal(S.target_path("file:///media/Film.mkv", candidate, true, "/tmp"),
@@ -574,6 +595,19 @@ test("only the API's own hosts are downloaded from", function()
                          "file:///etc/passwd", "", nil }) do
     ok(not S.ours(url), "took " .. tostring(url))
   end
+  ok(not S.ours("http://files.thesubtitledb.org/x.srt"), "plain http")
+end)
+
+test("a mirror has the one host its address names", function()
+  local saved = S.API_BASE
+  S.API_BASE = "https://subs.example.co.uk"
+  ok(S.ours("https://subs.example.co.uk/get/7"), "the mirror")
+  ok(not S.ours("http://subs.example.co.uk/get/7"), "plain http")
+  ok(not S.ours("https://other.co.uk/get/7"), "another host")
+  ok(not S.ours("https://files.thesubtitledb.org/x.srt"), "not the mirror's")
+  S.API_BASE = "http://192.168.1.5:8080"
+  ok(S.ours("http://192.168.1.5:8080/get/7"), "a mirror on http")
+  S.API_BASE = saved
 end)
 
 test("a web page or an empty body is not a subtitle", function()
@@ -640,6 +674,18 @@ test("a request that throws still puts VLC's User-Agent back", function()
   vlc = net.vlc
   local ok = pcall(S.fetch, "https://api.thesubtitledb.org/v1/by-imdb/1")
   equal(ok, false)
+  equal(net.vars["http-user-agent"], "VLC/3.0.20 LibVLC/3.0.20")
+  vlc = nil
+end)
+
+test("an answer is read up to a limit", function()
+  local net, saved = fake_net({}, "body"), S.MAX_BODY
+  vlc = net.vlc
+  S.MAX_BODY = 3
+  local body, err = S.fetch("https://api.thesubtitledb.org/v1/by-imdb/1")
+  S.MAX_BODY = saved
+  equal(body, nil)
+  equal(err, "The answer is too large")
   equal(net.vars["http-user-agent"], "VLC/3.0.20 LibVLC/3.0.20")
   vlc = nil
 end)
@@ -783,7 +829,13 @@ window_test("an address off the API's hosts is not asked at all", function()
   local before = #state.asked
   download_selected()
   equal(#state.asked, before, "the address was fetched")
-  equal(state.message(), "Not a SubtitleDB address: https://evil.example/5.srt")
+  equal(state.message(), "The API address is https://api.thesubtitledb.org, so downloads from https://evil.example are refused")
+end)
+
+window_test("a download refused for http says so", function()
+  local state = searched("file:///tv/Show.S01E01.mkv", SUBTITLE, "http://api.thesubtitledb.org/get/5")
+  download_selected()
+  equal(state.message(), "The API address is https://api.thesubtitledb.org, so downloads from http://api.thesubtitledb.org are refused")
 end)
 
 window_test("the window opens on the languages in the settings", function()

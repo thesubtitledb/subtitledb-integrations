@@ -72,10 +72,29 @@ const ASKED =
 /** ffmpeg takes what is before a colon for a protocol, in the name of a file too. */
 const named = (media: string) => (/^[a-z][\w+.-]*:\/\//i.test(media) ? media : `file:${media}`);
 
+/**
+ * ffmpeg goes by what is in a file and not by its name, and one that is a list has it open
+ * others. So a film is read as one of these, and as a stream too where it has an address or
+ * the name of one. Only under its own name is a list for ffmpeg read as that.
+ */
+const FILMS =
+  'aac,ac3,aiff,amr,ape,asf,au,av1,avi,caf,dsf,dss,dts,dtshd,dv,eac3,evc,flac,flv,g722,gsm,gxf,' +
+  'h264,hevc,iff,ivf,loas,m4v,matroska,mlp,mov,mp3,mpc,mpc8,mpeg,mpegts,mpegvideo,mxf,nsv,nut,' +
+  'nuv,obu,ogg,oma,pva,rm,swf,tak,truehd,tta,ty,vc1,vivo,voc,vvc,w64,wav,wtv,wv';
+/** The lines of a stream are WebVTT, and it is not opened without them. */
+const STREAMS = `${FILMS},hls,dash,webvtt,live_flv,rtsp,rtp`;
+const input = (source: string): string[] => {
+  const local = source.startsWith('file:');
+  const name = local ? source : source.replace(/[?#].*/s, '');
+  const stream = !local || /\.(m3u8?|mpd)$/i.test(name);
+  const formats = /\.ffconcat$/i.test(name) ? `${STREAMS},concat` : stream ? STREAMS : FILMS;
+  return ['-format_whitelist', formats, '-i', source];
+};
+
 /** Looks at a film, and picks the soundtrack in `language`, or else its default one. */
 export async function open(media: string, language?: string, signal?: AbortSignal): Promise<Film> {
   const source = named(media);
-  const args = ['-select_streams', 'a', '-show_entries', ASKED, '-of', 'json', '-i', source];
+  const args = ['-select_streams', 'a', '-show_entries', ASKED, '-of', 'json', ...input(source)];
   const probed: Probed = JSON.parse(String(await all(run('ffprobe', args, signal))));
   const { streams = [], format } = probed;
   // Nobody writes subtitles for a commentary or a description for the blind.
@@ -88,7 +107,7 @@ export async function open(media: string, language?: string, signal?: AbortSigna
     (plain.find((s) => s.disposition?.default) ?? plain[0] ?? streams[0]);
   if (!sound) throw new Error(`${media} has no sound`);
   const only = ['-select_streams', String(sound.index), '-read_intervals', '%+#1'];
-  const first = ['-show_entries', 'packet=pts_time', '-of', 'csv=p=0', '-i', source];
+  const first = ['-show_entries', 'packet=pts_time', '-of', 'csv=p=0', ...input(source)];
   const begins = Number.parseFloat(String(await all(run('ffprobe', [...only, ...first], signal))));
   return {
     late: Math.max(0, begins - (Number(format?.start_time) || 0)) || 0,
@@ -111,7 +130,7 @@ const sound = (film: Film, from: number, seconds: number | undefined, fill: stri
   // Or sound that begins late is put at the start.
   ...['-dts_delta_threshold', '100000'],
   ...(from ? ['-ss', String(from)] : []),
-  ...['-i', film.source, '-map', `0:${film.track}`],
+  ...[...input(film.source), '-map', `0:${film.track}`],
   ...(seconds ? ['-t', String(seconds)] : []),
   ...['-af', `${film.channels > 4 ? FILM : ''}aresample=${RATE}:async=1${fill}`],
   ...['-ac', '1', '-f', 's16le', '-'],

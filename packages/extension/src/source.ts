@@ -7,6 +7,7 @@ import type { FromAudio, SourceSpec, ToAudio, WorkerLike } from '@subtitledb/sub
 import { AudioWorker, type Spawn } from '@subtitledb/subbot';
 import { hasFile } from './ai-check.js';
 import { isLive } from './live.js';
+import { near } from './near.js';
 import type { Answer } from './tap.js';
 
 /** A source for each time it is opened: a port can be handed over only once. */
@@ -153,11 +154,17 @@ export function byPage(w: WorkerLike): WorkerLike {
   return on;
 }
 
-async function load(url: string, range: [number, number] | null) {
+export async function load(url: string, range: [number, number] | null) {
+  // In Firefox a content script may read more than its page. The worker knows what is allowed.
+  const its = (at: string) => {
+    if (near(at) && !near(self.origin)) throw new Error(`${at} is for the worker to read`);
+  };
+  its(url);
   const headers: Record<string, string> = range
     ? { range: `bytes=${range[0]}-${range[1] - 1}` }
     : {};
   const r = await fetch(url, { headers, signal: AbortSignal.timeout(PAGE_MS) });
+  its(r.url);
   if (range && r.status === 200 && !(Number(r.headers.get('content-length') ?? WHOLE) < WHOLE)) {
     await r.body?.cancel();
     throw new Error(`${url} answers no byte ranges`);

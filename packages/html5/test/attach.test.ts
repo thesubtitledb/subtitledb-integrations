@@ -179,6 +179,28 @@ describe('html5 track adapter', () => {
     handle.destroy();
   });
 
+  it('gives a track no markup from the API', async () => {
+    const { video } = installDom();
+    const { fetch } = stubFetch([
+      {
+        match: /by-imdb/,
+        body: movieBundle([
+          bundleSubtitle({ release_name: '<img src=x onerror="alert(1)">' }),
+          bundleSubtitle({ id: 2, language: 'en"><b>' }),
+        ]),
+      },
+    ]);
+    const handle = attachSubtitleDb(video, {
+      client: new SubtitleDbClient({ fetch, retries: 0 }),
+      hint: { imdbId: 'tt0133093' },
+    });
+    await handle.refresh();
+    expect(video.children).toHaveLength(2);
+    for (const t of video.children) expect(t.label + t.srclang).not.toMatch(/[<>&"]/);
+    expect(video.children.map((t) => t.srclang).sort()).toEqual(['en', 'und']);
+    handle.destroy();
+  });
+
   it('starts the transcription when AI subtitles is picked in the menu', async () => {
     // Its track holds an empty file, so it has a src like a loaded one, and is still
     // a request when the viewer turns it on.

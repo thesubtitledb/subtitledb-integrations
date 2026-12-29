@@ -21,6 +21,7 @@ import {
   type SubtitleSession,
   type SyncResult,
   sameOffer,
+  trackLanguage,
   UnknownPlayerError,
 } from '@subtitledb/core';
 
@@ -199,7 +200,7 @@ export function attachSubtitleDb(
     const el = document.createElement('track');
     el.kind = 'subtitles';
     el.label = candidateLabel(c);
-    el.srclang = c.subtitle.language;
+    el.srclang = trackLanguage(c);
     // The transcription row is filled cue by cue, so it gets an empty file to load. A
     // track with no src that is shown fails to load, and Chrome then drops it from
     // its captions menu: the row the viewer picked vanished from the menu.

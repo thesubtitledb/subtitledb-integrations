@@ -7,7 +7,7 @@
  *
  * Deliberately small: this is a format shim, not a subtitle engine. It carries cue
  * timing and text, keeps the inline tags WebVTT shares with SubRip, drops the styling
- * markup it cannot express rather than showing it, and escapes the rest. A player that renders ASS
+ * markup it cannot express, and replaces every other <. A player that renders ASS
  * properly should keep taking the ASS and never call this.
  */
 
@@ -30,43 +30,109 @@ function normaliseNewlines(s: string): string {
   return stripBom(s).replace(/\r\n?/g, '\n');
 }
 
-/** Tags WebVTT understands, kept as they are. */
-const VTT_TAGS = /^\/?(?:[biu]|ruby|rt|v(?:\s[^>]*)?|c(?:\.[^>]*)?|lang(?:\s[^>]*)?)$/i;
-
 /**
- * Styling markup WebVTT has no equivalent for, dropped with its text kept.
- *
- * <font color> is everywhere in the SubRip corpus. Escaping it is safe but wrong to
- * look at: the viewer reads a line of markup instead of the dialogue. Removing the
- * tag is just as safe, because nothing angle-bracketed reaches the document either
- * way, and it leaves the words behind.
+ * What may stay of a cue's markup. A subtitle is third party text, and there are caption
+ * renderers that decode a cue and put it into the page as HTML. So the tags of WebVTT stay,
+ * rebuilt with nothing in them but a class or a name, and every other < becomes ‹, which
+ * starts a tag in no parser however often the text is decoded. A > ends nothing then, and
+ * stays: ">> JOHN:" is how many files mark a speaker.
  */
-const DROP_TAGS = /^\/?font(?:\s[^>]*)?$/i;
+const TAG = /^(\/?)(v|c|lang|b|i|u|ruby|rt)((?:\.[^\s.]*)*)(?:\s([\s\S]*))?$/i;
 
-/**
- * Everything in neither list is escaped, because a subtitle is untrusted third party
- * text being injected into a document. So is a lone `<` or `>` outside a tag.
- */
-function escapeCueText(s: string): string {
-  // Only a bare ampersand. WebVTT decodes character references, so escaping one that
-  // is already a reference shows the viewer "&amp;" where the writer wrote "&".
+/** <00:00:01.000>, the moment the next words light up. */
+const TIME_TAG = /^(?:\d{2,4}:)?[0-5]\d:[0-5]\d\.\d{3}$/;
+
+/** <font color> is everywhere in the SubRip corpus: the tag goes, the words stay. */
+const FONT_TAG = /<\/?font(?:\s[^<>]*)?>/gi;
+
+/** References to ASCII characters, in every form a browser reads: the ";" may be missing. */
+const REF =
+  /&(?:#0*([1-9]\d{0,2})(?!\d)|#x0*([1-9a-f][\da-f]?)(?![\da-f])|(amp|lt|quot|(?:apos|num|semi|nvlt|tab|newline)(?=;)));?/gi;
+
+const NAMED: Record<string, string> = {
+  amp: '&',
+  lt: '‹',
+  quot: '"',
+  apos: "'",
+  num: '#',
+  semi: ';',
+  nvlt: '‹',
+  tab: ' ',
+  newline: ' ',
+};
+
+/** One round of what a browser does, with ‹ for <. Others stay references. */
+function decodeRefs(s: string): string {
+  return s.replace(REF, (whole, dec?: string, hex?: string, name?: string) => {
+    if (name) return NAMED[name.toLowerCase()] as string;
+    const n = dec ? Number(dec) : Number.parseInt(hex as string, 16);
+    if (n > 127) return whole;
+    if (n === 60) return '‹';
+    return n < 32 ? ' ' : String.fromCharCode(n);
+  });
+}
+
+/** No reference left that is a <, or becomes one when it is decoded more than once. */
+function plainRefs(s: string): string {
+  if (!s.includes('&')) return s;
+  const out = s.replace(REF, (whole) => (decodeRefs(whole) === '‹' ? '‹' : whole));
+  let now = out;
+  let next = decodeRefs(now);
+  for (let i = 0; i < 6 && next !== now; i++) {
+    now = next;
+    next = decodeRefs(now);
+  }
+  if (next !== now) return now.replaceAll('&', '');
+  // A decoded text only when another < came out of it: the file's own references stay.
+  return now.split('‹').length === out.split('‹').length ? out : now;
+}
+
+/** Letters, digits and what joins them. A dash only inside a word, so no tag ends in "-->". */
+function plainName(s: string): string {
   return s
-    .replace(/&(?!(?:[a-zA-Z][a-zA-Z0-9]*|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;')
-    .replace(/<([^<>]*)>|[<>]/g, (whole, inner: string | undefined) => {
-      if (inner === undefined) return whole === '<' ? '&lt;' : '&gt;';
-      if (VTT_TAGS.test(inner)) return whole;
-      if (DROP_TAGS.test(inner)) return '';
-      return `&lt;${inner}&gt;`;
-    });
+    .replace(/['’]/g, '’')
+    .replace(/[^\p{L}\p{M}\p{N}._’-]+/gu, ' ')
+    .replace(/-(?![\p{L}\p{N}])/gu, '')
+    .trim();
+}
+
+function plainTag(inner: string): string {
+  if (TIME_TAG.test(inner)) return `<${inner}>`;
+  const m = TAG.exec(inner);
+  if (!m) return `‹${inner}>`;
+  const tag = (m[2] as string).toLowerCase();
+  if (m[1]) return `</${tag}>`;
+  const cls = plainName(m[3] as string).replace(/[ ’]/g, '');
+  const name = tag === 'v' || tag === 'lang' ? plainName(m[4] ?? '') : '';
+  return `<${tag}${cls}${name ? ` ${name}` : ''}>`;
 }
 
 /**
- * One cue's text, ready for a WebVTT parser.
+ * A renderer that takes tags, override blocks or control characters out leaves a reference where
+ * one stood in it: "&<b></b>lt;". Then the text goes without them.
+ */
+function plainSeams(s: string): string {
+  if (!s.includes('&')) return s;
+  const bare = stripAssOverrides(s.replace(/<[^<>]*>/g, '').replace(/[^\P{Cc}\n]/gu, ''));
+  const plain = plainRefs(bare);
+  return plain === bare ? s : plain;
+}
+
+/** A "-->" in the text would end the cue. */
+function plainMarkup(s: string): string {
+  const tagged = plainRefs(s.replace(FONT_TAG, '')).replace(
+    /<([^<>]*)>|</g,
+    (_, inner: string | undefined) => (inner === undefined ? '‹' : plainTag(inner)),
+  );
+  return plainSeams(tagged).replace(/-->/g, '--&gt;');
+}
+
+/**
+ * One converted cue's text.
  *
- * Two jobs beyond escaping. SubRip in this corpus routinely carries ASS override
- * blocks such as {\an8}, which a viewer would otherwise read as dialogue. And a
- * literal "-->" inside the payload ends the cue as far as the parser is concerned,
- * truncating this cue and inventing the next one.
+ * SubRip in this corpus routinely carries ASS override blocks such as {\an8}, which a viewer
+ * would otherwise read as dialogue. Only a bare ampersand is escaped: WebVTT decodes character
+ * references, and "&amp;amp;" would show the viewer the markup.
  */
 function cueText(s: string): string {
   // A line that held only an override block is empty now, and an empty line ends a cue.
@@ -74,7 +140,7 @@ function cueText(s: string): string {
     .split('\n')
     .filter((l) => l.trim() !== '')
     .join('\n');
-  return escapeCueText(text).replace(/-->/g, '--&gt;');
+  return plainMarkup(text).replace(/&(?!(?:[a-zA-Z][a-zA-Z0-9]*|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
 }
 
 /** `1:2:3,40` and `01:02:03.400` both become `01:02:03.400`. */
@@ -142,6 +208,9 @@ function stripAssOverrides(s: string): string {
     .replace(/\\h/g, ' ');
 }
 
+/** Far above the ten or so any file has. */
+const MAX_COLUMNS = 64;
+
 const ASS_TIME = /^(\d{1,3}):(\d{1,2}):(\d{1,2})[.,](\d{1,3})$/;
 
 /**
@@ -153,7 +222,7 @@ const ASS_TIME = /^(\d{1,3}):(\d{1,2}):(\d{1,2})[.,](\d{1,3})$/;
  */
 export function assToVtt(input: string): string {
   const lines = normaliseNewlines(input).split('\n');
-  let fields: string[] | null = null;
+  let fields: { count: number; start: number; end: number; text: number } | null = null;
   let inEvents = false;
   const cues: { start: string; end: string; text: string }[] = [];
 
@@ -167,31 +236,34 @@ export function assToVtt(input: string): string {
     if (!inEvents) continue;
 
     if (/^Format\s*:/i.test(line)) {
-      fields = line
+      const names = line
         .slice(line.indexOf(':') + 1)
         .split(',')
         .map((f) => f.trim().toLowerCase());
+      // Looked up here and not at every event, of which a file has thousands.
+      const [start, end, text] = ['start', 'end', 'text'].map((f) => names.indexOf(f)) as [
+        number,
+        number,
+        number,
+      ];
+      const usable = names.length <= MAX_COLUMNS && start >= 0 && end >= 0 && text >= 0;
+      fields = usable ? { count: names.length, start, end, text } : null;
       continue;
     }
     if (!/^Dialogue\s*:/i.test(line) || !fields) continue;
 
-    const iStart = fields.indexOf('start');
-    const iEnd = fields.indexOf('end');
-    const iText = fields.indexOf('text');
-    if (iStart < 0 || iEnd < 0 || iText < 0) continue;
-
     // Text is last by definition and may itself contain commas, so split only as far
     // as the field count and keep the remainder whole.
     const values = line.slice(line.indexOf(':') + 1).split(',');
-    const head = values.slice(0, fields.length - 1).map((v) => v.trim());
-    const tail = values.slice(fields.length - 1).join(',');
+    const head = values.slice(0, fields.count - 1).map((v) => v.trim());
+    const tail = values.slice(fields.count - 1).join(',');
     const row = [...head, tail];
 
-    const a = ASS_TIME.exec((row[iStart] ?? '').trim());
-    const b = ASS_TIME.exec((row[iEnd] ?? '').trim());
+    const a = ASS_TIME.exec((row[fields.start] ?? '').trim());
+    const b = ASS_TIME.exec((row[fields.end] ?? '').trim());
     if (!a || !b) continue;
 
-    const text = stripAssOverrides(row[iText] ?? '').trim();
+    const text = stripAssOverrides(row[fields.text] ?? '').trim();
     if (!text) continue;
 
     cues.push({
@@ -215,14 +287,54 @@ export function assToVtt(input: string): string {
   return out.join('\n');
 }
 
+/** A timing line, also with a number or blanks in it, and what follows the two times on it. */
+const TIMING = /^([\s:.,]*\d[\s\d:.,]*-->[\s\d:.,]*\d)([\s\S]*)$/;
+
 /**
- * Convert one subtitle to WebVTT. Already-VTT input is returned with only its BOM and
- * line endings normalised, because re-parsing correct VTT can only lose information.
+ * A WebVTT or SubRip file with the same markup as a converted one. A file that holds nothing else
+ * comes back byte for byte.
  */
+function plainVtt(text: string): string {
+  // Each line, and after it how it ends.
+  const rows = text.split(/(\r\n?|\n)/);
+  let out = '';
+  let block = '';
+  for (let i = 0; i < rows.length; i += 2) {
+    const line = rows[i] as string;
+    const end = rows[i + 1] ?? '';
+    const m = TIMING.exec(line);
+    if (!m && line.trim() !== '') {
+      block += line + end;
+      continue;
+    }
+    out += plainMarkup(block);
+    out += m ? (m[1] as string) + (m[2] as string).replace(/[^\p{L}\p{N}\s:%.,_-]+/gu, '') : line;
+    out += end;
+    block = '';
+  }
+  return out + plainMarkup(block);
+}
+
+/**
+ * A file for a player that reads its format itself: the same file, with the markup a page
+ * may get. Formats that hold no markup come back as they are.
+ */
+export function plainFile(text: string, format: string): string {
+  const f = format.toLowerCase();
+  if (f === 'vtt' || f === 'srt') return plainVtt(text);
+  if (f !== 'ass' && f !== 'ssa') return text;
+  // Only the lines of dialogue: an embedded font is text with < and > in it.
+  return text
+    .split('\n')
+    .map((l) => (/dialogue/i.test(l) ? plainMarkup(l) : l))
+    .join('\n');
+}
+
+/** Convert one subtitle to WebVTT. A WebVTT file keeps its styles, notes and settings. */
 export function toVtt(text: string, format: string): string {
   const f = format.toLowerCase();
   if (f === 'vtt') {
-    const s = normaliseNewlines(text);
+    const s = plainVtt(normaliseNewlines(text));
     return /^WEBVTT/.test(s) ? s : `WEBVTT\n\n${s}`;
   }
   if (f === 'srt') return srtToVtt(text);

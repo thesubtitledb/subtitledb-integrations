@@ -10,7 +10,9 @@
 # someone remembered to apt-get install is a test suite that stops being run.
 set -euo pipefail
 
-VERSION="${LUA_VERSION:-5.4.7}"
+VERSION=5.4.7
+# As https://www.lua.org/ftp/ has it. A new version needs a new one.
+SHA256=9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PREFIX="$HERE/.lua"
 BIN="$PREFIX/bin/lua"
@@ -27,6 +29,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 curl -fsSL "https://www.lua.org/ftp/lua-$VERSION.tar.gz" -o "$WORK/lua.tar.gz"
+echo "$SHA256  $WORK/lua.tar.gz" | sha256sum -c --quiet
 tar -xzf "$WORK/lua.tar.gz" -C "$WORK"
 make -C "$WORK/lua-$VERSION" -s posix -j"$(nproc)"
 

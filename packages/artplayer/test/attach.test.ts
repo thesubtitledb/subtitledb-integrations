@@ -132,6 +132,29 @@ describe('ArtPlayer adapter', () => {
     handle.destroy();
   });
 
+  it('puts no markup from the API in its menu, its tooltip or its notice', async () => {
+    const { art, emit, settings, switched } = fakeArtplayer();
+    const body = movieBundle([
+      bundleSubtitle({ id: 1, release_name: '<img src=x onerror="a()">' }),
+    ]);
+    const title = { ...body.title, name: 'Tom & Jerry <img src=x onerror="a()">' };
+    const { client } = wire([
+      { match: /by-title/, body: { ...body, title } },
+      { match: /\/get\/1$/, text: '1\n00:00:01,000 --> 00:00:02,000\nhello\n' },
+    ]);
+
+    const handle = attachSubtitleDb(art, { client, autoSelect: true });
+    emit('ready');
+    await vi.waitFor(() => expect(switched).toHaveLength(1));
+
+    const menu = settings[0] as { tooltip: string; selector: Array<{ html: string }> };
+    expect(menu.tooltip).toBe("Tom + Jerry (img src=x onerror='a()')");
+    for (const text of [menu.selector[0]?.html, switched[0]?.opts?.name]) {
+      expect(text).toBe("English - (img src=x onerror='a()')");
+    }
+    handle.destroy();
+  });
+
   it('downloads nothing until a track is actually selected', async () => {
     const { art, emit, settings, switched } = fakeArtplayer();
     const { client, calls } = wire([

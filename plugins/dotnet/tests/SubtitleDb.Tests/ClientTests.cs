@@ -136,17 +136,71 @@ namespace SubtitleDb.Tests
         }
 
         [Theory]
-        [InlineData("https://api.example.test/get/1", true)]
-        [InlineData("https://files.example.test/x/1.srt", true)]
-        [InlineData("https://example.test/1.srt", true)]
-        [InlineData("https://api.example.test.evil.com/1.srt", false)]
-        [InlineData("https://evil.com/1.srt", false)]
-        [InlineData("file:///etc/passwd", false)]
-        [InlineData("not a url", false)]
-        public void OnlyOurOwnHostsAreDownloadedFrom(string url, bool allowed)
+        [InlineData("https://api.thesubtitledb.org", "https://api.thesubtitledb.org/get/1", true)]
+        [InlineData("https://api.thesubtitledb.org", "https://files.thesubtitledb.org/x/1.srt", true)]
+        [InlineData("https://api.thesubtitledb.org", "https://thesubtitledb.org/1.srt", true)]
+        [InlineData("https://api.thesubtitledb.org", "http://files.thesubtitledb.org/x/1.srt", false)]
+        [InlineData("https://api.thesubtitledb.org", "http://api.thesubtitledb.org/get/1", false)]
+        [InlineData("https://api.thesubtitledb.org", "https://api.thesubtitledb.org.example.com/1.srt", false)]
+        [InlineData("https://api.thesubtitledb.org", "https://notthesubtitledb.org/1.srt", false)]
+        [InlineData("https://api.thesubtitledb.org", "file:///etc/hosts", false)]
+        [InlineData("https://api.thesubtitledb.org", "not a url", false)]
+        [InlineData("https://subs.example.co.uk", "https://subs.example.co.uk/get/1", true)]
+        [InlineData("https://subs.example.co.uk", "https://other.co.uk/get/1", false)]
+        [InlineData("https://subs.example.co.uk", "https://files.thesubtitledb.org/get/1", false)]
+        [InlineData("http://192.168.1.5:8080", "http://192.168.1.5:8080/get/1", true)]
+        [InlineData("http://192.168.1.5:8080", "https://192.168.1.5/get/1", true)]
+        public void OnlyTheApisOwnHostsAreDownloadedFrom(string api, string url, bool allowed)
         {
-            var client = new SubtitleDbClient(new HttpClient(new StubHandler()), "https://api.example.test");
+            var client = new SubtitleDbClient(new HttpClient(new StubHandler()), api);
             Assert.Equal(allowed, client.IsOurs(url));
+        }
+
+        [Theory]
+        [InlineData("\"SRT\"", "srt")]
+        [InlineData("\"ass\"", "ass")]
+        [InlineData("null", "srt")]
+        public async Task ADownloadsFormatIsOneOfTheKnownOnes(string sent, string wanted)
+        {
+            var handler = new StubHandler().On("/v1/by-subid/7", "{\"title\":{},\"subtitle\":{\"id\":7,\"format\":" + sent + "}}");
+
+            var bundle = await Client(handler).BySubidAsync("7", CancellationToken.None);
+
+            Assert.Equal(wanted, bundle.Subtitle!.Format);
+        }
+
+        [Theory]
+        [InlineData("exe")]
+        [InlineData("srt/../../x.txt")]
+        [InlineData("..")]
+        public async Task ADownloadInAnotherFormatIsRefused(string sent)
+        {
+            var handler = new StubHandler().On("/v1/by-subid/7", "{\"title\":{},\"subtitle\":{\"id\":7,\"format\":\"" + sent + "\"}}");
+
+            var err = await Assert.ThrowsAsync<SubtitleDbException>(
+                () => Client(handler).BySubidAsync("7", CancellationToken.None));
+
+            Assert.Contains("format", err.Message, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task AnAnswerIsReadUpToALimit()
+        {
+            var handler = new StubHandler()
+                .On("/get/1", new string('x', SubtitleDbClient.MaxBody + 1))
+                .On("by-imdb", new string(' ', SubtitleDbClient.MaxBody) + "{}");
+
+            foreach (var ask in new Func<Task>[]
+            {
+                () => Client(handler).DownloadAsync("https://api.example.test/get/1", CancellationToken.None),
+                () => Client(handler).ByImdbAsync("tt1", null, null, null, 100, 0, CancellationToken.None),
+            })
+            {
+                var err = await Assert.ThrowsAsync<SubtitleDbException>(ask);
+                Assert.Contains("larger than 20 MB", err.Message, StringComparison.Ordinal);
+            }
+
+            Assert.Equal(2, handler.Calls.Count);
         }
 
         [Fact]
@@ -163,14 +217,15 @@ namespace SubtitleDb.Tests
         public async Task ADownloadFollowsARedirectToOurFilesHost()
         {
             var handler = new StubHandler()
-                .OnRedirect("/get/1", "https://files.example.test/x/1.srt")
+                .OnRedirect("/get/1", "https://files.thesubtitledb.org/x/1.srt")
                 .On("/x/1.srt", "1\n00:00:01,000 --> 00:00:02,000\nhi\n");
+            var client = new SubtitleDbClient(new HttpClient(handler), downloads: new HttpClient(handler));
 
-            var bytes = await Client(handler).DownloadAsync("https://api.example.test/get/1", CancellationToken.None);
+            var bytes = await client.DownloadAsync("https://api.thesubtitledb.org/get/1", CancellationToken.None);
 
             Assert.StartsWith("1\n", System.Text.Encoding.UTF8.GetString(bytes), StringComparison.Ordinal);
             Assert.Equal(
-                new[] { "https://api.example.test/get/1?client=subtitledb-plugin", "https://files.example.test/x/1.srt" },
+                new[] { "https://api.thesubtitledb.org/get/1?client=subtitledb-plugin", "https://files.thesubtitledb.org/x/1.srt" },
                 handler.Calls);
         }
 
@@ -239,7 +294,7 @@ namespace SubtitleDb.Tests
             var err = await Assert.ThrowsAsync<SubtitleDbException>(
                 () => Client(handler).DownloadAsync("https://api.example.test/get/1", CancellationToken.None));
 
-            Assert.Contains("off our hosts", err.Message, StringComparison.Ordinal);
+            Assert.Contains("so downloads from https://evil.com are refused", err.Message, StringComparison.Ordinal);
             Assert.Equal(new[] { "https://api.example.test/get/1?client=subtitledb-plugin" }, handler.Calls);
         }
 

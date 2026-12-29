@@ -64,6 +64,28 @@ namespace SubtitleDb.Jellyfin.Tests
         }
 
         [Fact]
+        public async Task ASlowChangeHoldsUpOnlyItsOwnVideo()
+        {
+            var gate = new PlayGate(_ => false, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(1));
+            var slow = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var change = gate.ChangeAsync(Video, () => slow.Task, CancellationToken.None);
+
+            var other = Guid.NewGuid();
+            Assert.True(gate.TryChangeNow(other, () => { }));
+            await gate.HandedAsync(other).WaitAsync(TimeSpan.FromSeconds(5));
+
+            // The same video's list still waits, so that the new file is in it.
+            Assert.False(gate.TryChangeNow(Video, () => { }));
+            var handed = gate.HandedAsync(Video);
+            await Task.Delay(100);
+            Assert.False(handed.IsCompleted);
+
+            slow.SetResult(true);
+            await change.WaitAsync(TimeSpan.FromSeconds(5));
+            await handed.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        [Fact]
         public void TheFilterRunsBeforeJellyfinsPlaybackInfoAndNothingElse()
         {
             var services = new ServiceCollection();

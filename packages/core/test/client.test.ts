@@ -124,17 +124,17 @@ describe('SubtitleDbClient', () => {
   });
 
   it('follows download_url exactly as returned and never builds a files-host URL', async () => {
-    const { fetch, calls } = stubFetch([{ match: /files\.example\.test/, text: '1\nhello\n' }]);
+    const { fetch, calls } = stubFetch([{ match: /api\.example\.test/, text: '1\nhello\n' }]);
     const c = new SubtitleDbClient({ fetch, apiBase: 'https://api.example.test' });
     const got = await c.fetchSubtitleText({
-      download_url: 'https://files.example.test/dl/99.srt',
+      download_url: 'https://api.example.test/dl/99.srt',
       format: 'srt',
     });
 
     expect(got.text).toBe('1\nhello\n');
     // Returned untouched. This library never converts.
     expect(got.format).toBe('srt');
-    expect(calls[0]?.url).toBe('https://files.example.test/dl/99.srt');
+    expect(calls[0]?.url).toBe('https://api.example.test/dl/99.srt');
   });
 
   it('sends the antispam id on every request, alongside the client marker', async () => {
@@ -158,13 +158,13 @@ describe('SubtitleDbClient', () => {
   });
 
   it('appends the antispam id to the download too, so a search ties to its download', async () => {
-    const { fetch, calls } = stubFetch([{ match: /files\.example\.test/, text: '1\nhi\n' }]);
+    const { fetch, calls } = stubFetch([{ match: /api\.example\.test/, text: '1\nhi\n' }]);
     const c = new SubtitleDbClient({
       fetch,
       antispamId: 'aid-123',
       apiBase: 'https://api.example.test',
     });
-    const sub = { download_url: 'https://files.example.test/dl/99.srt', format: 'srt' };
+    const sub = { download_url: 'https://api.example.test/dl/99.srt', format: 'srt' };
     await c.fetchSubtitleText(sub);
 
     const url = new URL(calls[0]?.url ?? '');
@@ -175,8 +175,8 @@ describe('SubtitleDbClient', () => {
   });
 
   it('names the download with downloadClient, else with client', async () => {
-    const { fetch, calls } = stubFetch([{ match: /files\.example\.test/, text: '1\nhi\n' }]);
-    const sub = { download_url: 'https://files.example.test/get/99?ext=srt', format: 'srt' };
+    const { fetch, calls } = stubFetch([{ match: /api\.example\.test/, text: '1\nhi\n' }]);
+    const sub = { download_url: 'https://api.example.test/get/99?ext=srt', format: 'srt' };
     await new SubtitleDbClient({
       fetch,
       apiBase: 'https://api.example.test',
@@ -227,7 +227,9 @@ describe('SubtitleDbClient', () => {
 
   it('refuses a download_url off the API hosts before fetching it', async () => {
     const cases: [string, RegExp][] = [
-      ['https://evil.example/get/5', /on evil.example/],
+      ['https://evil.example/get/5', /on https:\/\/evil\.example,/],
+      // The right host, and only http wrong.
+      ['http://api.thesubtitledb.org/get/5', /on http:\/\/api\.thesubtitledb\.org,/],
       ['https://thesubtitledb.org.evil.example/get/5', /thesubtitledb.org.evil.example/],
       ['', /empty/],
       ['not a url', /not a URL/],
@@ -245,17 +247,41 @@ describe('SubtitleDbClient', () => {
     }
   });
 
-  it('accepts a download_url on the configured apiBase host and its files host', async () => {
+  it('accepts a download_url on the configured apiBase host', async () => {
     const { fetch, calls } = stubFetch([{ match: /./, text: '1\\nhi\\n' }]);
     const c = new SubtitleDbClient({ fetch, apiBase: 'https://api.example.test/api' });
     await c.fetchSubtitleText({ download_url: 'https://api.example.test/get/5', format: 'srt' });
-    await c.fetchSubtitleText({ download_url: 'https://files.example.test/x', format: 'srt' });
     // The public hosts stay allowed behind a custom apiBase, such as a local proxy.
     await c.fetchSubtitleText({
       download_url: 'https://files.thesubtitledb.org/get/5',
       format: 'srt',
     });
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('gives a deployment the one host its address names, and never goes from https to http', async () => {
+    const cases: [string, string][] = [
+      ['https://subs.example.co.uk', 'https://other.co.uk/get/5'],
+      ['https://subs.example.co.uk', 'https://files.example.co.uk/get/5'],
+      ['https://subs.example.co.uk', 'https://co.uk/get/5'],
+      ['https://subs.example.co.uk', 'http://subs.example.co.uk/get/5'],
+      ['http://192.168.1.5:8080', 'http://10.9.1.5/get/5'],
+      ['https://api.thesubtitledb.org', 'http://files.thesubtitledb.org/get/5'],
+    ];
+    for (const [apiBase, download_url] of cases) {
+      const { fetch, calls } = stubFetch([{ match: /./, text: '1\nhi\n' }]);
+      const err = await new SubtitleDbClient({ fetch, apiBase })
+        .fetchSubtitleText({ download_url, format: 'srt' })
+        .catch((e) => e);
+      expect(err.code, download_url).toBe('bad_request');
+      expect(calls, download_url).toHaveLength(0);
+    }
+    const { fetch, calls } = stubFetch([{ match: /./, text: '1\nhi\n' }]);
+    await new SubtitleDbClient({ fetch, apiBase: 'http://192.168.1.5:8080' }).fetchSubtitleText({
+      download_url: 'http://192.168.1.5:8080/get/5',
+      format: 'srt',
+    });
+    expect(calls).toHaveLength(1);
   });
 
   it('surfaces the API code and message when a download is refused', async () => {
@@ -330,7 +356,7 @@ describe('SubtitleDbClient', () => {
     const impl = (async () => new Response(bytes, { status: 200 })) as unknown as typeof fetch;
     const c = new SubtitleDbClient({ fetch: impl, apiBase: 'https://api.example.test' });
     const got = await c.fetchSubtitleText(
-      { download_url: 'https://files.example.test/dl/1.srt', format: 'srt' },
+      { download_url: 'https://api.example.test/dl/1.srt', format: 'srt' },
       { encoding: 'auto' },
     );
     expect(got.text).toBe('hi');
@@ -592,11 +618,11 @@ describe('SubtitleDbClient with a key', () => {
   it('sends no key header without a key, so a keyless call needs no preflight', async () => {
     const { fetch, calls } = stubFetch([
       { match: /\/v1\//, body: movieBundle([]) },
-      { match: /files\.example\.test/, text: '1\nhi\n' },
+      { match: /api\.example\.test/, text: '1\nhi\n' },
     ]);
     const c = new SubtitleDbClient({ fetch, apiBase: 'https://api.example.test' });
     await c.byImdb('tt0133093');
-    await c.fetchSubtitleText({ download_url: 'https://files.example.test/get/9', format: 'srt' });
+    await c.fetchSubtitleText({ download_url: 'https://api.example.test/get/9', format: 'srt' });
 
     for (const call of calls) expect(header(call.init), call.url).toBeUndefined();
   });
@@ -604,7 +630,7 @@ describe('SubtitleDbClient with a key', () => {
   it('sends the key as a Bearer header on lookups and downloads, never in the URL', async () => {
     const { fetch, calls } = stubFetch([
       { match: /\/v1\//, body: movieBundle([]) },
-      { match: /files\.example\.test/, text: '1\nhi\n' },
+      { match: /api\.example\.test/, text: '1\nhi\n' },
     ]);
     const c = new SubtitleDbClient({
       fetch,
@@ -612,7 +638,7 @@ describe('SubtitleDbClient with a key', () => {
       apiBase: 'https://api.example.test',
     });
     await c.byTmdb(603);
-    await c.fetchSubtitleText({ download_url: 'https://files.example.test/get/9', format: 'srt' });
+    await c.fetchSubtitleText({ download_url: 'https://api.example.test/get/9', format: 'srt' });
 
     expect(calls).toHaveLength(2);
     for (const call of calls) {

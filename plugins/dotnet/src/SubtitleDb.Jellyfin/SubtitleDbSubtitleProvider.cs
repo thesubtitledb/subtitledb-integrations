@@ -301,7 +301,7 @@ namespace SubtitleDb.Jellyfin
                 // match there and a release-name match here, which is the same claim:
                 // this subtitle was recorded against the file you are playing.
                 IsHashMatch = IsSameRelease(candidate),
-                Comment = candidate.Reason,
+                Comment = Matcher.PlainText(candidate.Reason),
             };
         }
 

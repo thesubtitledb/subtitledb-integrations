@@ -55,7 +55,7 @@ export default defineConfig({
     // Hermetic tests only. Anything that touches the real API lives in *.live.test.ts
     // and runs under vitest.live.config.ts, so a network blip can never look like a
     // logic regression.
-    include: ['packages/*/test/**/*.test.ts'],
+    include: ['packages/*/test/**/*.test.ts', 'scripts/*.test.mjs'],
     // The extension has its own suite and workflow, run only when it changes.
     exclude: ['**/node_modules/**', '**/dist/**', '**/*.live.test.ts', 'packages/extension/**'],
     environment: 'node',

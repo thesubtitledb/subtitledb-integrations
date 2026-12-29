@@ -72,7 +72,7 @@ FILMS = {
 #: Why a download fails, as the plugin says it.
 DOWNLOADS = {"404": "download failed: 404", "html200": "sent a web page, not a subtitle",
              "empty": "sent nothing, not a subtitle",
-             "foreign": "download redirected off our hosts", "hang": "timed out"}
+             "foreign": "are refused", "hang": "timed out"}
 
 RESULTS: list[tuple[str, bool]] = []
 

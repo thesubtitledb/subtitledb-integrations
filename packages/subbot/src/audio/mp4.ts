@@ -10,6 +10,7 @@
  * Nothing here decodes. The output is codec config and encoded frames with times.
  */
 import type { Sound } from '../asr/protocol.js';
+import { SubbotError } from '../errors.js';
 import { be } from './bytes.js';
 import { type AudioCodec, type EncodedChunk, parseAacConfig } from './codec.js';
 import { pickSound } from './soundtrack.js';
@@ -72,7 +73,8 @@ export interface Mp4Track {
   duration: number;
   language: string;
   codec: AudioCodec | null;
-  samples: Mp4Sample[];
+  /** Put together when it is asked for: only the track that is listened to needs it. */
+  readonly samples: Mp4Sample[];
   /** Media time the presentation starts at, from the edit list. AAC priming, usually. */
   editOffset: number;
   trex?: { dur: number; size: number; flags: number };
@@ -164,6 +166,7 @@ function parseTrak(u8: Uint8Array, trak: Box): Mp4Track | null {
     }
   }
 
+  let table: Mp4Sample[] | undefined;
   return {
     id,
     handler,
@@ -171,7 +174,12 @@ function parseTrak(u8: Uint8Array, trak: Box): Mp4Track | null {
     duration,
     language,
     codec,
-    samples: sampleTable(u8, stbl),
+    get samples() {
+      // No browser decodes the others, and PCM has a sample for each moment.
+      const read = codec && codec.kind !== 'pcm' && codec.kind !== 'unknown';
+      table ??= read ? sampleTable(u8, stbl) : [];
+      return table;
+    },
     editOffset,
   };
 }
@@ -305,6 +313,13 @@ function opusHead(u8: Uint8Array, dops: Box): Uint8Array {
   return out;
 }
 
+/** Samples of a track: more than a day of sound. */
+const MOST = 5e6;
+
+/** A table says how many rows it has. It has no more than fit into its box. */
+const rows = (b: Box, first: number, size: number, n: number): number =>
+  Math.min(n, Math.ceil(Math.max(0, b.end - first) / size));
+
 /** stts, stsc, stsz and stco/co64 folded into one flat list of samples. */
 export function sampleTable(u8: Uint8Array, stbl: Box): Mp4Sample[] {
   const stts = child(u8, stbl, 'stts');
@@ -313,28 +328,21 @@ export function sampleTable(u8: Uint8Array, stbl: Box): Mp4Sample[] {
   const stco = child(u8, stbl, 'stco') ?? child(u8, stbl, 'co64');
   if (!stts || !stsc || !stsz || !stco) return [];
 
-  const durations: number[] = [];
-  {
-    const { body } = full(u8, stts);
-    const n = be.u32(u8, body);
-    for (let i = 0, p = body + 4; i < n; i++, p += 8) {
-      const count = be.u32(u8, p);
-      const delta = be.u32(u8, p + 4);
-      for (let k = 0; k < count; k++) durations.push(delta);
-    }
-  }
   const sizes: number[] = [];
   {
     const { body } = full(u8, stsz);
     const fixed = stsz.type === 'stsz' ? be.u32(u8, body) : 0;
-    const n = be.u32(u8, body + 4);
+    const bits = stsz.type === 'stsz' ? 32 : (u8[body + 3] ?? 8);
+    const said = be.u32(u8, body + 4);
+    const n = fixed ? said : rows(stsz, body + 8, bits / 8 || 1, said);
+    if (n > MOST)
+      throw new SubbotError('the MP4 lists more samples than can be read', 'unsupported_container');
     if (fixed) for (let i = 0; i < n; i++) sizes.push(fixed);
     else if (stsz.type === 'stsz')
       for (let i = 0; i < n; i++) sizes.push(be.u32(u8, body + 8 + i * 4));
     else {
-      const bits = u8[body + 3] ?? 8;
       for (let i = 0; i < n; i++) {
-        const p = body + 4 + Math.floor((i * bits) / 8);
+        const p = body + 8 + Math.floor((i * bits) / 8);
         sizes.push(
           bits === 16
             ? be.u16(u8, p)
@@ -347,10 +355,20 @@ export function sampleTable(u8: Uint8Array, stbl: Box): Mp4Sample[] {
       }
     }
   }
+  const durations: number[] = [];
+  {
+    const { body } = full(u8, stts);
+    const n = rows(stts, body + 4, 8, be.u32(u8, body));
+    for (let i = 0, p = body + 4; i < n; i++, p += 8) {
+      const count = be.u32(u8, p);
+      const delta = be.u32(u8, p + 4);
+      for (let k = 0; k < count && durations.length < sizes.length; k++) durations.push(delta);
+    }
+  }
   const offsets: number[] = [];
   {
     const { body } = full(u8, stco);
-    const n = be.u32(u8, body);
+    const n = rows(stco, body + 4, stco.type === 'co64' ? 8 : 4, be.u32(u8, body));
     for (let i = 0; i < n; i++) {
       offsets.push(
         stco.type === 'co64' ? be.u64(u8, body + 4 + i * 8) : be.u32(u8, body + 4 + i * 4),
@@ -360,7 +378,7 @@ export function sampleTable(u8: Uint8Array, stbl: Box): Mp4Sample[] {
   const runs: Array<{ first: number; per: number }> = [];
   {
     const { body } = full(u8, stsc);
-    const n = be.u32(u8, body);
+    const n = rows(stsc, body + 4, 12, be.u32(u8, body));
     for (let i = 0, p = body + 4; i < n; i++, p += 12) {
       runs.push({ first: be.u32(u8, p), per: be.u32(u8, p + 4) });
     }
@@ -393,16 +411,21 @@ export interface FragmentRun {
   samples: Mp4Sample[];
 }
 
+/** How many samples the fragments in `u8` have together at most: each has a byte at least. */
+export const roomIn = (u8: Uint8Array) => ({ left: Math.min(u8.length, MOST) });
+
 /**
  * The sample runs of one `moof`. Offsets are into `u8`, which must hold the `moof` and
  * the `mdat` that follows it, as every segment file does.
+ * `at` is where `u8` starts in the file: a tfhd can name its data by file offset. All that
+ * is read out of one `u8` shares its `room`.
  */
-/** `at` is where `u8` starts in the file: a tfhd can name its data by file offset. */
 export function parseMoof(
   u8: Uint8Array,
   moof: Box,
   tracks: Map<number, Mp4Track>,
   at = 0,
+  room = roomIn(u8),
 ): FragmentRun[] {
   const out: FragmentRun[] = [];
   for (const traf of children(u8, moof).filter((c) => c.type === 'traf')) {
@@ -447,7 +470,8 @@ export function parseMoof(
         q += 4;
       }
       if (tr.flags & 0x4) q += 4;
-      for (let i = 0; i < n; i++) {
+      // Of a `moof` without its data only the first is asked for.
+      for (let i = 0; i < n && (room.left-- > 0 || i === 0); i++) {
         let dur = defDur;
         let size = defSize;
         if (tr.flags & 0x100) {

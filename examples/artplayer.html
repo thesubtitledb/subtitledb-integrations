@@ -57,7 +57,7 @@
 
     <script type="module">
       import { attachSubtitleDb } from '@subtitledb/artplayer';
-      import { languageName } from '@subtitledb/core';
+      import { languageName, plainText } from '@subtitledb/core';
       import Artplayer from 'artplayer';
 
       const SOURCES = {
@@ -113,7 +113,7 @@
           .slice(0, 12)
           .map((c) => {
             const s = c.subtitle;
-            return `<li><b>${languageName(s.language)}</b> <span class="tag">${s.format}</span>
+            return `<li><b>${plainText(languageName(s.language))}</b> <span class="tag">${plainText(s.format)}</span>
               <span class="muted">${s.cues} cues, ${(s.bytes / 1024).toFixed(0)} KB, id ${s.id}</span></li>`;
           })
           .join('');

@@ -575,7 +575,7 @@ export class SubtitleDbClient {
       const host = hostOf(url);
       throw new SubtitleDbError({
         message: url
-          ? `download_url is ${host ? `on ${host}, not the API's hosts` : 'not a URL'}`
+          ? `download_url is ${host ? `on ${new URL(url).protocol}//${host}, not the API's hosts` : 'not a URL'}`
           : 'download_url is empty',
         code: 'bad_request',
         url,
@@ -646,21 +646,17 @@ export class SubtitleDbClient {
   }
 }
 
-/** The public API host and the files host its /get/ redirect goes to. */
-const API_HOSTS = new Set(['api.thesubtitledb.org', 'files.thesubtitledb.org']);
-
 /**
- * True for the API's hosts, the configured apiBase host and its siblings (a
- * deployment's own files host), nothing else.
+ * True for the configured apiBase host, never from https down to http, and over https for
+ * thesubtitledb.org's own hosts: the API sends a download on to the files host. A
+ * deployment of your own has the one host its address names.
  */
 function ours(raw: string, apiBase: string): boolean {
   const host = hostOf(raw);
-  if (API_HOSTS.has(host)) return true;
-  const base = hostOf(apiBase);
-  if (!host || !base) return false;
-  if (host === base) return true;
-  const root = base.split('.').slice(-2).join('.');
-  return host === root || host.endsWith(`.${root}`);
+  if (!host) return false;
+  const http = plainHttp(raw);
+  if (host === hostOf(apiBase)) return !http || plainHttp(apiBase);
+  return !http && `.${host}`.endsWith('.thesubtitledb.org');
 }
 
 /** A 404 for a path the API has no route for, as opposed to an id it has no title for. */

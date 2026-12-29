@@ -37,10 +37,16 @@ declare const __SDB_PIN__: boolean;
 /** Captured on import. See the note above; moving this line breaks the package. */
 const FROM_SCRIPT: string = (() => {
   try {
-    const doc = (globalThis as { document?: { currentScript?: { src?: unknown } | null } })
-      .document;
-    const src = doc?.currentScript?.src;
-    return typeof src === 'string' ? src : '';
+    const doc = (
+      globalThis as {
+        document?: { currentScript?: { src?: unknown; tagName?: unknown } | null };
+      }
+    ).document;
+    const at = doc?.currentScript;
+    // An element whose name is "currentScript" is found under that name instead, and an image
+    // has a src too. In an SVG the name is in small letters.
+    if (!/^script$/i.test(String(at?.tagName))) return '';
+    return typeof at?.src === 'string' ? at.src : '';
   } catch {
     return '';
   }

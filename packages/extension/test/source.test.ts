@@ -1,7 +1,7 @@
 import type { WorkerLike } from '@subtitledb/subbot';
 import { afterEach, expect, it, vi } from 'vitest';
 import { isLive } from '../src/live.js';
-import { sourceOf } from '../src/source.js';
+import { load, sourceOf } from '../src/source.js';
 
 /** Workers that open any playlist, and ask the page for one piece of it when read from. */
 function workers(duration: number) {
@@ -161,4 +161,21 @@ it('waits for a player that has no sound yet, as it starts or after an ad', asyn
   );
   expect(from.asPlayed).toBe(true);
   expect(asked).toEqual(['blob:ad', 'blob:film', 'blob:film']);
+});
+
+it('leaves what is in the network of the viewer to the worker, also when it is sent there', async () => {
+  const asked = vi.fn(async (url: string) => {
+    const r = new Response('x');
+    Object.defineProperty(r, 'url', { value: /away/.test(url) ? 'http://192.168.1.1/a' : url });
+    return r;
+  });
+  vi.stubGlobal('fetch', asked);
+  vi.stubGlobal('self', { origin: 'https://films.test' });
+  await expect(load('http://192.168.1.1/seg.ts', null)).rejects.toThrow('for the worker');
+  expect(asked).not.toHaveBeenCalled();
+  await expect(load('https://cdn.test/away.ts', null)).rejects.toThrow('for the worker');
+  expect((await load('https://cdn.test/seg.ts', null)).status).toBe(200);
+  // A page that is there itself may.
+  vi.stubGlobal('self', { origin: 'http://localhost:8080' });
+  expect((await load('http://localhost:8080/seg.ts', null)).status).toBe(200);
 });

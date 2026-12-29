@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SubtitleDbClient } from '../src/client.js';
-import { candidateLabel, findSubtitles } from '../src/match.js';
+import { candidateLabel, findSubtitles, plainText, trackLanguage } from '../src/match.js';
 import type { BundleSubtitle } from '../src/types.js';
 import { bundleSubtitle, episodeBundle, lookupTitle, movieBundle, stubFetch } from './fixtures.js';
 
@@ -99,6 +99,30 @@ describe('findSubtitles ladder', () => {
     expect(label('  The.Matrix.1999.BluRay ')).toBe('English - The.Matrix.1999.BluRay');
     expect(label('   ')).toBe('English - 1386 lines');
     expect(label(`${'a'.repeat(39)} b`)).toBe(`English - ${'a'.repeat(39)}`);
+  });
+
+  it('a label never holds markup, whatever the release or the language is called', () => {
+    const row = (over: Partial<BundleSubtitle>) => ({
+      subtitle: bundleSubtitle(over),
+      score: 0,
+      reason: '',
+    });
+    const release_name = '<img src=x onerror=alert(1)>';
+    expect(candidateLabel(row({ release_name }))).toBe('English - (img src=x onerror=alert(1))');
+    const labels = [
+      candidateLabel(row({ release_name: '"&lt;b&gt;' })),
+      candidateLabel(row({ language: '"><b>' })),
+      candidateLabel({ ...row({ language: '"><b>' }), synthetic: true }),
+    ];
+    for (const label of labels) expect(label).not.toMatch(/[<>&"]/);
+    expect(plainText('Tom & Jerry <3 "HD"')).toBe("Tom + Jerry (3 'HD'");
+  });
+
+  it('a track carries a language code or und', () => {
+    const of = (language: string) =>
+      trackLanguage({ subtitle: bundleSubtitle({ language }), score: 0, reason: '' });
+    expect(['en', 'pb', 'fil', 'zh-Hant'].map(of)).toEqual(['en', 'pb', 'fil', 'zh-Hant']);
+    expect(['', 'en" onclick="x', '<b>', 'english'].map(of)).toEqual(['und', 'und', 'und', 'und']);
   });
 
   it('a tmdb 404 falls through to imdb rather than failing', async () => {

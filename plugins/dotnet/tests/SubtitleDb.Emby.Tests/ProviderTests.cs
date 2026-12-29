@@ -190,6 +190,23 @@ namespace SubtitleDb.Emby.Tests
         }
 
         [Fact]
+        public void ARowHoldsNoMarkupFromTheApi()
+        {
+            var row = new SubtitleRow
+            {
+                Id = 1,
+                Language = "en",
+                Format = "srt",
+                Cues = 900,
+                ReleaseName = "<img src=x onerror=\"a()\">&lt;",
+            };
+            var info = SubtitleDbSubtitleProvider.Describe(new Candidate(row, 100, "<b> srt"), "SubtitleDB");
+
+            Assert.Equal("English - (img src=x onerror='a()')+lt;", info.Name);
+            Assert.Equal("(b) srt", info.Comment);
+        }
+
+        [Fact]
         public void OnlyASubtitleRecordedAgainstThisFileIsMarkedAsMatchingIt()
         {
             var row = new SubtitleRow { Id = 1, Language = "en", Format = "srt", Cues = 900 };

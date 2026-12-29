@@ -12,10 +12,11 @@
  * it runs and tests under Node with no browser globals.
  */
 import type { ClientOptions, SubtitleDbClient } from './client.js';
-import { CONVERTIBLE, toVtt } from './convert.js';
+import { CONVERTIBLE, plainFile, toVtt } from './convert.js';
 import { SubtitleDbError } from './errors.js';
+import { checkFormat } from './format.js';
 import { isResolvable, type MediaHint } from './identify.js';
-import { type Candidate, candidateLabel, type MatchTier, PAGE } from './match.js';
+import { type Candidate, candidateLabel, type MatchTier, PAGE, trackLanguage } from './match.js';
 import { createSession } from './session.js';
 import { type Cue, parseVtt, rescale, serialize, shift } from './transform.js';
 import type { BundleSubtitle, LanguageCode, LookupTitle } from './types.js';
@@ -109,16 +110,17 @@ export interface QueryResult {
 async function loadOne(
   fetchText: () => Promise<{ text: string; format: string }>,
   sub: BundleSubtitle,
+  language: string,
   label: string,
   convert: QueryConvert,
 ): Promise<LoadedQuery> {
+  checkFormat(sub.format);
   const got = await fetchText();
-  const language = sub.language;
   const wantsTransform =
     convert.offsetMs !== undefined || convert.fps !== undefined || convert.cues === true;
 
   if (convert.convertTo !== 'vtt' && !wantsTransform) {
-    return { text: got.text, format: got.format, language, label };
+    return { text: plainFile(got.text, got.format), format: got.format, language, label };
   }
   const vtt = toVtt(got.text, got.format);
   if (!wantsTransform) return { text: vtt, format: 'vtt', language, label };
@@ -221,18 +223,20 @@ function describe(h: MediaHint): string {
 function wrap(client: SubtitleDbClient, c: Candidate, convert: QueryConvert): QuerySubtitle {
   const sub = c.subtitle;
   const label = candidateLabel(c);
+  const language = trackLanguage(c);
   let cached: Promise<LoadedQuery> | undefined;
   const load = () =>
     (cached ??= loadOne(
       () => client.fetchSubtitleText(sub, convert.encoding ? { encoding: convert.encoding } : {}),
       sub,
+      language,
       label,
       convert,
     ));
   return {
     subtitle: sub,
     id: sub.id,
-    language: sub.language,
+    language,
     format: sub.format,
     label,
     release: sub.release_name,

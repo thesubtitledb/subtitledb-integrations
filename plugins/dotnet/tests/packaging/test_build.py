@@ -119,13 +119,17 @@ def test_the_repository_url_takes_a_trailing_slash(tmp_path, monkeypatch):
         "http://localhost:8000/subtitledb-jellyfin-0.1.0.zip")
 
 
-def earlier_manifest(tmp_path, *versions, guid=None):
+def zip_of(ver, releases=RELEASES):
+    return "%s/subtitledb-jellyfin-%s.zip" % (releases.replace("0.1.0", ver), ver)
+
+
+def earlier_manifest(tmp_path, *versions, guid=None, url=zip_of):
     path = tmp_path / "earlier.json"
     path.write_text(json.dumps([{
         "guid": guid or build.GUID,
         "name": "SubtitleDB",
         "versions": [{"version": v, "checksum": "old-" + v,
-                      "sourceUrl": "https://example/%s.zip" % v} for v in versions],
+                      "sourceUrl": url(v)} for v in versions],
     }]), encoding="utf-8")
     return path
 
@@ -140,7 +144,18 @@ def test_the_repository_keeps_listing_every_earlier_version(tmp_path, monkeypatc
     versions = manifest(repo)["versions"]
     assert [v["version"] for v in versions] == ["0.1.0", "0.0.9", "0.0.8"]
     assert versions[1] == {"version": "0.0.9", "checksum": "old-0.0.9",
-                           "sourceUrl": "https://example/0.0.9.zip"}
+                           "sourceUrl": zip_of("0.0.9")}
+
+
+@pytest.mark.parametrize("url", [
+    lambda v: "https://elsewhere.example/%s.zip" % v,
+    lambda v: zip_of("0.0.7"),
+])
+def test_an_earlier_version_from_elsewhere_fails_the_repository(tmp_path, monkeypatch, url):
+    history = earlier_manifest(tmp_path, "0.0.9", url=url)
+
+    with pytest.raises(SystemExit, match=r"has 0\.0\.9 at"):
+        built_repo(tmp_path / "dist", monkeypatch, history=history)
 
 
 def test_a_version_built_again_replaces_its_earlier_entry(tmp_path, monkeypatch):

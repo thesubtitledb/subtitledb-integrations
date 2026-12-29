@@ -17,7 +17,15 @@ import urllib.request
 
 import pytest
 import subtitledb
-from subtitledb.client import VERSION, Client, SubtitleDbError, _imdb, _ours
+from subtitledb.client import (
+    DEFAULT_API_BASE,
+    MAX_BODY,
+    VERSION,
+    Client,
+    SubtitleDbError,
+    _imdb,
+    _ours,
+)
 
 
 class FakeResponse(io.BytesIO):
@@ -174,7 +182,7 @@ def test_a_download_from_somewhere_else_is_refused():
     # download_url comes back inside a JSON body. A body is not a reason to fetch
     # whatever host it names.
     c = client_with([])
-    with pytest.raises(SubtitleDbError, match="refusing"):
+    with pytest.raises(SubtitleDbError, match=r"from https://example.invalid are refused"):
         c.download("https://example.invalid/evil.srt")
 
 
@@ -304,9 +312,9 @@ def test_a_redirect_off_our_hosts_is_refused_before_it_is_followed(serve):
                      "/get/1?client=python": (302, {"Location": evil}, b""),
                      "/v1/by-imdb/1?client=python": (302, {"Location": evil}, b"")})
     c = local_client(ours)
-    with pytest.raises(SubtitleDbError, match="redirected off our hosts"):
+    with pytest.raises(SubtitleDbError, match="from http://localhost:%d are refused" % elsewhere):
         c.download("http://127.0.0.1:%d/get/1" % ours)
-    with pytest.raises(SubtitleDbError, match="redirected off our hosts"):
+    with pytest.raises(SubtitleDbError, match="from http://localhost:%d are refused" % elsewhere):
         c.by_imdb("tt1")
     assert asked_elsewhere == []
     # The control: urllib left to itself does go there, so the test can see a request.
@@ -332,6 +340,24 @@ def test_a_download_the_host_refuses_is_a_subtitledb_error(serve):
     assert caught.value.status == 410
 
 
+def test_a_body_that_breaks_off_is_a_subtitledb_error():
+    # 900 of the 1750 bytes it says it has, then the connection closes.
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def answer():
+            for _ in range(2):
+                conn, _addr = server.accept()
+                with conn:
+                    conn.recv(65536)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1750\r\n\r\n" + b"a" * 900)
+
+        threading.Thread(target=answer, daemon=True).start()
+        port = server.getsockname()[1]
+        with pytest.raises(SubtitleDbError, match=r"900 bytes read, 850 more expected"):
+            local_client(port).download("http://127.0.0.1:%d/get/1" % port)
+        with pytest.raises(SubtitleDbError, match="cannot reach"):
+            local_client(port).by_imdb("tt1")
+
+
 def test_a_download_from_a_dead_host_is_a_subtitledb_error():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -350,15 +376,39 @@ def test_imdb_normalisation(value, want):
 
 
 @pytest.mark.parametrize(
-    ("url", "ok"),
+    ("api", "url", "ok"),
     [
-        ("https://api.example.test/get/1", True),
-        ("https://files.example.test/x", True),
-        ("https://example.test/x", True),
-        ("https://api.example.test.evil.com/x", False),
-        ("https://evil.com/x", False),
-        ("not a url", False),
+        (DEFAULT_API_BASE, "https://api.thesubtitledb.org/get/1", True),
+        (DEFAULT_API_BASE, "https://files.thesubtitledb.org/x", True),
+        (DEFAULT_API_BASE, "https://thesubtitledb.org/x", True),
+        (DEFAULT_API_BASE, "http://files.thesubtitledb.org/x", False),
+        (DEFAULT_API_BASE, "http://api.thesubtitledb.org/get/1", False),
+        (DEFAULT_API_BASE, "https://api.thesubtitledb.org.example.com/x", False),
+        (DEFAULT_API_BASE, "https://notthesubtitledb.org/x", False),
+        (DEFAULT_API_BASE, "ftp://api.thesubtitledb.org/x", False),
+        (DEFAULT_API_BASE, "not a url", False),
+        ("https://subs.example.co.uk", "https://subs.example.co.uk/x", True),
+        ("https://subs.example.co.uk", "https://other.co.uk/x", False),
+        ("https://subs.example.co.uk", "https://files.thesubtitledb.org/x", False),
+        ("http://192.168.1.5:8080", "http://192.168.1.5:8080/x", True),
+        ("http://192.168.1.5:8080", "https://192.168.1.5/x", True),
     ],
 )
-def test_which_hosts_count_as_ours(url, ok):
-    assert _ours(url, "https://api.example.test") is ok
+def test_which_hosts_count_as_ours(api, url, ok):
+    assert _ours(url, api) is ok
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_an_answer_is_read_up_to_a_limit(packed):
+    # Packed, this is 20 KB on the wire.
+    body = b" " * (MAX_BODY + 1)
+    headers = {"Content-Encoding": "gzip"} if packed else {}
+    c = client_with([FakeResponse(gzip.compress(body) if packed else body, headers)] * 1)
+    with pytest.raises(SubtitleDbError, match="larger than 20 MB"):
+        c.by_imdb("tt1")
+
+
+def test_an_answer_of_exactly_the_limit_is_read():
+    body = b"{}" + b" " * (MAX_BODY - 2)
+    c = client_with([FakeResponse(gzip.compress(body), {"Content-Encoding": "gzip"})])
+    assert c.by_imdb("tt1") == {}

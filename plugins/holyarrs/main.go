@@ -21,7 +21,7 @@ import (
 )
 
 // version is holyarrs-plugin.json's, sent in the User-Agent.
-const version = "0.1.0"
+const version = "0.1.1"
 
 const hookPath = "/api/v1/plugin-hooks/subtitles"
 

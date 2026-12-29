@@ -4,14 +4,14 @@
  */
 declare global {
   /** Kept by spot.ts, which is there before the page: what comes later is told of 250 files only. */
-  var __tsdbStreams: { url: string; at: number }[] | undefined;
+  var __tsdbStreams: { url: string; at: number; read?: boolean }[] | undefined;
   /** When the videos of the page were given something else to play. */
   var __tsdbTurned: number[] | undefined;
 }
 
 export function watchStreams(): void {
   if (globalThis.__tsdbStreams) return;
-  const seen: { url: string; at: number }[] = [];
+  const seen: { url: string; at: number; read?: boolean }[] = [];
   const turned: number[] = [];
   globalThis.__tsdbStreams = seen;
   globalThis.__tsdbTurned = turned;
@@ -25,17 +25,24 @@ export function watchStreams(): void {
   );
   try {
     new PerformanceObserver((list) => {
-      for (const { name: url, startTime: at } of list.getEntries()) {
+      for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
+        const { name: url, startTime: at } = entry;
         if (!/^https?:.*\.(m3u8|mpd)(\?|$)/i.test(url)) continue;
+        // It is 0 where the server did not let the page read the answer.
+        const read = entry.responseStatus === 200;
         const old = seen.find((x) => x.url === url);
-        if (old) old.at = at;
-        else seen.push({ url, at });
+        if (old) Object.assign(old, { at, read });
+        else seen.push({ url, at, read });
       }
     }).observe({ type: 'resource', buffered: true });
   } catch {
     // A browser that does not tell.
   }
 }
+
+/** Those whose answer the page got to see. */
+export const readPlaylists = (): string[] =>
+  (globalThis.__tsdbStreams ?? []).filter((x) => x.read).map((x) => x.url);
 
 /** A player may read a playlist this long before the video is given anything, in ms. */
 const BEFORE = 10_000;

@@ -189,7 +189,28 @@ describe('mpd', () => {
     expect(name({ lang: 'en', name: 'Described' })).toEqual([2, 'blind-1']);
   });
 
+  it('refuses more segments than any film has', () => {
+    const mpd = (template: string, periods = 1) =>
+      parseMpd(
+        `<MPD>${`<Period duration="PT9000H"><AdaptationSet contentType="audio"><Representation id="a">
+        <SegmentTemplate media="$Time$.m4s" ${template}</Representation></AdaptationSet></Period>`.repeat(
+          periods,
+        )}</MPD>`,
+        BASE,
+      );
+    const line = (s: string) =>
+      `><SegmentTimeline><S t="0" ${s}/></SegmentTimeline></SegmentTemplate>`;
+    const many = /more segments/;
+    expect(() => mpd(line('d="1" r="4000000000"'))).toThrow(many);
+    expect(() => mpd(line('d="0" r="-1"'))).toThrow(many);
+    expect(() => mpd('timescale="1000" duration="1"/>')).toThrow(many);
+    expect(() => mpd(line('d="1" r="299999"'), 2)).toThrow(many);
+    // A week of 2 s each.
+    expect(mpd(line('d="2" r="302399"'))[0]?.segments).toHaveLength(302_400);
+  });
+
   it('fills templates', () => {
+    expect(fillTemplate('$Number%0999999999d$', { id: 'a', number: 7 }).length).toBeLessThan(100);
     expect(
       fillTemplate('$RepresentationID$-$Number%05d$-$Time$$$', { id: 'a', number: 7, time: 90 }),
     ).toBe('a-00007-90$');

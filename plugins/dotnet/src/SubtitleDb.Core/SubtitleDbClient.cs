@@ -45,6 +45,12 @@ namespace SubtitleDb.Core
 
         private const int MaxRedirects = 5;
 
+        /// <summary>The most bytes of one answer that are read, counted after decompression.</summary>
+        internal const int MaxBody = 20 * 1024 * 1024;
+
+        /// <summary>Its hosts work together: the API sends a download on to the files host.</summary>
+        private const string OurDomain = "thesubtitledb.org";
+
         private static readonly JsonSerializerOptions Json = new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true,
@@ -182,14 +188,22 @@ namespace SubtitleDb.Core
         /// Look up the title a single subtitle belongs to, by its <see cref="SubtitleRow.FileId"/>. The bundle carries
         /// that one file in <see cref="LookupBundle.Subtitle"/>, with its download_url.
         /// </summary>
-        public Task<LookupBundle> BySubidAsync(string id, CancellationToken cancellationToken)
+        public async Task<LookupBundle> BySubidAsync(string id, CancellationToken cancellationToken)
         {
             if (!IsFileId(id))
             {
                 throw new ArgumentException("not a SubtitleDB id: " + id, nameof(id));
             }
 
-            return GetAsync<LookupBundle>("/v1/by-subid/" + id, null, cancellationToken);
+            var bundle = await GetAsync<LookupBundle>("/v1/by-subid/" + id, null, cancellationToken).ConfigureAwait(false);
+            if (bundle.Subtitle != null)
+            {
+                // The host saves the file under this extension.
+                bundle.Subtitle.Format = SubtitleFile.Extension(bundle.Subtitle.Format)
+                    ?? throw new SubtitleDbException("subtitle " + id + " is in a format that is not known here");
+            }
+
+            return bundle;
         }
 
         /// <summary>A file's code (22 URL-safe characters) or its number, and nothing else.</summary>
@@ -233,7 +247,7 @@ namespace SubtitleDb.Core
         {
             if (!IsOurs(url))
             {
-                throw new SubtitleDbException("refusing to download from " + url);
+                throw HostRefused(url);
             }
 
             byte[] bytes;
@@ -270,6 +284,12 @@ namespace SubtitleDb.Core
             return bytes;
         }
 
+        private SubtitleDbException HostRefused(string url)
+        {
+            var host = Uri.TryCreate(url, UriKind.Absolute, out var target) ? target.Scheme + "://" + target.Authority : url;
+            return new SubtitleDbException("the API address is " + ApiBase + ", so downloads from " + host + " are refused");
+        }
+
         private async Task<byte[]> FetchAsync(Uri next, CancellationToken cancellationToken)
         {
             var http = _downloads ?? NoRedirects.Value;
@@ -292,7 +312,7 @@ namespace SubtitleDb.Core
                             next = new Uri(next, location.OriginalString);
                             if (!IsOurs(next.AbsoluteUri))
                             {
-                                throw new SubtitleDbException("download redirected off our hosts");
+                                throw HostRefused(next.AbsoluteUri);
                             }
 
                             continue;
@@ -303,17 +323,43 @@ namespace SubtitleDb.Core
                             throw new SubtitleDbException("download failed: " + status, response.StatusCode);
                         }
 
-                        using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                        using (var buffer = new MemoryStream())
-                        {
-                            await stream.CopyToAsync(buffer, 81920, cancellationToken).ConfigureAwait(false);
-                            return buffer.ToArray();
-                        }
+                        return await ReadAsync(response.Content, cancellationToken).ConfigureAwait(false);
                     }
                 }
             }
 
             throw new SubtitleDbException("download redirected more than " + MaxRedirects + " times");
+        }
+
+        /// <summary>A body, up to <see cref="MaxBody"/>.</summary>
+        private static async Task<byte[]> ReadAsync(HttpContent content, CancellationToken cancellationToken)
+        {
+            using (var stream = await content.ReadAsStreamAsync().ConfigureAwait(false))
+            using (var body = new MemoryStream())
+            {
+                var chunk = new byte[81920];
+                int read;
+                while ((read = await stream.ReadAsync(chunk, 0, chunk.Length, cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    if (body.Length + read > MaxBody)
+                    {
+                        throw new SubtitleDbException("the answer is larger than " + (MaxBody / 1024 / 1024) + " MB");
+                    }
+
+                    body.Write(chunk, 0, read);
+                }
+
+                return body.ToArray();
+            }
+        }
+
+        private static async Task<string> ReadTextAsync(HttpContent content, CancellationToken cancellationToken)
+        {
+            var body = await ReadAsync(content, cancellationToken).ConfigureAwait(false);
+            using (var reader = new StreamReader(new MemoryStream(body)))
+            {
+                return reader.ReadToEnd();
+            }
         }
 
         /// <summary>
@@ -425,13 +471,14 @@ namespace SubtitleDb.Core
                         request.Headers.TryAddWithoutValidation("Accept", "application/json");
                         // Our own agent, not the host client's ("Jellyfin-Server/10.11.11").
                         request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-                        // The body is read inside this call, so the timeout covers it too.
-                        response = await _http.SendAsync(request, timeout.Token).ConfigureAwait(false);
+                        response = await _http
+                            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                            .ConfigureAwait(false);
                     }
 
                     if (response.IsSuccessStatusCode)
                     {
-                        var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        var body = await ReadTextAsync(response.Content, timeout.Token).ConfigureAwait(false);
                         var parsed = JsonSerializer.Deserialize<T>(body, Json);
                         if (parsed == null)
                         {
@@ -442,7 +489,7 @@ namespace SubtitleDb.Core
                     }
 
                     var status = response.StatusCode;
-                    var message = await ErrorMessageAsync(response).ConfigureAwait(false);
+                    var message = await ErrorMessageAsync(response, timeout.Token).ConfigureAwait(false);
 
                     // A 4xx other than 429 says the same thing however many times we ask.
                     if ((int)status < 500 && status != (HttpStatusCode)429)
@@ -457,8 +504,9 @@ namespace SubtitleDb.Core
                             .ConfigureAwait(false);
                     }
                 }
-                catch (HttpRequestException err)
+                catch (Exception err) when (err is HttpRequestException || err is IOException)
                 {
+                    // An IOException is a connection that broke off in the body.
                     last = new SubtitleDbException("cannot reach " + ApiBase + ": " + err.Message);
                     if (attempt < Retries)
                     {
@@ -489,11 +537,11 @@ namespace SubtitleDb.Core
             throw last ?? new SubtitleDbException("request failed");
         }
 
-        private static async Task<string> ErrorMessageAsync(HttpResponseMessage response)
+        private static async Task<string> ErrorMessageAsync(HttpResponseMessage response, CancellationToken cancellationToken)
         {
             try
             {
-                var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                var body = await ReadTextAsync(response.Content, cancellationToken).ConfigureAwait(false);
                 using (var document = JsonDocument.Parse(body))
                 {
                     var root = document.RootElement;
@@ -568,22 +616,22 @@ namespace SubtitleDb.Core
                 return false;
             }
 
+            // Never from https down to http.
             if (string.Equals(target.Host, api.Host, StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                return target.Scheme == Uri.UriSchemeHttps || target.Scheme == api.Scheme;
             }
 
             // api.thesubtitledb.org redirects to files.thesubtitledb.org. Both are
-            // ours; the split exists so a rate limit on one is not sidestepped.
-            var parts = api.Host.Split('.');
-            if (parts.Length < 2)
-            {
-                return false;
-            }
+            // ours; the split exists so a rate limit on one is not sidestepped. A mirror
+            // has the one host its address names.
+            return target.Scheme == Uri.UriSchemeHttps && IsOurDomain(api.Host) && IsOurDomain(target.Host);
+        }
 
-            var root = parts[parts.Length - 2] + "." + parts[parts.Length - 1];
-            return string.Equals(target.Host, root, StringComparison.OrdinalIgnoreCase)
-                || target.Host.EndsWith("." + root, StringComparison.OrdinalIgnoreCase);
+        private static bool IsOurDomain(string host)
+        {
+            return string.Equals(host, OurDomain, StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith("." + OurDomain, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

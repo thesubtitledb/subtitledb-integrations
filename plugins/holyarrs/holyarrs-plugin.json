@@ -1,7 +1,7 @@
 {
   "id": "subtitledb",
   "name": "SubtitleDB",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "SubtitleDB",
   "description": "Subtitles for your movies and shows from SubtitleDB, a free index of subtitles. No account or key.",
   "long_description": "Adds SubtitleDB as a subtitle site. When HolyArrs looks for subtitles, the plugin asks SubtitleDB by the video's TMDB id, then its IMDb id, then its title, and offers the best few in each language you want, ranked against the video's release name. A film found only by its title is offered only when its year matches. Files with no lines and formats HolyArrs cannot save are never offered.\n\nWhat SubtitleDB is sent: the video's TMDB or IMDb id or its title, its season and episode, and the subtitle languages. Never the file name, the path or anything about you.\n\nHolyArrs counts every subtitle a plugin site offers as machine-made, so a subtitle from a site of its own kind wins when both pass. Turn on Machine-made for this site, or HolyArrs leaves its offers out.",

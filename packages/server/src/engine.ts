@@ -139,6 +139,8 @@ async function download(
         for await (const bytes of body) {
           hash.update(bytes);
           loaded += bytes.length;
+          if (loaded > known.size)
+            throw new Error(`${url} is larger than the file that was tested`);
           onDownload?.(loaded, known.size);
           yield bytes;
         }

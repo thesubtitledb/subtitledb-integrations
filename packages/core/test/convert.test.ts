@@ -51,22 +51,22 @@ describe('srt to vtt', () => {
     );
   });
 
-  it('keeps WebVTT tags and escapes everything else', () => {
+  it('keeps WebVTT tags and replaces every other <', () => {
     const vtt = srtToVtt(SRT);
     expect(vtt).toContain('<i>Neo</i>');
 
     const hostile = srtToVtt('1\n00:00:01,000 --> 00:00:02,000\n<script>alert(1)</script> A & B\n');
-    expect(hostile).toContain('&lt;script&gt;');
+    expect(hostile).toContain('‹script>alert(1)‹/script>');
     expect(hostile).not.toContain('<script>');
     expect(hostile).toContain('A &amp; B');
   });
 
-  it('escapes a lone angle bracket and never escapes twice', () => {
+  it('replaces a lone < and never escapes twice', () => {
     expect(toVtt('1\n00:00:01,000 --> 00:00:02,000\na<b & c\n', 'srt')).toContain(
-      '\na&lt;b &amp; c\n',
+      '\na‹b &amp; c\n',
     );
     const vtt = toVtt('1\n00:00:01,000 --> 00:00:02,000\n<i>x</i> 1 < 2 > 0 &lt; &amp;\n', 'srt');
-    expect(vtt).toContain('<i>x</i> 1 &lt; 2 &gt; 0 &lt; &amp;');
+    expect(vtt).toContain('<i>x</i> 1 ‹ 2 > 0 ‹ &amp;');
     expect(vtt).not.toContain('&amp;lt;');
     expect(vtt).not.toContain('&amp;amp;');
   });
@@ -79,7 +79,7 @@ describe('srt to vtt', () => {
     );
     expect(vtt).toContain('Wake up, Neo.');
     expect(vtt).not.toContain('font');
-    expect(vtt).not.toContain('&lt;');
+    expect(vtt).not.toContain('‹');
   });
 
   it('pads short hour and millisecond fields', () => {
@@ -145,6 +145,14 @@ describe('ass to vtt', () => {
 
   it('skips Comment events', () => {
     expect(assToVtt(ASS)).not.toContain('not dialogue');
+  });
+
+  it('refuses more columns than any file has, as each event would be compared with all of them', () => {
+    const wide = [...Array(62).fill('x'), 'Start', 'End', 'Text'];
+    const event = [...Array(62).fill('0'), '0:00:01.00', '0:00:02.00', 'Hi'];
+    const file = (n: number) => `[Events]\nFormat: ${wide.slice(n)}\nDialogue: ${event.slice(n)}\n`;
+    expect(() => assToVtt(file(0))).toThrow(ConvertError);
+    expect(assToVtt(file(1))).toContain('Hi');
   });
 
   it('throws on a file with no dialogue', () => {
@@ -224,14 +232,14 @@ describe('ass edge cases', () => {
   const events = (format: string, ...dialogue: string[]) =>
     ['[Events]', `Format: ${format}`, ...dialogue.map((d) => `Dialogue: ${d}`)].join('\n');
 
-  it('escapes markup and arrows in dialogue the same way as srt', () => {
+  it('replaces markup and escapes arrows in dialogue the same way as srt', () => {
     const vtt = assToVtt(
       events(
         'Layer, Start, End, Style, Text',
         '0,0:00:01.00,0:00:02.00,Default,go --> 3 > 2 <i>x</i>',
       ),
     );
-    expect(vtt).toContain('go --&gt; 3 &gt; 2 <i>x</i>');
+    expect(vtt).toContain('go --&gt; 3 > 2 <i>x</i>');
     expect(vtt.match(/-->/g)).toHaveLength(1);
   });
 
@@ -300,7 +308,7 @@ describe('cue text a player has to be able to parse', () => {
     // only meant anything with an attribute was escaped and shown as markup.
     const vtt = srtToVtt('1\n00:00:01,000 --> 00:00:02,000\n<lang en>hi</lang>\n');
     expect(vtt).toContain('<lang en>hi</lang>');
-    expect(vtt).not.toContain('&lt;lang');
+    expect(vtt).not.toContain('‹lang');
   });
 
   it('strips ass overrides before escaping, not after', () => {

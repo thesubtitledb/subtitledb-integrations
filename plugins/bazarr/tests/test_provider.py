@@ -255,6 +255,15 @@ def test_a_download_the_api_limits_or_cannot_serve_rests_the_provider(status, ra
         p.download_subtitle(sub)
 
 
+def test_a_mirror_with_its_files_on_another_host_does_not_rest_the_provider():
+    # The API answers. Only the address is set to a host that does not serve the files.
+    p = make(bundle([row(1)]))
+    p.client.download = provider.Client(api_base="https://mirror.example").download
+    sub = p.list_subtitles(Movie(imdb_id="tt17009710"), [Language("eng")])[0]
+    p.download_subtitle(sub)
+    assert sub.content is None
+
+
 # -- what we claim to have matched ------------------------------------------
 
 

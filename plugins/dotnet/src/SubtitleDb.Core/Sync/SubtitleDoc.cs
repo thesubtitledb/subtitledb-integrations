@@ -37,9 +37,9 @@ namespace SubtitleDb.Core.Sync
     /// </summary>
     public sealed class SubtitleDoc
     {
-        private static readonly Regex SrtTs = new Regex(@"([0-9]+):([0-9]{1,2}):([0-9]{1,2})[,.]([0-9]{1,3})", RegexOptions.CultureInvariant);
-        private static readonly Regex VttTs = new Regex(@"(?:([0-9]+):)?([0-9][0-9]):([0-9][0-9])\.([0-9]{3})", RegexOptions.CultureInvariant);
-        private static readonly Regex AssTs = new Regex(@"([0-9]+):([0-9][0-9]):([0-9][0-9])\.([0-9][0-9])", RegexOptions.CultureInvariant);
+        private static readonly Regex SrtTs = new Regex(@"([0-9]{1,3}):([0-9]{1,2}):([0-9]{1,2})[,.]([0-9]{1,3})", RegexOptions.CultureInvariant);
+        private static readonly Regex VttTs = new Regex(@"(?:([0-9]{1,3}):)?([0-9][0-9]):([0-9][0-9])\.([0-9]{3})", RegexOptions.CultureInvariant);
+        private static readonly Regex AssTs = new Regex(@"([0-9]{1,3}):([0-9][0-9]):([0-9][0-9])\.([0-9][0-9])", RegexOptions.CultureInvariant);
 
         /// <summary>Styling, and how ASS writes a new line and a space.</summary>
         private static readonly Regex Style = new Regex(@"\{[^{}]*\}|<[^<>]*>|\\[Nnh]|\s", RegexOptions.CultureInvariant);

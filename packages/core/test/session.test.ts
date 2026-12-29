@@ -214,6 +214,30 @@ describe('failure handling', () => {
     expect(onError).toHaveBeenCalled();
   });
 
+  it('refuses a format nobody listed before it asks for the file', async () => {
+    const onError = vi.fn();
+    const { s, calls } = session([BY_IMDB, DOWNLOAD], { onError });
+    const { candidates } = await s.resolve({ imdbId: 'tt0133093' });
+    const [pick] = candidates;
+    if (!pick) throw new Error('expected a candidate');
+    const as = (format: string) => s.load({ ...pick, subtitle: { ...pick.subtitle, format } });
+
+    expect(await as('smi')).toBeNull();
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'download_failed' }));
+    expect(calls).toHaveLength(1);
+    expect((await as('SRT'))?.text).toContain('hi');
+  });
+
+  it('gives a format the page listed as it is stored', async () => {
+    const sub = bundleSubtitle({ format: 'sub' });
+    const { s } = session([{ ...BY_IMDB, body: movieBundle([sub]) }, DOWNLOAD], {
+      formats: ['vtt', 'sub'],
+      convertTo: 'vtt',
+    });
+    const [pick] = (await s.resolve({ imdbId: 'tt0133093' })).candidates;
+    expect(pick && (await s.load(pick))).toMatchObject({ format: 'sub' });
+  });
+
   it('spends nothing on an unusable hint', async () => {
     const { s, calls } = session([BY_IMDB]);
     const r = await s.resolve({});
@@ -338,6 +362,17 @@ describe('client side conversion', () => {
     expect(loaded?.format).toBe('srt');
     expect(loaded?.convertedFrom).toBeUndefined();
     expect(loaded?.text).toBe(SRT_TEXT);
+  });
+
+  it('hands over a file with no markup in it but the tags of a cue', async () => {
+    const text = `${SRT_TEXT}<i>a</i> <img src=x onerror="b">\n`;
+    const { s } = session([BY_IMDB, { match: /\/get\/114415$/, text }], {
+      formats: ['srt', 'vtt'],
+      convertTo: 'vtt',
+    });
+    const pick = (await s.resolve({ imdbId: 'tt0133093' })).candidates[0];
+    if (!pick) throw new Error('expected a candidate');
+    expect((await s.load(pick))?.text).toBe(`${SRT_TEXT}<i>a</i> ‹img src=x onerror="b">\n`);
   });
 
   it('matches the declared format regardless of case on either side', async () => {

@@ -193,18 +193,25 @@ def build_repo(
     # Jellyfin installs nothing whose MD5 differs from this.
     release["checksum"] = hashlib.md5(jellyfin.read_bytes(), usedforsecurity=False).hexdigest()
     package = {key: meta[key] for key in PACKAGE}
-    package["versions"] = [release, *earlier(history, package["guid"], release["version"])]
+    package["versions"] = [release, *earlier(
+        history, package["guid"], release["version"], release["sourceUrl"])]
     write_json(repo / "manifest.json", [package])
     return repo
 
 
-def earlier(history: pathlib.Path | None, guid: str, ver: str) -> list[dict]:
-    """The versions an earlier manifest lists, bar the one being built now."""
+def earlier(history: pathlib.Path | None, guid: str, ver: str, url: str) -> list[dict]:
+    """The versions an earlier manifest lists, bar the one being built now.
+
+    Each comes from where the new one does, under its own version: a server installs what
+    sourceUrl gives it."""
     if history is None:
         return []
     (package,) = json.loads(history.read_text(encoding="utf-8"))
     if package["guid"] != guid:
         raise SystemExit("%s is the repository of another plugin, %s" % (history, package["guid"]))
+    for entry in package["versions"]:
+        if entry["sourceUrl"] != url.replace(ver, entry["version"]):
+            raise SystemExit("%s has %s at %s" % (history, entry["version"], entry["sourceUrl"]))
     return [dict(entry, changelog=CHANGELOG_FIXES[entry["version"]])
             if entry["version"] in CHANGELOG_FIXES else entry
             for entry in package["versions"] if entry["version"] != ver]

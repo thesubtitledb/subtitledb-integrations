@@ -237,9 +237,10 @@ function isTag(token: string): boolean {
 function extractGroup(base: string): { rest: string; group: string | null } {
   // "-[YTS.MX]" and "[YTS.MX]": a bracketed group at the end. A bracketed tag
   // ("[1080p]") or an anime CRC32 ("[A1B2C3D4]") is not a group.
-  const br = /\s*-?\s*\[([A-Za-z0-9_.]{2,20})\]$/.exec(base);
+  const br = /\[([A-Za-z0-9_.]{2,20})\]$/.exec(base);
   if (br?.[1] && !isTag(br[1]) && !/^[0-9A-Fa-f]{8}$/.test(br[1])) {
-    return { rest: base.slice(0, br.index), group: br[1] };
+    const rest = base.slice(0, br.index).trimEnd().replace(/-$/, '').trimEnd();
+    return { rest, group: br[1] };
   }
 
   const m = /-([A-Za-z0-9_.]{2,20})$/.exec(base);

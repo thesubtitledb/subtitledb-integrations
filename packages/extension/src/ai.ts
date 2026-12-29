@@ -52,6 +52,7 @@ import { CLIENT } from './api.js';
 import { sortCues } from './cues.js';
 import { findBySound, OPENING } from './find.js';
 import { asLong, isLive, lengthOf } from './live.js';
+import { allowedNear } from './near.js';
 import {
   type AiStart,
   type AiStatus,
@@ -66,6 +67,7 @@ import {
 } from './shared.js';
 import { open, type Played } from './sound.js';
 import { byList, byPage, type From, sourceOf } from './source.js';
+import { readPlaylists } from './streams.js';
 import { stretch } from './stretches.js';
 import { Translated } from './translated.js';
 
@@ -185,7 +187,7 @@ function create(): AiApi {
       else live({ phase: 'loading', step: 'model', ...coming, quality: 'fast' });
     };
     const ready = takeWarm(assets(model));
-    const asr = ready ?? new AsrWorker(bridge(), assets(model), come, () => {});
+    const asr = ready ?? new AsrWorker(bridge(video), assets(model), come, () => {});
     if (ready) {
       ready.onProgress = come;
       ready.onFail = () => {};
@@ -228,9 +230,9 @@ function create(): AiApi {
     try {
       await hasLength(video, ac.signal);
       limit = Math.min(limit, video.duration);
-      const from = await sourceOf(video, bridge(), ac.signal);
+      const from = await sourceOf(video, bridge(video), ac.signal);
       if (from.live) return ends();
-      sound = await open(video, bridge(from));
+      sound = await open(video, bridge(video, from));
       ac.signal.throwIfAborted();
       const named = await findBySound(sound, asr, {
         spoken: req.spoken,
@@ -331,8 +333,8 @@ function create(): AiApi {
     };
     const text = serialize(cues);
     try {
-      const from = await sourceOf(video, bridge(), ac.signal);
-      const spawn = bridge(from);
+      const from = await sourceOf(video, bridge(video), ac.signal);
+      const spawn = bridge(video, from);
       const r = from.asPlayed
         ? await syncByEar(video, text, ac.signal, spawn, (on) => {
             idle = on;
@@ -467,7 +469,7 @@ function create(): AiApi {
 
     let from: From | undefined;
     try {
-      from = await sourceOf(video, bridge(), ac.signal);
+      from = await sourceOf(video, bridge(video), ac.signal);
     } catch (err) {
       return fail(err);
     }
@@ -495,7 +497,7 @@ function create(): AiApi {
         runTranscription(t, {
           workerUrl: chrome.runtime.getURL('subbot-worker.js'),
           wasmUrl: chrome.runtime.getURL('subbot.wasm'),
-          spawn: bridge(from),
+          spawn: bridge(video, from),
           ...(from?.feed ? {} : { lead: AHEAD }),
           ...(from?.live ? { live: true } : {}),
           draw(cues) {
@@ -532,11 +534,11 @@ function create(): AiApi {
   };
 
   return {
-    translator: (to, at, changed) => new Translated(to, spawnHere(null, true), at, changed),
+    translator: (to, at, changed) => new Translated(to, spawnHere(null, null, true), at, changed),
     warm() {
       if (job) return;
       const kept = () => ask('tsdb-has-model', { model: MODELS.fast.live });
-      warmUp(bridge(), assets(MODELS.fast.live), kept).catch(() => {});
+      warmUp(bridge(null), assets(MODELS.fast.live), kept).catch(() => {});
     },
     sync(vid) {
       stop();
@@ -767,9 +769,12 @@ function frameHost(): Promise<{ win: Window; token: string }> {
   return host;
 }
 
-/** `from`: where the sound is to be read from, instead of the video's own address. */
-function bridge(from: From | null = null): Spawn {
-  const make = spawnHere(from);
+/**
+ * `from`: where the sound is to be read from, instead of the video's own address. Without a video it
+ * reads nothing in the viewer's own network.
+ */
+function bridge(video: HTMLVideoElement | null, from: From | null = null): Spawn {
+  const make = spawnHere(video, from);
   if (!from) return make;
   return () => {
     // Which kind of worker it is to be shows by its first message.
@@ -793,7 +798,7 @@ function bridge(from: From | null = null): Spawn {
   };
 }
 
-function spawnHere(from: From | null, translates = false): Spawn {
+function spawnHere(video: HTMLVideoElement | null, from: From | null, translates = false): Spawn {
   const feed = from?.feed;
   const origin = new URL(chrome.runtime.getURL('')).origin;
   return () => {
@@ -827,9 +832,10 @@ function spawnHere(from: From | null, translates = false): Spawn {
       else if (d.k === 'e') w.onerror?.({ message: d.message });
     };
     frameHost()
-      .then(({ win, token }) =>
-        win.postMessage({ tsdb: 'spawn', token, translates }, origin, [ch.port2]),
-      )
+      .then(async ({ win, token }) => {
+        const near = video ? await allowedNear(self.origin, video, readPlaylists()) : '';
+        win.postMessage({ tsdb: 'spawn', token, near, translates }, origin, [ch.port2]);
+      })
       .catch((err) => w.onerror?.({ message: String(err?.message ?? err) }));
     return w;
   };

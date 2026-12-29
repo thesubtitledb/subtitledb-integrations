@@ -43,7 +43,9 @@ namespace SubtitleDb.Core.Sync
 
             // What comes after the last line is the credits.
             _end = Math.Min(duration, lines.Skip(lines.Count - 20).Select(l => l.To).Append(length).Max() + length);
-            var n = (int)Math.Ceiling(duration / Bin);
+
+            // Not to the end of the film: a file can give any length as its own.
+            var n = (int)Math.Ceiling(_end / Bin);
             _starts = new double[n + 1];
             _shown = new double[n + 1];
             void Add(double[] sums, double t, double by)

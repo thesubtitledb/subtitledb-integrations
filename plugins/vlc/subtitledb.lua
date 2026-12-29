@@ -28,7 +28,7 @@
 SubtitleDb = {}
 local S = SubtitleDb
 
-S.VERSION = "0.3.6"
+S.VERSION = "0.3.7"
 S.API_BASE = "https://api.thesubtitledb.org"
 S.FORMATS = { srt = true, ass = true, ssa = true, sub = true, vtt = true }
 
@@ -626,12 +626,18 @@ end
 --- True for the API's host and the files host it redirects to, nothing else. VLC
 --- follows a redirect before this file sees it, so the address a download starts
 --- from is the one that can be checked.
+--- A mirror has the one host its address names. Never from https down to http.
 function S.ours(url)
   local host, base = S.host(url), S.host(S.API_BASE)
   if not host or not base then return false end
-  if host == base then return true end
-  local root = string.match(base, "([^%.]+%.[^%.]+)$")
-  return root ~= nil and (host == root or string.sub(host, -(#root + 1)) == "." .. root)
+  local secure = string.match(url, "^[hH][tT][tT][pP][sS]:") ~= nil
+  if host == base then
+    return secure or not string.match(S.API_BASE, "^[hH][tT][tT][pP][sS]:")
+  end
+  local function in_our_domain(name)
+    return string.match("." .. name, "%.thesubtitledb%.org$") ~= nil
+  end
+  return secure and in_our_domain(host) and in_our_domain(base)
 end
 
 --- nil when a downloaded body can be a subtitle, else what it is instead. A captive
@@ -670,15 +676,20 @@ function S.with_user_agent(fn)
   return a, b
 end
 
+--- The most bytes of one answer that are read.
+S.MAX_BODY = 20 * 1024 * 1024
+
 --- Read a URL whole. Replaced in tests; in VLC this is the only network call.
 function S.fetch(url)
   return S.with_user_agent(function()
     local stream = vlc.stream(url)
     if not stream then return nil, S.NO_ANSWER .. S.API_BASE end
-    local chunks = {}
+    local chunks, size = {}, 0
     while true do
       local chunk = stream:read(65536)
       if not chunk or #chunk == 0 then break end
+      size = size + #chunk
+      if size > S.MAX_BODY then return nil, "The answer is too large" end
       chunks[#chunks + 1] = chunk
     end
     return table.concat(chunks)
@@ -967,8 +978,14 @@ function close_dlg()
   widgets = {}
 end
 
+--- Text as a label shows it. VLC draws one that looks like HTML as HTML, and a title's
+--- name or an error can come from the API.
+function S.plain_text(text)
+  return (string.gsub(tostring(text), "[<>]", { ["<"] = "(", [">"] = ")" }))
+end
+
 local function message(text)
-  if widgets.message then widgets.message:set_text(text) end
+  if widgets.message then widgets.message:set_text(S.plain_text(text)) end
 end
 
 --- The window, laid out the way a VLC user already knows it.
@@ -1159,7 +1176,10 @@ end
 function S.target_path(video_uri, candidate, save_next_to_video, tmp_dir)
   local format = string.lower(S.get(candidate.row, "format") or "srt")
   if not S.FORMATS[format] then format = "srt" end
-  local language = S.get(candidate.row, "language") or "und"
+  -- Both go into a path, so a code is two or three letters and an id has no separators.
+  local language = tostring(S.get(candidate.row, "language") or "")
+  if not string.match(language, "^%a%a%a?$") then language = "und" end
+  local id = string.gsub(tostring(candidate.id), "[^%w_%-]", "")
   if save_next_to_video and video_uri and string.sub(video_uri, 1, 7) == "file://" then
     local path = string.gsub(video_uri, "^file://", "")
     path = string.gsub(path, "%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
@@ -1177,7 +1197,7 @@ function S.target_path(video_uri, candidate, save_next_to_video, tmp_dir)
     local stem = string.match(path, "^(.*)%.[^%.]+$") or path
     return stem .. "." .. language .. "." .. format
   end
-  return tmp_dir .. "/subtitledb-" .. tostring(candidate.id) .. "." .. format
+  return tmp_dir .. "/subtitledb-" .. id .. "." .. format
 end
 
 function download_selected()
@@ -1186,7 +1206,10 @@ function download_selected()
   local url = S.get(candidate.row, "download_url")
   if not url then message("That subtitle has no file") return end
   if not S.ours(url) then
-    message("Not a SubtitleDB address: " .. url)
+    -- With the scheme: the host can be the right one, and only http wrong.
+    local host = S.host(url)
+    local from = host and string.lower(string.match(url, "^%a+://")) .. host or url
+    message("The API address is " .. S.API_BASE .. ", so downloads from " .. from .. " are refused")
     return
   end
 

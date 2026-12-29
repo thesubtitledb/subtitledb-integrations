@@ -136,7 +136,7 @@ The same options on every player.
 | `limit`           | 100        | Subtitles per language. Each further 100 is another request.                                                     |
 | `cacheTtlMs`      | 5 minutes  | How long a resolve is reused.                                                                                    |
 | `maxRequests`     | 12         | Most network calls in a session.                                                                                 |
-| `apiBase`         | public API | Another SubtitleDB deployment.                                                                                   |
+| `apiBase`         | public API | Another SubtitleDB deployment. Its files must come from the same host, or from thesubtitledb.org's.              |
 | `client`, `fetch` | none       | Your own transport.                                                                                              |
 | `clientName`      | none       | Sent as the `client` query parameter.                                                                            |
 | `player`          | detected   | Name the binding and skip detection.                                                                             |
@@ -519,6 +519,8 @@ try {
 const sub = bundle.subtitles.items[0];
 const { text, format } = await sdb.fetchSubtitleText(sub); // as stored, not converted
 ```
+
+The text is what somebody uploaded: convert it with `toVtt`, or treat it as untrusted text.
 
 Always use `download_url` as given. The file host can change.
 

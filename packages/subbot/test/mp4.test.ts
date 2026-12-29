@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type Box,
   boxes,
   chunksOf,
   extents,
@@ -10,6 +11,7 @@ import {
   samplesBetween,
   sampleTable,
 } from '../src/audio/mp4.js';
+import { openBlob, SegmentedSource } from '../src/audio/sources.js';
 import { media } from './fixtures.js';
 
 function moovOf(u8: Uint8Array) {
@@ -177,5 +179,115 @@ describe('sample table', () => {
     expect(s.slice(0, 4).map((x) => x.offset)).toEqual([0, 1000, 1010, 2000]);
     expect(s[3]?.dts).toBe(3 * 1024);
     expect(s.at(-1)?.offset).toBe((chunks - 1) * 1000 + 10);
+  });
+
+  const table = (stts: number[], stsc: number[], stsz: number[], stco: number[]) => {
+    const parts = Object.entries({ stts, stsc, stsz, stco });
+    const stbl = box('stbl', ...parts.map(([type, n]) => box(type, u32([0, ...n]))));
+    return sampleTable(stbl, boxes(stbl)[0] as Box);
+  };
+  const all = 0xffffffff;
+
+  it('reads no more rows than a table has, whatever number it gives', () => {
+    const s = table([all, all, 1024], [all, 1, 3, 1], [0, all, 10, 20, 30], [all, 500]);
+    expect(s.map((x) => [x.offset, x.size, x.dts, x.dur])).toEqual([
+      [500, 10, 0, 1024],
+      [510, 20, 1024, 1024],
+      [530, 30, 2048, 1024],
+    ]);
+  });
+
+  it('refuses more samples of one size than any film has', () => {
+    const n = (count: number) => () => table([1, all, 1], [1, 1, all, 1], [4, count], [1, 0]);
+    expect(n(all)).toThrow(/more samples/);
+    expect(n(6_000_000)).toThrow(/more samples/);
+    // A day of AAC.
+    expect(n(4_050_000)()).toHaveLength(4_050_000);
+  });
+
+  it.each([
+    [16, [0, 124, 1, 2]],
+    [8, [124, 2]],
+    [4, [0xc2]],
+  ])('reads sizes of %i bits', (bits, sizes) => {
+    const stbl = box(
+      'stbl',
+      ...[box('stts', u32([0, 1, 2, 1024])), box('stsc', u32([0, 1, 1, 2, 1]))],
+      ...[box('stz2', u32([0, bits, 2]), new Uint8Array(sizes)), box('stco', u32([0, 1, 50]))],
+    );
+    const first = bits === 4 ? 12 : 124;
+    const second = bits === 16 ? 258 : 2;
+    expect(sampleTable(stbl, boxes(stbl)[0] as Box)).toMatchObject([
+      { offset: 50, size: first },
+      { offset: 50 + first, size: second },
+    ]);
+  });
+
+  it('puts the samples of the track together that is listened to, and of no other', async () => {
+    const trak = (id: number, kind: string, entry: string, samples: number) => {
+      const four = (t: string) => new TextEncoder().encode(t);
+      const hdlr = box('hdlr', u32([0, 0]), four(kind), new Uint8Array(13));
+      const stsd = box('stsd', u32([0, 1]), box(entry, new Uint8Array(28)));
+      const stbl = box(
+        'stbl',
+        ...[stsd, box('stts', u32([0, 1, all, 1024])), box('stsc', u32([0, 1, 1, all, 1]))],
+        ...[box('stsz', u32([0, 4, samples])), box('stco', u32([0, 1, 0]))],
+      );
+      const mdhd = box('mdhd', u32([0, 0, 0, 48000, 0, 0]));
+      const mdia = box('mdia', mdhd, hdlr, box('minf', stbl));
+      return box('trak', box('tkhd', u32([0, 0, 0, id])), mdia);
+    };
+    const movie = moovOf(
+      box(
+        'moov',
+        ...[trak(1, 'vide', 'avc1', all), trak(2, 'soun', 'mp4a', 100)],
+        ...[trak(3, 'soun', 'mp4a', all), trak(4, 'soun', 'sowt', all)],
+      ),
+    );
+    // What no browser decodes is opened all the same, to say which format it is.
+    const call = await openBlob(new Blob([box('moov', trak(1, 'soun', 'in24', all))]));
+    expect(call.codec).toMatchObject({ kind: 'unknown', codec: 'in24' });
+    const [picture, sound, other, pcm] = movie.tracks;
+    expect(pickAudio(movie)).toBe(sound);
+    expect(sound?.samples).toHaveLength(100);
+    expect(() => other?.samples).toThrow(/more samples/);
+    expect([picture?.samples, pcm?.codec?.kind, pcm?.samples]).toEqual([[], 'pcm', []]);
+  });
+
+  it('reads no more samples of all fragments in one piece than that has bytes', async () => {
+    const init = media('hls-fmp4/init.mp4');
+    const moov = boxes(init).find((b) => b.type === 'moov');
+    if (!moov) throw new Error('no moov');
+    const id = pickAudio(parseMoov(init, moov))?.id ?? 0;
+    const tfhd = box('tfhd', u32([0x18, id, 1024, 1]));
+    const moof = box('moof', box('traf', tfhd, box('trun', u32([0, all]))));
+    const data = new Uint8Array(20_000);
+    for (let i = 0; i < 100; i++) data.set(moof, i * moof.length);
+    data.set(box('mdat', new Uint8Array(20_000 - 100 * moof.length - 8)), 100 * moof.length);
+    const sidx = box('sidx', u32([0, 1, 1, 0, 0, 1, data.length, 1000, 0]));
+    const film = await openBlob(new Blob([init.slice(), sidx, data]));
+    expect((await film.chunks(0, 1e9)).length).toBeLessThan(20_200);
+    const list = '#EXTM3U\n#EXT-X-MAP:URI="i"\n#EXTINF:9,\ns\n#EXT-X-ENDLIST';
+    const files: Record<string, BodyInit> = { l: list, i: init.slice(), s: data };
+    const fetchFn = async (url: string) => new Response(files[url.slice(-1)] as BodyInit);
+    const hls = await new SegmentedSource('hls', fetchFn as typeof fetch).openHls(
+      'https://x.test/l',
+    );
+    expect((await hls.chunks(0, 1e9)).length).toBeLessThan(20_200);
+  });
+
+  it('reads no more samples of a fragment than it has bytes', () => {
+    // Size and duration of all samples in the tfhd, so that none has a row of its own.
+    const tfhd = box('tfhd', u32([0x18, 1, 1024, 1]));
+    const moof = (n: number) => box('moof', box('traf', tfhd, box('trun', u32([0, n]))));
+    const read = (n: number, data: number) => {
+      const u8 = new Uint8Array(moof(n).length + data);
+      u8.set(moof(n));
+      return parseMoof(u8, boxes(u8)[0] as Box, new Map())[0]?.samples ?? [];
+    };
+    expect(read(200_000, 200_000)).toHaveLength(200_000);
+    expect(read(all, 1000).length).toBeLessThan(1100);
+    // The index is made of the moof alone, and asks for the time of the first.
+    expect(read(200_000, 0)[0]).toMatchObject({ dts: 0, dur: 1024 });
   });
 });

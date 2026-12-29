@@ -71,7 +71,7 @@ SubtitleDB.attach(player, {
 | `sync`            | `false`                         | Put a subtitle that is off in time with the film by itself. See [auto sync](docs/documentation.md#auto-sync)                                   |
 | `cacheTtlMs`      | `300000`                        | How long a lookup is reused, in milliseconds                                                                                                   |
 | `maxRequests`     | `12`                            | Most network calls for the life of the attach                                                                                                  |
-| `apiBase`         | `https://api.thesubtitledb.org` | The API to call                                                                                                                                |
+| `apiBase`         | `https://api.thesubtitledb.org` | The API to call. With your own address, files must come from the same host, or from thesubtitledb.org's                                        |
 | `clientName`      | none                            | Sent as `client` on lookups, so we can tell your site apart                                                                                    |
 | `fetch`           | `window.fetch`                  | Your own fetch                                                                                                                                 |
 | `debug_key`       | none                            | Script tag only. Reports this video to the [playback debugger](docs/cdn.md#playback-debugger)                                                  |
@@ -164,7 +164,7 @@ await sdb.byTitle('the matrix');
 await sdb.byReleasename('The.Matrix.1999.1080p.BluRay.x264-AMIABLE');
 await sdb.byInfohash('0123456789abcdef0123456789abcdef01234567');
 await sdb.bySubid(1775434752); // the title a subtitle belongs to
-await sdb.fetchSubtitleText(subtitle); // { text, format }, as stored
+await sdb.fetchSubtitleText(subtitle); // { text, format }, as stored: convert it, or treat it as untrusted text
 sdb.downloadUrl(subtitle); // the address fetchSubtitleText reads
 await sdb.health();
 sdb.posterUrl('/abc.jpg', 'w780');
@@ -196,6 +196,10 @@ Core also exports what `attach` is built from: the ranking (`findSubtitles`, `qu
 `createSession`), page and file name identification (`identify`, `parseFilename`),
 language codes, format conversion (`toVtt`, `decodeBytes`, cue `shift` and `rescale`),
 the request cache and the error classes; `packages/core/src/index.ts` lists each one.
+
+A `label` holds no HTML, so a menu may draw it either way. The other names in a result
+(`release`, `title.name`, `subtitle.release_name`) are as the API sent them, and uploaders
+choose release names: put them in a page as text, or through `plainText()`.
 
 ### @subtitledb/players
 

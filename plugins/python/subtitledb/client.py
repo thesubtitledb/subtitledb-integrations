@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gzip
 import http.client
+import io
 import json
 import random
 import time
@@ -25,10 +26,16 @@ from dataclasses import dataclass
 DEFAULT_API_BASE = "https://api.thesubtitledb.org"
 
 #: This library's version, which Bazarr ships as its own. pyproject.toml carries it too.
-VERSION = "0.3.8"
+VERSION = "0.3.9"
 
 RETRY_BASE_S = 0.3
 MAX_BACKOFF_S = 8.0
+
+#: The most bytes of one answer that are read, counted after decompression.
+MAX_BODY = 20 * 1024 * 1024
+
+#: Its hosts work together: the API sends a download on to the files host.
+_OUR_DOMAIN = "thesubtitledb.org"
 
 
 class SubtitleDbError(Exception):
@@ -43,6 +50,19 @@ class SubtitleDbError(Exception):
     def fallthrough(self) -> bool:
         """404 and 400 mean "this rung does not apply", not "give up"."""
         return self.status in (400, 404)
+
+
+class HostRefused(SubtitleDbError):
+    """A download on a host that is not the API's. The API itself is up."""
+
+    def __init__(self, url: str, api_base: str) -> None:
+        try:
+            to = urllib.parse.urlsplit(url)
+            host = "%s://%s" % (to.scheme, to.netloc.rpartition("@")[2]) if to.netloc else url
+        except ValueError:
+            host = url
+        super().__init__(
+            "the API address is %s, so downloads from %s are refused" % (api_base, host))
 
 
 #: A connection that failed, timed out or broke off mid-body, and a body that does not
@@ -63,7 +83,7 @@ class _OurHostsOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not _ours(newurl, self.api_base):
             fp.close()
-            raise SubtitleDbError("redirected off our hosts")
+            raise HostRefused(newurl, self.api_base)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -146,7 +166,7 @@ class Client:
             except urllib.error.HTTPError as err:
                 body = {}
                 try:
-                    body = json.loads(err.read().decode("utf-8"))
+                    body = json.loads(err.read(MAX_BODY).decode("utf-8"))
                 except Exception:
                     pass
                 message = body.get("message") or body.get("error") or err.reason
@@ -208,7 +228,7 @@ class Client:
         Every failure is a SubtitleDbError, the one exception callers catch.
         """
         if not _ours(url, self.api_base):
-            raise SubtitleDbError("refusing to download from %s" % url)
+            raise HostRefused(url, self.api_base)
         self._go_on()
         try:
             with self._open(self.with_client(url), "*/*") as res:
@@ -235,9 +255,17 @@ class Client:
 
 
 def _read(res) -> bytes:
-    raw = res.read()
-    if res.headers.get("Content-Encoding") == "gzip":
-        raw = gzip.decompress(raw)
+    """The body, up to MAX_BODY."""
+    raw = res.read(MAX_BODY + 1)
+    # read(n) gives a body that broke off as if it were whole.
+    missing = getattr(res, "length", None) or 0
+    if len(raw) <= MAX_BODY and missing > 0:
+        raise http.client.IncompleteRead(raw, missing)
+    if len(raw) <= MAX_BODY and res.headers.get("Content-Encoding") == "gzip":
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as packed:
+            raw = packed.read(MAX_BODY + 1)
+    if len(raw) > MAX_BODY:
+        raise SubtitleDbError("the answer is larger than %d MB" % (MAX_BODY >> 20))
     return raw
 
 
@@ -261,15 +289,17 @@ def _drill(season, episode) -> str:
 def _ours(url: str, api_base: str) -> bool:
     """True for the API host and the files host it redirects to, nothing else."""
     try:
-        host = urllib.parse.urlsplit(url).hostname or ""
-        base = urllib.parse.urlsplit(api_base).hostname or ""
+        to, api = urllib.parse.urlsplit(url), urllib.parse.urlsplit(api_base)
+        host, base = to.hostname or "", api.hostname or ""
     except ValueError:
         return False
-    if not host:
+    if not host or to.scheme not in ("http", "https"):
         return False
     if host == base:
-        return True
+        # Never from https down to http.
+        return to.scheme in ("https", api.scheme)
     # api.thesubtitledb.org redirects to files.thesubtitledb.org. Both are ours; the
-    # split exists so a rate limit on the files host cannot be sidestepped.
-    root = ".".join(base.split(".")[-2:])
-    return bool(root) and (host == root or host.endswith("." + root))
+    # split exists so a rate limit on the files host cannot be sidestepped. A mirror
+    # has the one host its address names.
+    return to.scheme == "https" and all(
+        ("." + h).endswith("." + _OUR_DOMAIN) for h in (host, base))

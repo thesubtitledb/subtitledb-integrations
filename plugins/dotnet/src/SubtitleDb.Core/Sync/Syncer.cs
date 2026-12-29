@@ -40,8 +40,13 @@ namespace SubtitleDb.Core.Sync
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
         /// <summary><c>video.SYNCED - TSDb.eng.srt</c> in <paramref name="folder"/>.</summary>
-        public static string PathFor(string folder, string video, string language, string extension) =>
-            Path.Combine(folder, Path.GetFileNameWithoutExtension(video) + "." + Title + "." + language + "." + extension.TrimStart('.').ToLowerInvariant());
+        /// <exception cref="ArgumentException"><paramref name="extension"/> is not a subtitle's.</exception>
+        public static string PathFor(string folder, string video, string language, string extension)
+        {
+            var known = SubtitleFile.Extension(extension)
+                ?? throw new ArgumentException("not a subtitle format: " + extension, nameof(extension));
+            return Path.Combine(folder, Path.GetFileNameWithoutExtension(video) + "." + Title + "." + SubtitleFile.Language(language) + "." + known);
+        }
 
         /// <summary>The subtitle with <see cref="Marker"/> at the start of every cue, in its own encoding.</summary>
         public static byte[] Marked(byte[] subtitle, string extension)

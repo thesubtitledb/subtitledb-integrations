@@ -224,6 +224,17 @@ func TestOurHostsAreTheAPIAndItsFilesHost(t *testing.T) {
 			t.Errorf("%s: want %v", link, want)
 		}
 	}
+	mirror := newAPI("https://subs.example.co.uk")
+	for link, want := range map[string]bool{
+		"https://subs.example.co.uk/v1/x":     true,
+		"https://other.co.uk/v1/x":            false,
+		"https://files.thesubtitledb.org/a/b": false,
+	} {
+		u, _ := http.NewRequest("GET", link, nil)
+		if mirror.ours(u.URL) != want {
+			t.Errorf("mirror, %s: want %v", link, want)
+		}
+	}
 }
 
 // The whole round: HolyArrs hands a job over its hook and gets the answer back.

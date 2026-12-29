@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
@@ -11,6 +13,7 @@ using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using SubtitleDb.Jellyfin;
 using Xunit;
 
@@ -117,6 +120,33 @@ namespace SubtitleDb.Jellyfin.Tests
         public void AJellyfinThatAnswersNoStreamsGivesNoAudioLanguage()
         {
             Assert.Null(PlaybackLookup.Spoken(DispatchProxy.Create<IMediaSourceManager, Streams>(), Guid.NewGuid()));
+        }
+
+        [Fact]
+        public async Task OnlyAnItemJellyfinKnowsIsHeldForThePlayer()
+        {
+            var library = DispatchProxy.Create<ILibraryManager, Items>();
+            var gate = new PlayGate(_ => false, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(1));
+            var lookup = new PlaybackLookup(null!, null!, library, null!, null!, null!, gate, NullLogger<PlaybackLookup>.Instance);
+            var id = Guid.NewGuid();
+
+            await lookup.BeforePlayAsync(id, CancellationToken.None);
+            Assert.True(gate.TryChangeNow(id, () => { }));
+
+            ((Items)(object)library).Item = new Video { Id = id, Path = "/media/home/holiday.mkv" };
+            await lookup.BeforePlayAsync(id, CancellationToken.None);
+            Assert.False(gate.TryChangeNow(id, () => { }));
+        }
+
+        /// <summary>A library whose GetItemById answers <see cref="Item"/>.</summary>
+        public class Items : DispatchProxy
+        {
+            public BaseItem? Item { get; set; }
+
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            {
+                return targetMethod?.Name == "GetItemById" ? Item : null;
+            }
         }
 
         /// <summary>A media source manager whose GetMediaStreams answers <see cref="Answer"/>.</summary>

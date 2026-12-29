@@ -33,6 +33,8 @@ const PIECE = 4;
 /** Seconds kept of a stretch, and how many stretches are: 6 MB at most. */
 const KEEP = 60;
 const STRETCHES = 3;
+/** Seconds before and after what was asked for that `whole` can come with. */
+const AROUND = 60;
 
 /** Decoded sound, which grows at its end: a window that starts in it goes on with it. */
 interface Stretch extends Pcm {
@@ -207,9 +209,10 @@ export class AudioRole {
       // Two windows fetch side by side: the one a viewer waits for is not held up by the other.
       const chunks = await s.chunks(Math.max(0, from - LEAD_IN), t1 + LEAD_OUT, signal, whole);
       if (whole && chunks[0]) {
-        // From its start to its end.
-        t0 = chunks[0].ts;
-        t1 = (chunks[chunks.length - 1] as EncodedChunk).ts + 1;
+        // From its start to its end, unless a time in it is far off.
+        const end = (chunks[chunks.length - 1] as EncodedChunk).ts + 1;
+        t0 = Math.max(chunks[0].ts, Math.min(t0, end) - AROUND);
+        t1 = Math.min(end, Math.max(t0, t1) + AROUND);
         on = this.stretch(t0, whole);
       }
       const more = () => {

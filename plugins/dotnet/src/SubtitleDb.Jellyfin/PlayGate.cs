@@ -22,7 +22,9 @@ namespace SubtitleDb.Jellyfin
         private readonly TimeSpan _grace;
         private readonly TimeSpan _poll;
         private readonly ConcurrentDictionary<Guid, DateTime> _handed = new ConcurrentDictionary<Guid, DateTime>();
-        private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
+        // One a video, or a slow save for one film holds up the start of every other. Kept
+        // once made: a lock let go while somebody waits for it would no longer be one.
+        private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _locks = new ConcurrentDictionary<Guid, SemaphoreSlim>();
         private TaskCompletionSource<bool> _wake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public PlayGate(ISessionManager sessions, ILogger<PlayGate> logger)
@@ -50,20 +52,22 @@ namespace SubtitleDb.Jellyfin
         /// <summary>The player gets the list now. Waits for a change under way, so the list has it.</summary>
         public async Task HandedAsync(Guid id)
         {
-            await _lock.WaitAsync().ConfigureAwait(false);
+            var gate = LockFor(id);
+            await gate.WaitAsync().ConfigureAwait(false);
             try
             {
                 var now = DateTime.UtcNow;
-                foreach (var old in _handed.Where(p => now - p.Value >= _grace).Select(p => p.Key).ToList())
+                foreach (var old in _handed.Where(p => now - p.Value >= _grace).ToList())
                 {
-                    _handed.TryRemove(old, out _);
+                    // With its time: another video's list may have been handed out again meanwhile.
+                    _handed.TryRemove(old);
                 }
 
                 _handed[id] = now;
             }
             finally
             {
-                _lock.Release();
+                gate.Release();
             }
         }
 
@@ -77,10 +81,11 @@ namespace SubtitleDb.Jellyfin
         /// <summary>Runs <paramref name="change"/> once no player holds the video's list.</summary>
         public async Task ChangeAsync(Guid id, Func<Task> change, CancellationToken cancellationToken)
         {
+            var gate = LockFor(id);
             while (true)
             {
                 Task wake;
-                await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
                     if (Free(id))
@@ -93,7 +98,7 @@ namespace SubtitleDb.Jellyfin
                 }
                 finally
                 {
-                    _lock.Release();
+                    gate.Release();
                 }
 
                 await Task.WhenAny(wake, Task.Delay(_poll, cancellationToken)).ConfigureAwait(false);
@@ -101,10 +106,11 @@ namespace SubtitleDb.Jellyfin
             }
         }
 
-        /// <summary>Runs <paramref name="change"/> now and returns true, unless a player holds the list or another change is under way.</summary>
+        /// <summary>Runs <paramref name="change"/> now and returns true, unless a player holds the list or another change to the video is under way.</summary>
         public bool TryChangeNow(Guid id, Action change)
         {
-            if (!_lock.Wait(0))
+            var gate = LockFor(id);
+            if (!gate.Wait(0))
             {
                 return false;
             }
@@ -121,8 +127,13 @@ namespace SubtitleDb.Jellyfin
             }
             finally
             {
-                _lock.Release();
+                gate.Release();
             }
+        }
+
+        private SemaphoreSlim LockFor(Guid id)
+        {
+            return _locks.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
         }
 
         private bool Free(Guid id)
