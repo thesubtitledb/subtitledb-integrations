@@ -5,6 +5,8 @@
 #   release.sh build     every file a release publishes, in release/<tag>/, each
 #                        directory with a SHA256SUMS. Needs node, python3, dotnet and
 #                        `npm run build` done first.
+#   release.sh digest    one SHA-256 over every file in release/ and its path
+#   release.sh check     fails unless that is still $DIGEST, which the build job gave
 #   release.sh plan      which of those tags has no published release yet; writes
 #                        release/new.sha256, every file they publish, for the attestation
 #   release.sh publish   creates those releases: draft, upload, publish
@@ -30,14 +32,33 @@ sums() {
     | xargs -d '\n' sha256sum > SHA256SUMS)
 }
 
-# newest <name>: the newest published <name>-v tag, or nothing if there is none. A
+# newest <name>: the newest published <name>-v<version> tag, or nothing if there is none. A
 # failed lookup fails the build: the Jellyfin manifest would silently drop every
 # earlier version.
 newest() {
   local tags
   tags=$(gh release list --repo "$repo" --limit 1000 --exclude-drafts \
     --json tagName --jq '.[].tagName')
-  printf '%s\n' "$tags" | sed -n "s/^$1-v//p" | sort -V | tail -1 | sed "/./s/^/$1-v/"
+  printf '%s\n' "$tags" | sed -nE "s/^$1-v([0-9]+(\.[0-9]+)+)$/\1/p" | sort -V | tail -1 \
+    | sed "/./s/^/$1-v/"
+}
+
+# earlier <file>: the newest release's Jellyfin manifest, if there is a release. The next one
+# takes its older versions from it, so it has to be the one this workflow built on main.
+earlier() {
+  local last
+  last=$(newest jellyfin)
+  [ -n "$last" ] || return 0
+  gh release download "$last" --repo "$repo" --pattern manifest.json --output "$1" --clobber
+  gh attestation verify "$1" --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml" \
+    --source-ref refs/heads/main --deny-self-hosted-runners > /dev/null \
+    || { echo "$last: manifest.json was not built by ci.yml on main" >&2; exit 1; }
+  node -e '
+    const [file, last] = process.argv.slice(1);
+    const [newest] = JSON.parse(require("node:fs").readFileSync(file, "utf8"))[0].versions;
+    if (`jellyfin-v${newest.version}` !== last) throw new Error(`${last} holds the manifest of ${newest.version}`);
+  ' "$1" "$last"
+  echo "the Jellyfin repository keeps the versions $last lists"
 }
 
 build() {
@@ -53,15 +74,10 @@ build() {
   (cd "$dir" && sha256sum "subtitledb-cdn-$ver.zip" >> SHA256SUMS)
 
   ver=$(sed -nE 's#.*<Version>([^<]+)</Version>.*#\1#p' plugins/dotnet/Directory.Build.props)
-  local history=() last
+  local history=()
   if [ -n "${GITHUB_ACTIONS:-}" ] || command -v gh >/dev/null; then
-    last=$(newest jellyfin)
-    if [ -n "$last" ]; then
-      gh release download "$last" --repo "$repo" --pattern manifest.json \
-        --output "$out/earlier-manifest.json" --clobber
-      history=(--history "$out/earlier-manifest.json")
-      echo "the Jellyfin repository keeps the versions $last lists"
-    fi
+    earlier "$out/earlier-manifest.json"
+    [ ! -f "$out/earlier-manifest.json" ] || history=(--history "$out/earlier-manifest.json")
   fi
   python3 plugins/dotnet/tools/build-plugins.py \
     --repo "https://github.com/$repo/releases/download/jellyfin-v$ver" "${history[@]}"
@@ -98,6 +114,15 @@ build() {
     [ "$(ls "$dir" | wc -l)" -ge 2 ] || { echo "$dir holds nothing to release"; exit 1; }
   done
   (cd "$out" && find . -type f | LC_ALL=C sort)
+}
+
+digest() {
+  (cd "$out" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
+}
+
+check() {
+  [ "$(digest)" = "${DIGEST:?DIGEST is what the build job gave}" ] \
+    || { echo "release/ is not what the build job made"; exit 1; }
 }
 
 # The paths each release is built from, to say when one changed with no new version.
@@ -184,6 +209,7 @@ publish() {
 }
 
 case ${1:-} in
-  build | plan | publish) "$1" ;;
-  *) echo "usage: release.sh build | plan | publish" >&2; exit 2 ;;
+  build | digest | check | plan | publish) "$1" ;;
+  earlier) earlier "${2:?a file}" ;;
+  *) echo "usage: release.sh build | digest | check | plan | publish" >&2; exit 2 ;;
 esac
