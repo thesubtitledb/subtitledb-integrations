@@ -40,6 +40,7 @@ export async function bestFile(
   language: string,
   video: FitVideo,
   files = filesIn,
+  skip = 0,
 ): Promise<Omit<LoadRequest, 'vid'> | null> {
   let got: QueryResult;
   try {
@@ -52,7 +53,7 @@ export async function bestFile(
     fit({ durationS: r.subtitle.duration_s, release: r.release }, video),
   );
   let failed: unknown;
-  for (const r of rows.slice(0, TRIES)) {
+  for (const r of rows.slice(skip, skip + TRIES)) {
     try {
       const cues = await cuesOf(r);
       if (!cues.length) throw new Error('no lines in it');

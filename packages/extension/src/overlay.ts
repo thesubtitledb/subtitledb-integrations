@@ -79,7 +79,7 @@ const CSS = `
 .bar .pair{display:flex;align-items:center;height:30px;padding-inline-start:8px}
 .bar .pair>span{flex:1;overflow:hidden;text-overflow:ellipsis;line-height:1.4;color:rgba(235,235,245,.6)}
 .bar .pair button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border-radius:7px}
-.bar .pair select{all:unset;box-sizing:border-box;max-width:118px;height:24px;margin-inline-end:4px;padding:0 8px;border-radius:7px;
+.bar .pair select{all:unset;box-sizing:border-box;field-sizing:content;flex:none;max-width:118px;height:24px;margin-inline-end:4px;padding:0 8px;border-radius:7px;
   background:rgba(255,255,255,.12);line-height:24px;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .bar .pair select:hover{background:rgba(255,255,255,.2)}
 .bar .pair select:focus-visible{outline:2px solid #0a84ff}
@@ -99,6 +99,19 @@ const CSS = `
 .bar .site svg{width:38px;height:16px;flex:none;fill:initial;stroke:none}
 .bar .row small{margin-inline-start:auto;padding-inline-start:12px;font:inherit;line-height:1.5;color:var(--dim);
   max-width:96px;overflow:hidden;text-overflow:ellipsis}
+.bar .into{position:relative;border-radius:7px}
+.bar .into .x{position:absolute;top:2px;inset-inline-end:3px;width:26px;height:26px;display:flex;align-items:center;
+  justify-content:center;border-radius:6px;color:#ff8a80}
+.bar .into .x[hidden]{display:none}
+.bar .into .x svg{width:13px;height:13px;stroke-width:2.4}
+.bar .menu .into .x:hover{background:rgba(255,69,58,.35);color:#fff}
+.bar .into.on>.row{background:rgba(255,69,58,.16);padding-inline-end:34px}
+.bar .menu .into.on>button.row:not(:disabled):hover{background:rgba(255,69,58,.24)}
+.bar .into.on>.row small{color:#ffb4ae}
+.bar .trans .on select{background:rgba(255,69,58,.28)}
+.bar .trans .on select:hover{background:rgba(255,69,58,.38)}
+.bar .menu .trans button.stop{background:rgba(255,69,58,.16);color:#ff8a80}
+.bar .menu .trans button.stop:hover{background:rgba(255,69,58,.28);color:#fff}
 .bar output{min-width:50px;text-align:center}
 .bar .found,.bar .none{display:flex;flex:none;color:#30d158}
 .bar .none{color:#ff453a}
@@ -222,6 +235,8 @@ export interface OverlayOptions {
     search: SearchActions;
     /** Left out on a site whose player breaks when it is seeked from outside. */
     restyle(next: Partial<Style>): void;
+    /** A second subtitle in this language, or none any more. */
+    second(code: string): void;
     /** Subtitles are wanted in this language from now on. */
     language(code: string): void;
     repeat?: () => void;
@@ -394,6 +409,9 @@ export class Overlay {
   private pointer: { x: number; y: number } | null = null;
   /** The menu's buttons for the second subtitle. */
   private readonly extra: HTMLElement[] = [];
+  /** The language of the second subtitle. */
+  private readonly lang2: HTMLSelectElement;
+  private readonly pairRow: HTMLElement;
   private readonly hide2Btn: HTMLButtonElement;
   /** The label and its menu. */
   private readonly bar = document.createElement('div');
@@ -412,6 +430,9 @@ export class Overlay {
   private readonly either = part();
   private readonly there = document.createElement('p');
   private readonly transBtn: HTMLButtonElement;
+  private readonly transRow = document.createElement('div');
+  /** Ends the translation from the menu's first page. */
+  private readonly endTr: HTMLButtonElement;
   private translation: Translation | null = null;
   private asking = false;
   private missed = '';
@@ -609,6 +630,8 @@ export class Overlay {
       row(t('bar.swap'), 'swap', () => a.swap(), true),
       this.hide2Btn,
     );
+    this.lang2 = choice(t('dual.add'), [], (code) => a.second(code));
+    this.pairRow = pair(t('dual.add'), this.lang2);
     if (a.repeat) this.extra.push(row(t('bar.repeat'), 'repeat', a.repeat, true));
     this.syncBtn = row(t('sync.auto'), 'sync', () => a.sync());
     this.subs.append(
@@ -624,6 +647,7 @@ export class Overlay {
         btn(t('bar.smaller'), letter('−'), () => a.size(-0.4)),
         btn(t('bar.bigger'), letter('+'), () => a.size(0.4)),
       ),
+      this.pairRow,
       ...this.extra,
       this.hideBtn,
       row(t('bar.remove'), 'remove', () => a.remove()),
@@ -648,6 +672,7 @@ export class Overlay {
     this.toLang = choice(t('tr.to'), [], (code) => (code ? a.translate(code) : a.original()));
     this.stopTr = row(t('ai.stop'), 'none', () => a.original(), true);
     this.stopTr.hidden = true;
+    this.stopTr.classList.add('stop');
     this.choose.append(pair(t('tr.to'), this.toLang), this.stopTr);
     const said = (use: boolean) => () => {
       this.turnTo();
@@ -684,6 +709,11 @@ export class Overlay {
       true,
     );
     this.transBtn.append(this.into);
+    this.endTr = btn(`${t('tr.title')}: ${t('ai.stop')}`, icon(ICON.none), () => a.original());
+    this.endTr.className = 'x';
+    this.endTr.hidden = true;
+    this.transRow.className = 'into';
+    this.transRow.append(this.transBtn, this.endTr);
 
     this.search = new SearchBox(
       a.search,
@@ -701,7 +731,7 @@ export class Overlay {
       find,
       this.identifyBtn,
       this.writeBtn,
-      this.transBtn,
+      this.transRow,
       row(t('style.open'), 'look', () => this.turnTo('look'), true),
     );
     this.closeAllBtn = row(t('bar.closeAll'), 'remove', () => a.closeAll());
@@ -857,6 +887,9 @@ export class Overlay {
     }
     this.toLang.value = n.to ?? '';
     this.stopTr.hidden = !n.to;
+    this.endTr.hidden = !n.to;
+    this.transRow.classList.toggle('on', Boolean(n.to));
+    this.toLang.parentElement?.classList.toggle('on', Boolean(n.to));
     this.into.textContent = n.to ? languageLabel(n.to) : '';
     const q = n.question;
     this.choose.hidden = Boolean(q);
@@ -886,6 +919,27 @@ export class Overlay {
     this.can = can;
     this.live = live;
     this.syncBar();
+  }
+
+  /**
+   * Which language is second, or is looked for: '' for none, null where there can be none. Of a
+   * file from disk nobody said which it is in: 'file'.
+   */
+  setPair(first: string, second: string | null): void {
+    this.pairRow.hidden = second === null;
+    const extra = second && second !== 'file' && !COMMON.includes(second) ? [second] : [];
+    const codes = [...extra, ...COMMON].filter((c) => c === second || !sameLanguage(c, first));
+    const all: [string, string][] = [
+      ['', t('dual.none')],
+      ...(second === 'file' ? ([['file', t('now.fromFile')]] as [string, string][]) : []),
+      ...codes.map((c): [string, string] => [c, languageLabel(c)]),
+    ];
+    const key = all.map(([c]) => c).join();
+    if (this.lang2.dataset.of !== key) {
+      this.lang2.dataset.of = key;
+      this.lang2.replaceChildren(...options(all));
+    }
+    if (this.lang2.value !== (second ?? '')) this.lang2.value = second ?? '';
   }
 
   /** The second subtitle, already on the first one's clock; none when empty. */
@@ -1008,7 +1062,7 @@ export class Overlay {
       b.disabled = b === pressed;
     }
     const n = this.translation;
-    this.transBtn.hidden = !n?.can;
+    this.transRow.hidden = !n?.can;
     this.transBtn.disabled = this.transBtn === pressed;
     // What runs is about to write some.
     this.closeAllBtn.hidden = !some && !runs;

@@ -408,6 +408,7 @@ let suggestions: Suggestion[] = [];
 let active = -1;
 
 function onType(): void {
+  typed = true;
   const q = input('q').value.trim();
   const go = $<HTMLButtonElement>('go');
   if (go.disabled) {
@@ -594,7 +595,8 @@ async function search(): Promise<void> {
     $('list').replaceChildren();
     const e = err as SubtitleDbError;
     if (e?.code === 'not_found') {
-      setState(t('res.noTitle'));
+      // With a subtitle on, that the page's own name finds nothing is no news.
+      setState(loaded && !typed ? null : t('res.noTitle'));
     } else {
       console.warn('SubtitleDB:', err);
       setState(t('res.down'), true);
@@ -1120,13 +1122,16 @@ function renderAi(s: AiStatus): void {
   // Of a broadcast no file is known.
   $('findBtn').hidden = Boolean(v?.live);
   const text = running ? '' : aiText(mine) || (v?.aiBlocked ? t(v.aiBlocked) : '');
-  $('aiText').hidden = !text;
+  // What it is translated into stands right above.
+  $('aiText').hidden = !text || (mine.phase === 'translated' && !$('tr').hidden);
   $('aiText').textContent = text;
   $('aiText').classList.toggle('bad', mine.phase === 'error');
   $('aiText').classList.toggle('found', /^(identified|translated)$/.test(mine.phase));
   $('aiText').classList.toggle('none', mine.phase === 'unknown');
 }
 
+/** The viewer searched, not the popup by itself. */
+let typed = false;
 let trOpen = false;
 /** What it was translated into when last looked at. */
 let trInto: string | null = null;
@@ -1149,6 +1154,7 @@ function renderTr(s: AiStatus): void {
     fillTr(n, to);
   }
   $('trStop').hidden = !to;
+  $('trPick').classList.toggle('on', Boolean(to));
   // One Stop is enough.
   $('aiStop').hidden = on && trOpen;
   $('tr').hidden = !n?.can || (!trOpen && !q);
@@ -1559,6 +1565,7 @@ async function loadFile(f: File, into: typeof slot): Promise<void> {
 function wireStatic(): void {
   $('search').addEventListener('submit', (e) => {
     e.preventDefault();
+    typed = true;
     void search();
   });
   input('q').addEventListener('input', onType);
@@ -1567,6 +1574,8 @@ function wireStatic(): void {
   input('q').addEventListener('focus', () => input('q').select());
   // Chosen in the menu on the video.
   chrome.storage.onChanged.addListener((changes, area) => {
+    // The second language may be chosen on the video.
+    if (area === 'sync' && changes[KEY_DUAL]) dual = readDual(changes[KEY_DUAL].newValue);
     const now = changes[KEY_LANG]?.newValue;
     if (area !== 'sync' || typeof now !== 'string' || now === lang) return;
     lang = now;

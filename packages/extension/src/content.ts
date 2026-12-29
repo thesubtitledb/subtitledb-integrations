@@ -127,6 +127,8 @@ const BAR_PEEK_MS = 4000;
 /** An ad or a clip says so at once, but a player may begin with the length of what it has. */
 const SHORT_MS = 2500;
 
+/** Files tried for the second subtitle before the best timed of them is kept. */
+const SECONDS_TRIED = 3;
 /** Seconds a subtitle is looked for before it is translated without. */
 const LOOK_UP_S = 10;
 
@@ -194,6 +196,8 @@ function create(): ContentApi {
   let cues: Cue[] = [];
   /** The second subtitle as its file has it, to time again when the first one changes. */
   let second: SecondRequest | null = null;
+  /** One in this language is looked for. */
+  let seeking: { to: string } | null = null;
   let timed: Cue[] = [];
   let setup: Setup | null = null;
   /** The popup was opened on this video, whatever its length. */
@@ -379,6 +383,9 @@ function create(): ContentApi {
       if (overlay?.video !== video || page !== pageNow() || other) return null;
       await globalThis.__tsdb?.load({ ...got, vid: idOf(video) });
       overlay?.tell(name);
+      // The language last shown second comes along.
+      if (dual.lang && dual.lang !== got.language && !loaded?.second)
+        void findSecond(dual.lang, false);
       return null;
     },
   });
@@ -396,6 +403,7 @@ function create(): ContentApi {
     if (!overlay) return;
     overlay.setBar(barOn(overlay.video));
     overlay.setTranslation(translation());
+    pairs();
     overlay.setStatus(status(), !unreadable(overlay.video), isLive(overlay.video));
   };
 
@@ -583,6 +591,7 @@ function create(): ContentApi {
         remove: clear,
         swap,
         hideSecond: () => hideSecond(!loaded?.second?.hidden),
+        second: (code) => void (code === 'file' || findSecond(code)),
         identify: go((s) => globalThis.__tsdbAi?.find({ ...s, spoken: '' }), starts(true)),
         transcribe: go((s) => globalThis.__tsdbAi?.start(s), starts(false)),
         sync: go(
@@ -649,6 +658,7 @@ function create(): ContentApi {
     raw = { cues: [], language: '' };
     loaded = null;
     second = null;
+    seeking = null;
     cues = [];
     timed = [];
   };
@@ -756,9 +766,18 @@ function create(): ContentApi {
     return state();
   };
 
+  const pairs = () => {
+    const on = loaded?.second;
+    overlay?.setPair(
+      loaded?.language ?? '',
+      loaded ? (seeking?.to ?? (on ? on.language || 'file' : '')) : null,
+    );
+  };
+
   const syncSecond = () => {
     const s = loaded?.second;
     overlay?.setSecond(s ? timed : [], s?.offsetMs ?? 0, s?.hidden ?? false);
+    pairs();
     return state();
   };
 
@@ -787,6 +806,58 @@ function create(): ContentApi {
       timed: sure,
     };
     return syncSecond();
+  };
+
+  /**
+   * The second subtitle by its language: of the files that fit best, the first whose lines begin
+   * with those on screen. The next film has its own in that language too.
+   */
+  const findSecond = async (to: string, asked = true) => {
+    const video = overlay?.video;
+    const on = loaded;
+    if (!video || !on) return;
+    if (asked) {
+      dual = { ...dual, lang: to };
+      void chrome.storage.sync.set({ [KEY_DUAL]: dual }).catch(() => {});
+    }
+    if (!to) {
+      if (seeking) overlay?.asks(false);
+      seeking = null;
+      globalThis.__tsdb?.clearSecond();
+      return refresh();
+    }
+    const mine = { to };
+    seeking = mine;
+    if (asked) overlay?.asks(true);
+    refresh();
+    const still = () => seeking === mine && loaded === on;
+    let none = '';
+    try {
+      const hint = on.hint ?? pageHint(document, video, location.hostname).hint;
+      if (!hint.title && !hint.imdbId && !hint.seriesImdbId) none = t('dual.needTitle');
+      else {
+        const like = { ...fitOf(video), ...(on.id ? { file: on.label } : {}) };
+        let best: { sure: number; got: Omit<LoadRequest, 'vid'> } | null = null;
+        for (let skip = 0; skip < SECONDS_TRIED; skip++) {
+          const got = await ask('tsdb-subtitle', { hint, language: to, video: like, skip });
+          if (!still()) return;
+          if (!got) break;
+          const { sure } = await besideFirst(got.cues);
+          if (!best || sure > best.sure) best = { sure, got };
+          if (sure >= LIMITS.enough) break;
+        }
+        if (!still()) return;
+        if (best) await loadSecond({ ...best.got, vid: on.vid });
+        else none = t('res.noneLang', languageLabel(to));
+      }
+    } catch (err) {
+      console.warn('SubtitleDB: no second subtitle', err);
+      none = t('res.loadFail');
+    }
+    if (!still()) return;
+    seeking = null;
+    if (asked) overlay?.asks(false, none);
+    refresh();
   };
 
   const hideSecond = (hidden: boolean) => {

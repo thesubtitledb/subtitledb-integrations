@@ -1204,19 +1204,19 @@ input[type="range"]::-moz-range-thumb {
 /* ---- footer */
 .foot {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 16px 14px;
-  border-top: 0.5px solid var(--sep);
+  justify-content: center;
+  padding: 2px 16px 14px;
+}
+.foot[hidden] {
+  display: none;
 }
 .file {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--tint);
+  position: relative;
   cursor: pointer;
-  font-weight: 500;
+}
+.file:focus-within {
+  outline: 2px solid var(--tint);
+  outline-offset: 2px;
 }
 .file input {
   position: absolute;
@@ -1258,8 +1258,12 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* ---- AI translation */
-#trBtn {
+/* The last of an odd number has the row to itself. */
+.tools > :nth-last-child(1 of :not([hidden])):nth-child(odd of :not([hidden])) {
   grid-column: 1 / -1;
+}
+.tools > [hidden] {
+  display: none;
 }
 .tr {
   padding: 10px 12px;
@@ -1277,6 +1281,22 @@ input[type="range"]::-moz-range-thumb {
 }
 #trStop[hidden] {
   display: none;
+}
+#trStop,
+.tr-h.on select {
+  background-color: color-mix(in srgb, var(--red) 16%, transparent);
+  color: color-mix(in srgb, var(--red) 55%, var(--ink));
+}
+#trStop:hover {
+  background-color: color-mix(in srgb, var(--red) 28%, transparent);
+}
+.tr-h.on select {
+  border-radius: 999px;
+  padding-inline: 10px 22px;
+  background-position: right 7px center;
+}
+[dir="rtl"] .tr-h.on select {
+  background-position: left 7px center;
 }
 #trStop svg {
   width: 12px;

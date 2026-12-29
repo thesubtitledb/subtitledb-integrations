@@ -208,7 +208,8 @@ export interface Asks {
   'tsdb-poster': { ask: { path: string }; got: string };
   /** The file that fits best, or null when there is none in this language. */
   'tsdb-subtitle': {
-    ask: { hint: MediaHint; language: string; video: FitVideo };
+    /** `skip`: so many of the best were not it. */
+    ask: { hint: MediaHint; language: string; video: FitVideo; skip?: number };
     got: Omit<LoadRequest, 'vid'> | null;
   };
 }

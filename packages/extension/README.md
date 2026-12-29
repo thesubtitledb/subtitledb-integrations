@@ -48,7 +48,7 @@ that matches, trying three at most. The language is remembered: the next film ge
 second subtitle as soon as the first is picked. The second one has its own sync, hide and
 remove, and its own position (below or above the first, or at the top of the video), size
 and colour on the style page. It can be blurred until the mouse points at it or the video
-is paused. The menu on the video swaps the two, hides the second one, and goes back to the
+is paused. The menu on the video has the same choice of a second language. It swaps the two, hides the second one, and goes back to the
 start of the line being said, or of the one before when pressed again. A
 protected player may stop when it is seeked from outside, so that last button is left out there. AI subtitles
 cannot be paired: starting them takes both off.

@@ -41,7 +41,8 @@ const does: Does = {
   'tsdb-titles': ({ q }) => suggest(q),
   'tsdb-seasons': ({ imdb }) => seasons(imdb),
   'tsdb-poster': async ({ path }) => picture(path),
-  'tsdb-subtitle': ({ hint, language, video }) => bestFile(hint, language, video),
+  'tsdb-subtitle': ({ hint, language, video, skip }) =>
+    bestFile(hint, language, video, undefined, skip),
 };
 
 chrome.runtime.onMessage.addListener((m, from, answer: (got: { ok: unknown } | null) => void) => {

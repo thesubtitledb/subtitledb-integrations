@@ -227,5 +227,14 @@ test.describe('AI translation', () => {
     await expect.poll(async () => (await now())?.to).toBe(null);
     await expect(popup.locator('#trTo')).toHaveValue('');
     await expect(popup.locator('#trStop')).toBeHidden();
+    // From the menu's first page it is one press.
+    await barChoose(page, 'Translate to', 'es');
+    await expect.poll(() => said(page), { timeout: 30_000 }).toContain('Spanish subtitles found');
+    await barButton(page, 'Translate anyway');
+    await expect.poll(async () => (await now())?.phase, { timeout: 90_000 }).toBe('translated');
+    await over(page);
+    await barButton(page, 'AI translation: Stop');
+    await expect.poll(async () => (await now())?.to).toBe(null);
+    expect(await barButtons(page)).not.toContain('AI translation: Stop');
   });
 });

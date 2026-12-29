@@ -1,6 +1,16 @@
 import type { Page } from '@playwright/test';
 import type { Loaded } from '../src/shared.js';
-import { barButton, expect, openPopup, type Popup, showing, test } from './fixtures.js';
+import {
+  barButton,
+  barButtons,
+  barChoose,
+  expect,
+  named,
+  openPopup,
+  type Popup,
+  showing,
+  test,
+} from './fixtures.js';
 
 /** Two subtitles at once: from files for what is drawn, from the live API for what is found. */
 
@@ -231,4 +241,37 @@ test('a language picked once is found, timed and brought back by itself', async 
   await expect(again.locator('#lang')).toHaveValue('en');
   await again.locator('#list .res').first().click({ timeout: 20_000 });
   await expect(again.locator('#meta2')).toContainText('Spanish', { timeout: 20_000 });
+});
+
+test('the second language is chosen on the video as well', async ({ open }) => {
+  const { page, popup } = await open('/plain.html');
+  const rows = popup.locator('#list .res');
+  await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+  await rows.first().click();
+  await expect(popup.locator('#add2')).toBeVisible();
+  await page.bringToFront();
+  await page.mouse.move(400, 300);
+  await expect.poll(() => barButtons(page)).toContain('AI translation');
+  await barChoose(page, 'Second language', 'es');
+  // The popup, which was open, has it as well.
+  await expect(popup.locator('#meta2')).toContainText('Spanish', { timeout: 30_000 });
+  await expect(popup.locator('#meta2')).not.toContainText('Check timing');
+  await expect.poll(() => barButtons(page)).toContain('Hide the second subtitle');
+  await barChoose(page, 'Second language', '');
+  await expect(popup.locator('#add2')).toBeVisible({ timeout: 10_000 });
+  await expect(popup.locator('#lang2')).toHaveValue('');
+  expect(await barButtons(page)).not.toContain('Hide the second subtitle');
+
+  // The next film that is picked on the video has its own.
+  await barChoose(page, 'Second language', 'es');
+  await expect(popup.locator('#meta2')).toContainText('Spanish', { timeout: 30_000 });
+  await barButton(page, 'Remove subtitles');
+  await expect.poll(() => barButtons(page)).not.toContain('Remove subtitles');
+  await barButton(page, 'Search');
+  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await page.keyboard.type('sintel 2010', { delay: 20 });
+  await page.waitForTimeout(400);
+  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await page.keyboard.press('Enter');
+  await expect(popup.locator('#meta2')).toContainText('Spanish', { timeout: 30_000 });
 });
