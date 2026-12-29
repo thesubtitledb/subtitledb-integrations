@@ -71,6 +71,7 @@ import {
   type Style,
   secondColor,
   TEXT_COLORS,
+  type Translation,
   within,
 } from './shared.js';
 import { clock, labelFor, mb } from './steps.js';
@@ -346,7 +347,9 @@ function fillLanguages(counts: Record<string, number> | null): void {
     (codes.includes(now) || !now ? codes : [now, ...codes]).map((c) =>
       el('option', {
         value: c,
-        textContent: counts ? `${languageLabel(c)} (${num(counts[c] ?? 0)})` : languageLabel(c),
+        // The one that is chosen stands in the search field, where there is little room.
+        textContent:
+          counts && c !== now ? `${languageLabel(c)} (${num(counts[c] ?? 0)})` : languageLabel(c),
         selected: c === now,
       }),
     );
@@ -1124,6 +1127,8 @@ function renderAi(s: AiStatus): void {
 }
 
 let trOpen = false;
+/** What it was translated into when last looked at. */
+let trInto: string | null = null;
 
 /** AI translation of what is on the video: the button, and what it asks. */
 function renderTr(s: AiStatus): void {
@@ -1133,10 +1138,19 @@ function renderTr(s: AiStatus): void {
   btn.hidden = !n?.can;
   btn.disabled = on;
   btn.classList.toggle('busy', on);
-  $('trName').textContent = t(n?.to && !on ? 'tr.original' : 'tr.title');
   const q = n?.question ?? null;
-  if (!n?.can || n.to || on) trOpen = false;
-  $('tr').hidden = !trOpen && !q;
+  const to = n?.to ?? (on ? s.to : null);
+  // What is translated has its Stop in sight.
+  if (n) {
+    if (to && !trInto) trOpen = true;
+    if (!n.can) trOpen = false;
+    trInto = to;
+    fillTr(n, to);
+  }
+  $('trStop').hidden = !to;
+  // One Stop is enough.
+  $('aiStop').hidden = on && trOpen;
+  $('tr').hidden = !n?.can || (!trOpen && !q);
   btn.setAttribute('aria-expanded', String(!$('tr').hidden));
   $('trPick').hidden = Boolean(q);
   $('trAsk').hidden = !q;
@@ -1150,14 +1164,23 @@ function renderTr(s: AiStatus): void {
 function openTr(): void {
   const n = near?.translation;
   if (!n) return;
-  if (n.to) return void onVideo(() => globalThis.__tsdb?.original());
   trOpen = !trOpen;
-  const codes = [...new Set([n.next, ...COMMON])].filter((c) => !sameLanguage(c, n.from));
-  const select = $<HTMLSelectElement>('trTo');
-  select.replaceChildren(
-    ...codes.map((c) => new Option(languageLabel(c), c, c === n.next, c === n.next)),
-  );
   renderTr(currentAi);
+}
+
+/** The languages there are, drawn anew only when they are others: the list may be open. */
+function fillTr(n: Translation, to: string | null): void {
+  const select = $<HTMLSelectElement>('trTo');
+  const codes = [...new Set([n.next, ...COMMON])].filter((c) => !sameLanguage(c, n.from));
+  codes.sort((x, y) => COMMON.indexOf(x) - COMMON.indexOf(y));
+  if (select.dataset.codes !== codes.join()) {
+    select.dataset.codes = codes.join();
+    select.replaceChildren(
+      new Option(t('dual.none'), ''),
+      ...codes.map((c) => new Option(languageLabel(c), c)),
+    );
+  }
+  if (document.activeElement !== select) select.value = to ?? '';
 }
 
 /** Something of the content script that shows in what it says next. */
@@ -1304,19 +1327,28 @@ function pollAi(named = false): void {
   }, 300);
 }
 
-/** What is started on the video shows here as well. */
+/** What is started, stopped or picked on the video shows here as well. */
 function watchBar(): void {
+  let was = '';
+  const look = () => {
+    const t = globalThis.__tsdb;
+    return t && { s: t.status(), on: JSON.stringify([t.scan().loaded, t.near()?.translation]) };
+  };
   setInterval(async () => {
     if (aiTimer || !target) return;
-    const [res] = await run([target.frameId], () => globalThis.__tsdb?.status(), []).catch(
-      () => [],
-    );
-    const s = res?.result;
-    if (aiTimer || !s || !/^(loading|listening|live|hearing|syncing|translating)$/.test(s.phase))
-      return;
-    renderAi(s);
-    pollAi();
-  }, 1500);
+    const [res] = await run([target.frameId], look, []).catch(() => []);
+    if (aiTimer || !res?.result) return;
+    const { s, on } = res.result;
+    const other = was !== '' && was !== on;
+    was = on;
+    if (/^(loading|listening|live|hearing|syncing|translating)$/.test(s.phase)) {
+      renderAi(s);
+      pollAi();
+    } else if (other) {
+      if (currentAi.phase === 'translated') renderAi(s);
+      await onScreen();
+    }
+  }, 1000);
 }
 
 /** The film is known, and its subtitle is on the video already. */
@@ -1692,8 +1724,13 @@ function wireStatic(): void {
   );
   $('aiStart').onclick = () => void runAi(false);
   $('trBtn').onclick = openTr;
-  $('trGo').onclick = () => {
-    const to = $<HTMLSelectElement>('trTo').value;
+  const native = () => void onVideo(() => globalThis.__tsdb?.original());
+  $('trStop').onclick = native;
+  $<HTMLSelectElement>('trTo').onchange = (e) => {
+    const select = e.target as HTMLSelectElement;
+    const to = select.value;
+    select.blur();
+    if (!to) return native();
     const none = { loaded: 0, total: 0, ready: false, done: 0, count: 0 };
     renderAi({ phase: 'translating', to, search: true, ...none });
     void onVideo((code: string) => void globalThis.__tsdb?.translate(code), to);

@@ -91,9 +91,13 @@ const CSS = `
 .bar .look .pair button{width:24px;font-size:15px}
 .bar .look output{min-width:42px}
 .bar .look .pair>span{color:inherit}
-.bar .pair.lang{gap:9px}
-.bar .pair.lang>span{color:inherit}
-.bar .pair.lang select{max-width:104px}
+.bar .site{all:unset;display:flex;align-items:center;gap:9px;padding:5px 8px;border-radius:7px;
+  color:var(--dim);font-size:12px;cursor:pointer}
+.bar .site:hover{color:#fff;background:rgba(255,255,255,.12)}
+.bar .site:focus-visible{outline:2px solid #0a84ff;outline-offset:-2px}
+.bar .site svg{width:15px;height:15px;flex:none;stroke:none}
+.bar .row small{margin-inline-start:auto;padding-inline-start:12px;font:inherit;color:var(--dim);
+  max-width:96px;overflow:hidden;text-overflow:ellipsis}
 .bar output{min-width:50px;text-align:center}
 .bar .found,.bar .none{display:flex;flex:none;color:#30d158}
 .bar .none{color:#ff453a}
@@ -122,6 +126,8 @@ const MENU_LEAVE_MS = 300;
 const ROLL_CHARS = 38;
 /** A page of the menu may be so short that the pointer is no longer over it. */
 const PAGE_LEAVE_MS = 5000;
+/** So long it can be read how something goes, with the mouse on it and still. */
+const READ_MS = 8000;
 /** From the player's edge to the label, in px, and the label's own height. */
 const EDGE = 8;
 const LABEL = 24;
@@ -247,6 +253,7 @@ type IconName =
 /** Icon paths; built with createElementNS, as pages with Trusted Types refuse innerHTML. */
 const ICON: Record<IconName, string[]> = {
   found: ['M4 10.5 8.2 15 16 5.5'],
+  repeat: ['M4 10a6 6 0 1 0 2-4.5L4 7.3', 'M4 3.5v3.8h3.8'],
   none: ['M5 5l10 10M15 5 5 15'],
   lang: [
     'M10 17.2a7.2 7.2 0 1 0 0-14.4 7.2 7.2 0 0 0 0 14.4Z',
@@ -261,7 +268,6 @@ const ICON: Record<IconName, string[]> = {
     'M6.3 11h.01M7 7.3h.01M10.3 5.9h.01M13.6 7.6h.01',
   ],
   swap: ['M6.5 16V4M3 7.5 6.5 4 10 7.5', 'M13.5 4v12M10 12.5l3.5 3.5 3.5-3.5'],
-  repeat: ['M4 10a6 6 0 1 0 2-4.5L4 7.3', 'M4 3.5v3.8h3.8'],
   earlier: ['M8 5 3 10l5 5M3 10h11'],
   later: ['M12 5l5 5-5 5M17 10H6'],
   hide: ['M2 10s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6Z', 'M12.5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z'],
@@ -303,6 +309,36 @@ function part(): HTMLDivElement {
   const el = document.createElement('div');
   el.className = 'part';
   return el;
+}
+
+/** Our mark and our address, at the end of the menu. */
+function site(): HTMLAnchorElement {
+  const a = document.createElement('a');
+  a.className = 'site';
+  a.href = 'https://thesubtitledb.org';
+  a.target = '_blank';
+  a.rel = 'noopener';
+  const make = (tag: string, at: Record<string, string>, ...kids: Element[]) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(at)) e.setAttribute(k, v);
+    e.append(...kids);
+    return e;
+  };
+  const stops = [
+    ['0', '#34b2ab'],
+    ['.5', '#208ba6'],
+    ['1', '#126a91'],
+  ].map(([offset = '', color = '']) => make('stop', { offset, 'stop-color': color }));
+  const face = make('linearGradient', { id: 'mark', x1: '0', y1: '0', x2: '1', y2: '1' }, ...stops);
+  const mark = make(
+    'svg',
+    { viewBox: '0 0 128 128', 'aria-hidden': 'true' },
+    face,
+    make('rect', { width: '128', height: '128', rx: '30', fill: 'url(#mark)' }),
+    make('rect', { x: '28', y: '78', width: '72', height: '15', rx: '7.5', fill: '#fff' }),
+  );
+  a.append(mark, 'thesubtitledb.org');
+  return a;
 }
 
 /** Text that is not there takes no room. */
@@ -381,12 +417,15 @@ export class Overlay {
   private readonly bar = document.createElement('div');
   private readonly chip = document.createElement('button');
   private readonly spin = document.createElement('span');
-  private readonly lang: HTMLSelectElement;
+  private readonly lang = document.createElement('small');
   private readonly look: Look;
   private readonly lookEl = part();
   /** Into which language, and what there is in it already. */
   private readonly trans = part();
   private readonly toLang: HTMLSelectElement;
+  private readonly stopTr: HTMLButtonElement;
+  /** The language of the translation, beside its name in the menu. */
+  private readonly into = document.createElement('small');
   private readonly choose = part();
   private readonly either = part();
   private readonly there = document.createElement('p');
@@ -609,11 +648,6 @@ export class Overlay {
       line(),
     );
 
-    this.lang = choice(t('res.lang'), [], (code) => a.language(code));
-    this.setLanguage(o.wanted);
-    const language = pair(t('settings.language'), this.lang);
-    language.classList.add('lang');
-    language.prepend(icon(ICON.lang));
     const sign = (label: string, text: string, fn: () => void) => {
       const s = document.createElement('span');
       s.textContent = text;
@@ -629,19 +663,10 @@ export class Overlay {
     );
     this.lookEl.classList.add('look');
 
-    this.toLang = choice(t('tr.to'), [], (code) => a.translator(code));
-    this.choose.append(
-      pair(t('tr.to'), this.toLang),
-      row(
-        t('tr.go'),
-        'trans',
-        () => {
-          this.turnTo();
-          a.translate(this.toLang.value);
-        },
-        true,
-      ),
-    );
+    this.toLang = choice(t('tr.to'), [], (code) => (code ? a.translate(code) : a.original()));
+    this.stopTr = row(t('ai.stop'), 'none', () => a.original(), true);
+    this.stopTr.hidden = true;
+    this.choose.append(pair(t('tr.to'), this.toLang), this.stopTr);
     const said = (use: boolean) => () => {
       this.turnTo();
       a.answer(use);
@@ -669,20 +694,29 @@ export class Overlay {
       t('tr.title'),
       'trans',
       () => {
-        if (this.translation?.to) return a.original();
         this.turnTo('trans');
-        a.translator(this.toLang.value);
+        const n = this.translation;
+        // What is likely to be picked is there by then.
+        if (n && !n.to) a.translator(n.next);
       },
       true,
     );
+    this.transBtn.append(this.into);
 
-    this.search = new SearchBox(a.search, icon(ICON.back), () => this.peek(BAR_IDLE_MS));
+    this.search = new SearchBox(
+      a.search,
+      { back: icon(ICON.back), language: icon(ICON.lang) },
+      () => this.peek(BAR_IDLE_MS),
+      (code) => a.language(code),
+    );
+    const find = row(t('search.go'), 'search', () => this.search.start());
+    find.append(this.lang);
+    this.setLanguage(o.wanted);
     if (isRtl()) this.search.el.dir = 'rtl';
     this.identifyBtn = row(t('find.sound'), 'sound', () => a.identify());
     this.writeBtn = row(t('ai.title'), 'write', () => a.transcribe());
     this.ask.append(
-      row(t('search.go'), 'search', () => this.search.start()),
-      language,
+      find,
       this.identifyBtn,
       this.writeBtn,
       this.transBtn,
@@ -698,6 +732,8 @@ export class Overlay {
       line(),
       this.closeAllBtn,
       row(t('bar.close'), 'close', () => a.close()),
+      line(),
+      site(),
     );
     menu.hidden = true;
     this.opened = a.open;
@@ -759,23 +795,24 @@ export class Overlay {
     this.barUntil = Math.max(this.barUntil, performance.now() + ms);
   }
 
-  /** Says which title a subtitle is for. */
+  /** The language that is looked for in. It is chosen in the search, and named beside that. */
   setLanguage(code: string): void {
-    const codes = COMMON.includes(code) ? COMMON : [code, ...COMMON];
-    this.lang.replaceChildren(...options(codes.map((c) => [c, languageLabel(c)])));
-    this.lang.value = code;
+    this.lang.textContent = languageLabel(code);
+    this.search.setLanguage(code);
   }
 
   /** Something is looked up, or what came of it: `null` once it is over. */
   asks(on: boolean, none = ''): void {
     this.asking = on;
     this.missed = none;
+    if (this.search.open) this.search.asks(on, none);
     this.told = '';
     this.newsUntil = none ? performance.now() + SAY_MS : 0;
     this.peek(SAY_MS);
     this.syncBar();
   }
 
+  /** Says which title a subtitle is for. */
   tell(name: string): void {
     this.told = name;
     this.asking = false;
@@ -808,6 +845,7 @@ export class Overlay {
   }
 
   private turnedAt = Number.NEGATIVE_INFINITY;
+  private movedAt = Number.NEGATIVE_INFINITY;
   private readonly roll = new Roll();
 
   /** A page of the menu, or its first. */
@@ -815,6 +853,8 @@ export class Overlay {
     if (page) this.menu.dataset.page = page;
     else delete this.menu.dataset.page;
     this.menu.scrollTop = 0;
+    // It goes back to the first page as it closes too, and that is nothing to see.
+    if (!this.menuOpen) return;
     this.turnedAt = performance.now();
     this.peek(PAGE_LEAVE_MS);
   }
@@ -826,9 +866,16 @@ export class Overlay {
     if (!was || was.from !== n.from || was.next !== n.next) {
       const codes = [...new Set([n.next, ...COMMON])].filter((c) => !sameLanguage(c, n.from));
       codes.sort((x, y) => COMMON.indexOf(x) - COMMON.indexOf(y));
-      this.toLang.replaceChildren(...options(codes.map((c) => [c, languageLabel(c)])));
-      this.toLang.value = n.next;
+      this.toLang.replaceChildren(
+        ...options([
+          ['', t('dual.none')],
+          ...codes.map((c): [string, string] => [c, languageLabel(c)]),
+        ]),
+      );
     }
+    this.toLang.value = n.to ?? '';
+    this.stopTr.hidden = !n.to;
+    this.into.textContent = n.to ? languageLabel(n.to) : '';
     const q = n.question;
     this.choose.hidden = Boolean(q);
     this.either.hidden = !q;
@@ -928,6 +975,7 @@ export class Overlay {
 
   private readonly moved = (e: PointerEvent) => {
     this.pointer = { x: e.clientX, y: e.clientY };
+    this.movedAt = performance.now();
     if (!this.player) return;
     // As it is now: a player may grow around a video that stays as it is.
     const r = playerRect(this.video, this.video.getBoundingClientRect());
@@ -980,15 +1028,6 @@ export class Overlay {
     const n = this.translation;
     this.transBtn.hidden = !n?.can;
     this.transBtn.disabled = this.transBtn === pressed;
-    const shows = Boolean(n?.to) && this.transBtn !== pressed;
-    const name = t(shows ? 'tr.original' : 'tr.title');
-    const face = this.transBtn.querySelector('span:not(.spin)');
-    if (face && face.textContent !== name) {
-      face.textContent = name;
-      this.transBtn.title = name;
-      this.transBtn.setAttribute('aria-label', name);
-      this.transBtn.querySelector('svg')?.replaceWith(icon(shows ? ICON.repeat : ICON.trans));
-    }
     // What runs is about to write some.
     this.closeAllBtn.hidden = !some && !runs;
     const far = progressOf(s);
@@ -1109,10 +1148,12 @@ export class Overlay {
       (!fs || contains(fs, this.video));
     // A button reached with the keyboard keeps the bar up while it has focus; one that was
     // clicked has it too, and does not.
-    // The same while something runs and somebody points at it, to read how it goes.
+    // The same while something runs and somebody points at it, to read how it goes. A mouse that
+    // was only left there is not in the way of the film for long.
     const read =
       this.menuOpen &&
-      (Boolean(this.menu.dataset.page) || !this.run.hidden) &&
+      (Boolean(this.menu.dataset.page) ||
+        (!this.run.hidden && performance.now() - this.movedAt < READ_MS)) &&
       this.bar.matches(':hover');
     const up =
       this.useful &&

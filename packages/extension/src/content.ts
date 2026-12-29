@@ -428,7 +428,7 @@ function create(): ContentApi {
     return {
       can: raw.cues.length > 0 || Boolean(runs && !runs.find && runs.phase !== 'syncing'),
       from,
-      to: translated && !translated.state.error ? translated.state.to : null,
+      to: sought?.to ?? (translated && !translated.state.error ? translated.state.to : null),
       next: targetFrom(from, wanted),
       question: question && { to: question.to, title: question.got.label },
     };

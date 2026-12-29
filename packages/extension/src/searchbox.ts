@@ -5,7 +5,8 @@
  * the requests and the pictures.
  */
 import type { MediaHint } from '@subtitledb/core';
-import { num, t } from './i18n.js';
+import { languageLabel, num, t } from './i18n.js';
+import { COMMON } from './shared.js';
 import type { Episode, Season, Suggestion } from './titles.js';
 
 export interface SearchActions {
@@ -25,7 +26,15 @@ export const SEARCH_CSS = `
   text-align:start;font:400 12.5px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
   animation:find .16s ease-out}
 @keyframes find{from{opacity:0;transform:translateY(-6px)}}
-.find .top{display:flex;align-items:center;gap:2px;height:36px;padding:0 10px 0 4px;flex:none}
+.find .top{display:flex;align-items:center;gap:6px;height:38px;padding:0 5px 0 4px;flex:none}
+.find .in{display:flex;align-items:center;gap:4px;flex:none;height:26px;padding:0 8px;border-radius:999px;
+  background:rgba(255,255,255,.1);cursor:pointer}
+.find .in:hover{background:rgba(255,255,255,.18)}
+.find .in:focus-within{outline:2px solid #0a84ff;outline-offset:1px}
+.find .in svg{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6}
+.find select{all:unset;box-sizing:border-box;max-width:84px;height:26px;line-height:26px;font-size:12px;font-weight:600;
+  field-sizing:content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.find option{background:#1c1c1e;color:#fff}
 .find button{all:unset;box-sizing:border-box;cursor:pointer}
 .find .back{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;
   border-radius:50%;flex:none}
@@ -103,6 +112,7 @@ export class SearchBox {
   private readonly input = el('input');
   private readonly spin = el('span', 'spin');
   private readonly under = el('div', 'under');
+  private readonly lang = el('select');
   private rows: Row[] = [];
   private active = 0;
   /** Answers to anything asked before this are late. */
@@ -114,11 +124,13 @@ export class SearchBox {
 
   constructor(
     private readonly on: SearchActions,
-    private readonly back: SVGSVGElement,
+    faces: { back: SVGSVGElement; language: SVGSVGElement },
     /** It was closed. */
     private readonly closed: () => void,
+    /** Subtitles are wanted in this language from now on. */
+    language: (code: string) => void,
   ) {
-    const back_ = el('button', 'back', this.back);
+    const back_ = el('button', 'back', faces.back);
     back_.type = 'button';
     back_.title = t('nav.back');
     back_.setAttribute('aria-label', t('nav.back'));
@@ -134,16 +146,35 @@ export class SearchBox {
     this.input.oninput = () => this.typed();
     this.spin.hidden = true;
     this.el.setAttribute('role', 'search');
-    this.el.append(el('div', 'top', back_, this.input, this.spin), this.under);
+    this.lang.setAttribute('aria-label', t('res.lang'));
+    this.lang.onchange = () => {
+      this.input.focus({ preventScroll: true });
+      language(this.lang.value);
+    };
+    const chosen = el('label', 'in', faces.language, this.lang);
+    chosen.title = t('res.lang');
+    this.el.append(el('div', 'top', back_, this.input, this.spin, chosen), this.under);
     // The field keeps the focus, and the player hears of nothing that is done in here.
     this.el.addEventListener('mousedown', (e) => {
-      if (e.target !== this.input) e.preventDefault();
+      if (e.target !== this.input && !chosen.contains(e.target as Node)) e.preventDefault();
     });
     for (const e of ['click', 'mouseup', 'pointerup', 'wheel', 'touchstart', 'touchend'] as const)
       this.el.addEventListener(e, (x) => x.stopPropagation(), { passive: true });
     for (const e of ['input', 'beforeinput', 'paste', 'copy', 'cut', 'contextmenu'] as const)
       this.el.addEventListener(e, (x) => x.stopPropagation());
     this.el.hidden = true;
+  }
+
+  setLanguage(code: string): void {
+    const codes = COMMON.includes(code) ? COMMON : [code, ...COMMON];
+    this.lang.replaceChildren(...codes.map((c) => new Option(languageLabel(c), c)));
+    this.lang.value = code;
+  }
+
+  /** The film that is on is looked up in another language, or there is none in that. */
+  asks(on: boolean, none: string): void {
+    this.busy(on);
+    if (none) this.tell(none);
   }
 
   get open(): boolean {
@@ -176,6 +207,8 @@ export class SearchBox {
     // Enter ends a word in some languages, and is not a pick then.
     if (e.type !== 'keydown' || e.isComposing) return;
     const inField = (this.el.getRootNode() as ShadowRoot).activeElement === this.input;
+    // The list of languages has keys of its own.
+    if (!inField && e.target instanceof HTMLSelectElement) return;
     if (e.key === 'Escape') this.leave();
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const n = this.rows.length;

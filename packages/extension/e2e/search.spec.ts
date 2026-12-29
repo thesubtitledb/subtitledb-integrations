@@ -141,6 +141,7 @@ test('the language is chosen on the video, and the same film comes in it', async
   await page.keyboard.press('Enter');
   await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Found: Sintel');
   await over(page);
+  await barButton(page, 'Search');
   await barChoose(page, 'Subtitle language', 'es');
   const on = () =>
     popup.evaluate(async (tabId) => {
@@ -155,6 +156,7 @@ test('the language is chosen on the video, and the same film comes in it', async
   await expect(popup.locator('#lang')).toHaveValue('es');
   // One there is none in says so, and what is on stays.
   await over(page);
+  await barButton(page, 'Search');
   await barChoose(page, 'Subtitle language', 'no');
   await expect.poll(() => said(page), { timeout: 40_000 }).toContain('No Norwegian subtitles');
   expect(await on()).toBe('es');
@@ -176,4 +178,54 @@ test('the style is set on the video, where it can be seen', async ({ open }) => 
   // Back to the rest of the menu.
   await barButton(page, 'Subtitle style');
   await expect.poll(() => barButtons(page)).toContain('Search');
+});
+
+test.describe('AI translation', () => {
+  test.use({ translator: true });
+
+  test('starts with the language that is picked, and Stop brings back what there was', async ({
+    open,
+  }) => {
+    test.setTimeout(150_000);
+    const { page, popup } = await open('/plain.html');
+    const now = () =>
+      popup.evaluate(async (tabId) => {
+        const [got] = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => {
+            const t = globalThis.__tsdb;
+            return { to: t?.near()?.translation?.to ?? null, phase: t?.status().phase };
+          },
+        });
+        return got?.result;
+      }, popup.tabId);
+    await over(page);
+    await expect.poll(() => barButtons(page)).toContain('Search');
+    await barButton(page, 'Search');
+    await page.keyboard.type('sintel 2010', { delay: 20 });
+    await page.waitForTimeout(400);
+    await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Found: Sintel');
+    await over(page);
+    await expect.poll(() => barButtons(page)).toContain('AI translation');
+    await barButton(page, 'AI translation');
+    expect(await named(page, 'button')).not.toContain('Translate');
+    expect(await named(page, 'button')).not.toContain('Stop');
+    await barChoose(page, 'Translate to', 'es');
+    // There is a Spanish one, which is offered first.
+    await expect.poll(() => said(page), { timeout: 30_000 }).toContain('Spanish subtitles found');
+    await barButton(page, 'Translate anyway');
+    await expect.poll(async () => (await now())?.to).toBe('es');
+    await expect.poll(async () => (await now())?.phase, { timeout: 90_000 }).toBe('translated');
+    // The popup has the same language and the same Stop.
+    await expect(popup.locator('#trTo')).toHaveValue('es');
+    await expect(popup.locator('#trStop')).toBeVisible();
+    await over(page);
+    await barButton(page, /^AI translation/);
+    await barButton(page, 'Stop');
+    await expect.poll(async () => (await now())?.to).toBe(null);
+    await expect(popup.locator('#trTo')).toHaveValue('');
+    await expect(popup.locator('#trStop')).toBeHidden();
+  });
 });

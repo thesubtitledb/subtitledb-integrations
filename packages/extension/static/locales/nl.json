@@ -163,12 +163,10 @@
   "ai.err.sound": "Kan het geluid niet lezen",
   "tr.title": "AI-vertaling",
   "tr.to": "Vertalen naar",
-  "tr.go": "Vertalen",
   "tr.doing": "Vertalen $1 / $2",
   "tr.done": "Vertaald: $1",
   "tr.has": "Ondertitels gevonden: $1",
   "tr.use": "Deze gebruiken",
   "tr.anyway": "Toch vertalen",
-  "tr.original": "Origineel tonen",
   "tr.no": "Deze taal kan niet worden vertaald"
 }

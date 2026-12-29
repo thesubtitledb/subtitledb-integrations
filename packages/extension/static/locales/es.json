@@ -163,12 +163,10 @@
   "ai.err.sound": "No se puede leer el sonido",
   "tr.title": "Traducción con IA",
   "tr.to": "Traducir a",
-  "tr.go": "Traducir",
   "tr.doing": "Traduciendo $1 / $2",
   "tr.done": "Traducido: $1",
   "tr.has": "Hay subtítulos: $1",
   "tr.use": "Usar estos",
   "tr.anyway": "Traducir igualmente",
-  "tr.original": "Mostrar original",
   "tr.no": "No se puede traducir este idioma"
 }

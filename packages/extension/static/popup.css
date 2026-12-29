@@ -905,11 +905,34 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* ---- results */
-.langpick select {
-  color: var(--tint);
-  max-width: 100%;
+.field .langpick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  cursor: pointer;
+}
+.field .langpick:focus-within {
+  box-shadow: 0 0 0 2px var(--tint);
+}
+.field .langpick svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.field .langpick select {
+  color: var(--ink);
+  background: none;
+  max-width: 78px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
   text-align: start;
-  font-size: 14px;
+  cursor: pointer;
 }
 .res {
   all: unset;
@@ -1202,9 +1225,17 @@ input[type="range"]::-moz-range-thumb {
   opacity: 0;
 }
 .foot a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--ink-2);
   text-decoration: none;
   font-size: 12px;
+}
+.foot a svg {
+  width: 16px;
+  height: 16px;
+  stroke: none;
 }
 .foot a:hover {
   color: var(--ink);
@@ -1242,6 +1273,14 @@ input[type="range"]::-moz-range-thumb {
   min-width: 0;
   padding: 0;
   min-height: 0;
+}
+#trStop[hidden] {
+  display: none;
+}
+#trStop svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
 }
 .tr-t {
   margin: 2px 0 10px;

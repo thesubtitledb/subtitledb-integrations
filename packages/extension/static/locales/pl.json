@@ -163,12 +163,10 @@
   "ai.err.sound": "Nie można odczytać dźwięku",
   "tr.title": "Tłumaczenie AI",
   "tr.to": "Przetłumacz na",
-  "tr.go": "Przetłumacz",
   "tr.doing": "Tłumaczenie $1 / $2",
   "tr.done": "Przetłumaczono: $1",
   "tr.has": "Znaleziono napisy: $1",
   "tr.use": "Użyj tych",
   "tr.anyway": "Przetłumacz mimo to",
-  "tr.original": "Pokaż oryginał",
   "tr.no": "Nie można przetłumaczyć tego języka"
 }
