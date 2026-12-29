@@ -484,6 +484,50 @@ describe('the live tier', () => {
   });
 });
 
+describe('with a lead', () => {
+  it.each(['fast', 'balanced'] as const)(
+    'reads no more than that of a film nobody has watched yet, and all of it in the end: %s',
+    async (quality) => {
+      const truth = lines(200);
+      const { spawn, log } = fakeSpawn({ truth, duration: 200 });
+      const media = fakeMedia(0, 200);
+      const run = new Subbot(
+        { media, config: config({ quality }) },
+        { ...DEPS, spawn, lead: 60 },
+      ).run();
+      const far = () => Math.max(0, ...log.reads.map((r) => r[1]));
+      await until(() => far() > 55);
+      await pass(20_000);
+      expect(far()).toBeLessThan(80);
+      const { spawned } = log;
+      for (let t = 1; t <= 200; t++) {
+        (media as { currentTime: number }).currentTime = t;
+        await pass(1000);
+        expect(far()).toBeLessThan(t + 80);
+      }
+      // Waiting for the viewer is no reason to start a model again.
+      expect(log.spawned).toBeLessThanOrEqual(spawned + 1);
+      const { text } = await settle(run);
+      for (const l of truth) expect(text).toContain(l.text);
+    },
+  );
+
+  it('leaves out what the viewer skipped', async () => {
+    const ac = new AbortController();
+    const { spawn, log } = fakeSpawn({ truth: lines(400), duration: 400 });
+    const media = fakeMedia(200, 400);
+    const run = new Subbot(
+      { media, config: config(), signal: ac.signal },
+      { ...DEPS, spawn, lead: 60 },
+    ).run();
+    await until(() => log.reads.some((r) => r[1] > 255));
+    await pass(20_000);
+    expect(Math.min(...log.reads.map((r) => r[0]))).toBeGreaterThan(190);
+    ac.abort();
+    await expect(settle(run)).rejects.toMatchObject({ code: 'aborted' });
+  });
+});
+
 describe('the whole file', () => {
   it('takes over the worker warmed before the click, and only asks it for the model', async () => {
     const fake = { truth: lines(10), duration: 10 };

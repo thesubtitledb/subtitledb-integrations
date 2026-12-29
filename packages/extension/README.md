@@ -19,7 +19,10 @@ a video of two minutes or more that takes up a good part of the window. Until th
 small scripts on a page. The menu has "Search", "Auto identify video" and "AI transcription", what runs
 with "Stop", and with a subtitle on its timing in half-second steps, "Auto sync", its size, and hiding
 or removing it. All of it fades 2.5 s after the mouse stops and 0.6 s after it leaves the video.
-"Close for this video" is for as long as the tab is open; Settings turns the label off for all,
+"Details", while something runs, opens how far it is under that: the film as a strip with what was
+listened to and where somebody speaks, each model, how soon the first line came, the speed and the
+language, each only where it is known. "Close and remove subtitles for this video" and "Close for this
+video" are for as long as the tab is open; Settings turns the label off for all,
 and turned on again it is back everywhere. The style page has
 presets, font, weight, size, text and background colour, text edge, background opacity
 and height; they apply on every site. Settings has the theme (dark by default, light, or
@@ -86,7 +89,9 @@ The model is downloaded when the extension is installed (44 MB), and made ready 
 the video is opened, so that listening starts within a second. The pieces of a stream are asked
 for by the page, as its player does: the browser then keeps them for both, and none is downloaded
 twice where they are the same. Where the picture and the sound come in one and in several
-qualities, the smallest is read, which the player may not use.
+qualities, the smallest is read, which the player may not use. A plain file is loaded a second
+time, picture and all, as the sound in it lies in too many small pieces: AI transcription stays
+60 seconds ahead of the viewer there, and does not go through the whole film.
 
 "Auto sync" puts the subtitle on screen in time with the sound, with the engine of the CDN
 loader: [auto sync](../autosync/README.md) hears where somebody speaks in a few short
@@ -139,6 +144,7 @@ call it.
 | `src/i18n.ts`                 | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
 | `src/content.ts`              | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
 | `src/overlay.ts`              | a closed shadow root over the video's rectangle, with the label and its menu; a text track when the video itself is fullscreen                      |
+| `src/progress.ts`             | what "Details" in the menu shows of a run                                                                                                           |
 | `src/spot.ts`, `src/film.ts`  | waits until there is a film, and what counts as one                                                                                                 |
 | `src/background.ts`           | puts the bar on that film, looks things up for the search on it, and downloads the model at install                                                 |
 | `src/searchbox.ts`            | the search on the video                                                                                                                             |

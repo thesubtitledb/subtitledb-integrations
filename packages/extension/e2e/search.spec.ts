@@ -6,6 +6,7 @@ import {
   cuesOn,
   expect,
   named,
+  said,
   showing,
   test,
 } from './fixtures.js';
@@ -126,15 +127,3 @@ test('says so when nothing is found, and a press on the player ends it', async (
   await page.mouse.move(900, 650);
   await expect.poll(() => barShown(popup), { timeout: 10_000 }).toBe(false);
 });
-
-/** What the box over the video says at the moment. */
-async function said(page: Page): Promise<string> {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Accessibility.enable');
-  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-  await cdp.detach();
-  return nodes
-    .filter((n) => n.role?.value === 'StaticText')
-    .map((n) => n.name?.value)
-    .join(' | ');
-}

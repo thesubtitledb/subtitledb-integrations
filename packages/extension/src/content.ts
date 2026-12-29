@@ -270,6 +270,11 @@ function create(): ContentApi {
     );
   };
 
+  const close = (video: HTMLVideoElement) => {
+    saveClosed([...readClosed(), videoKey(video)]);
+    refresh();
+  };
+
   const draw = (video: HTMLVideoElement, lines: Cue[], language: string) => {
     const vid = idOf(video);
     const go = (fn: (s: Setup) => unknown) => () => {
@@ -306,8 +311,12 @@ function create(): ContentApi {
         close() {
           // Nothing goes on that there is no way to stop any more.
           void globalThis.__tsdbAi?.finish();
-          saveClosed([...readClosed(), videoKey(video)]);
-          refresh();
+          close(video);
+        },
+        closeAll() {
+          globalThis.__tsdbAi?.stop();
+          clear();
+          close(video);
         },
         search: search(video),
         // The player of a protected video may stop with an error when that is seeked from outside.

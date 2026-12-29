@@ -59,6 +59,16 @@ export interface Written {
   language: string | null;
 }
 
+/** How AI transcription gets on, as far as that is known. */
+export interface Pace {
+  /** From where to where each model has written, in seconds: the small one, then the larger. */
+  heard?: Array<Array<[number, number]>>;
+  /** From the press to the first line, in ms. */
+  firstMs?: number;
+  /** Seconds of film for each second. */
+  speed?: number;
+}
+
 /** `find`: it is only naming the film, not writing subtitles. */
 export type AiStatus = { find?: boolean } & AiPhase;
 
@@ -75,7 +85,7 @@ type AiPhase =
       quality: AiStart['quality'];
     }
   | { phase: 'listening' }
-  | ({ phase: 'live'; covered: number; duration: number } & Written)
+  | ({ phase: 'live'; covered: number; duration: number } & Written & Pace)
   | { phase: 'paused' }
   | { phase: 'complete' }
   | ({

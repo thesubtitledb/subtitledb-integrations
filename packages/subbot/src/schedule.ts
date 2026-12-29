@@ -139,12 +139,13 @@ export function nextWindow(
   first: readonly Span[] = [],
 ): Window | null {
   const end = duration || Number.POSITIVE_INFINITY;
-  const until = Math.min(end, playhead + plan.lead);
+  // One that starts within the lead is whole: it is cut in a pause, not where the lead ends.
+  const near = (gap: Span) => work(gap) && gap[0] < playhead + plan.lead;
   // The second time with the playhead's own: it may cut that into two that are no work.
   const gap =
     first.flatMap(([a, b]) => done.gaps(a, b)).find(work) ??
-    done.gaps(playhead, until).find(work) ??
-    (behind ? done.gaps(0, until).find(work) : undefined);
+    done.gaps(playhead, end).find(near) ??
+    (behind ? done.gaps(0, end).find(near) : undefined);
   if (!gap) return null;
   const t0 = gap[0] === playhead ? Math.max(done.since(playhead), playhead - BACK) : gap[0];
   const full = gap[0] + plan.size;

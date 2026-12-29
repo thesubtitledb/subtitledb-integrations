@@ -246,3 +246,15 @@ export async function barButton(page: Page, name: string | RegExp, role = 'butto
   await page.mouse.click(...at);
   await cdp.detach();
 }
+
+/** What the box over the video says at the moment. */
+export async function said(page: Page): Promise<string> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  await cdp.detach();
+  return nodes
+    .filter((n) => n.role?.value === 'StaticText')
+    .map((n) => n.name?.value)
+    .join(' | ');
+}

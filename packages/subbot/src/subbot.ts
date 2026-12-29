@@ -69,13 +69,13 @@ import { running, takeWarm, warmUp } from './warm.js';
 import {
   cutWindow,
   divides,
+  englishFirst,
   halves,
   lengthOf,
   linesFrom,
   OTHER,
   oddsOf,
   optionsFor,
-  orEnglish,
   type Stretch,
   speechIn,
   together,
@@ -104,6 +104,11 @@ export interface RunDeps {
    * With it nothing is added to the video, whose player may turn off a track that is not its own.
    */
   draw?: (cues: Cue[]) => void;
+  /**
+   * So many seconds ahead of the viewer it stays, and leaves out what they skipped: for a file
+   * that is loaded a second time to be heard. All of the film without it.
+   */
+  lead?: number;
 }
 
 export type SubbotState = TranscribeState;
@@ -199,6 +204,7 @@ export class Subbot {
   private readonly store = new CueStore();
   /** Null: the host draws the lines. */
   private readonly renderer: TrackRenderer | null;
+  private readonly lead: number;
   private readonly covered = new Intervals(SEAM);
   private readonly qualityCovered = new Intervals(SEAM);
   private inflight: Job[] = [];
@@ -295,6 +301,7 @@ export class Subbot {
     this.cfg = req.config as unknown as Config;
     this.signal = req.signal;
     this.spawn = deps.spawn ?? spawnFrom(deps.workerUrl);
+    this.lead = deps.lead ?? Number.POSITIVE_INFINITY;
     this.models = { ...tiersFor(this.cfg) };
     // The page's word stands: the English model has no part in a film in another language.
     if (!['en', 'auto'].includes(this.spoken())) this.models.english = null;
@@ -826,8 +833,8 @@ export class Subbot {
   }
 
   /** What a tier does next, for where the viewer is. `but`: were that window not in flight. */
-  private pick(tier: Tier, but?: Job): (Window & { afford: number }) | null {
-    const plan = tier === 'live' ? LIVE : QUALITY;
+  private pick(tier: Tier, but?: Job, lead = this.lead): (Window & { afford: number }) | null {
+    const plan = { ...(tier === 'live' ? LIVE : QUALITY), lead };
     const afford = tier === this.front && !but ? this.afford() : plan.size;
     const t = this.media.currentTime;
     const after = this.qualityCovered.spans.map(([a, b]): Span => [Math.max(a, t), b]);
@@ -839,10 +846,11 @@ export class Subbot {
       // With no quality tier the live worker fills the rest of the file itself, and what that
       // one got lost in once it is through. It waits for the language, which may take more than
       // there is from the playhead on.
-      tier === 'quality' ||
-        !this.models.quality ||
-        this.spoken() === 'auto' ||
-        finished(this.qualityCovered, this.duration),
+      lead === Number.POSITIVE_INFINITY &&
+        (tier === 'quality' ||
+          !this.models.quality ||
+          this.spoken() === 'auto' ||
+          finished(this.qualityCovered, this.duration)),
       // As soon as nobody waits it goes to what the English model gave up, and to what a bigger
       // one got lost in further on.
       tier === 'live' && this.hasLead() ? [...this.left, ...after] : [],
@@ -1049,13 +1057,10 @@ export class Subbot {
       const opts = optionsFor(heard, told, this.cfg.task === 'translate');
       // Beside another one it takes longer than it would alone.
       const two = this.turns && tier === 'live' && this.pool.some((w) => w.up);
-      let r = await worker.transcribe(heard.pcm, heard.at, t1, opts, job.drop.signal);
-      if (told === 'auto' && !this.stopped) {
-        const en = { ...opts, language: 'en' };
-        r = await orEnglish(r, speech, this.clear, () =>
-          worker.transcribe(heard.pcm, heard.at, t1, en, job.drop.signal),
-        );
-      }
+      const write = (language: string) =>
+        worker.transcribe(heard.pcm, heard.at, t1, { ...opts, language }, job.drop.signal);
+      let r = await write(told === 'auto' ? 'en' : told);
+      if (told === 'auto' && !this.stopped) r = await englishFirst(r, speech, this.clear, write);
       if (tier === this.front && !two) {
         const rate = r.ms / len / (tier === 'live' ? 1 : this.times());
         this.rate = this.rate ? 0.7 * this.rate + 0.3 * rate : rate;
@@ -1172,7 +1177,8 @@ export class Subbot {
         if (job) await this.work(worker, job);
         else {
           // What the bigger model got lost in is left.
-          const over = tier === 'quality' && !this.paused && !this.pick(tier);
+          const all = Number.POSITIVE_INFINITY;
+          const over = tier === 'quality' && !this.paused && !this.pick(tier, undefined, all);
           if (over && !this.complete()) this.takeBack();
           await this.sleep(400);
         }

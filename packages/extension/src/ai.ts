@@ -60,6 +60,7 @@ import {
   type LoadRequest,
   lastSaid,
   MODEL_CACHE,
+  type Pace,
   type Waits,
 } from './shared.js';
 import { open, type Played } from './sound.js';
@@ -99,6 +100,13 @@ const assets = (model: string | null) => ({
 });
 /** A film whose first loaded part starts later than this is not named: only openings are known. */
 const LATE = 120;
+
+/**
+ * So many seconds ahead of the viewer a plain file is listened to. The player loads it by itself,
+ * so that what is read of it is loaded twice, and the picture with it: not for all of a film that
+ * may never be watched to its end.
+ */
+const AHEAD = 60;
 
 /** So much of a film heard is all of it, where a player may never load a second here or there. */
 const ALL = 0.95;
@@ -333,8 +341,27 @@ function create(): AiApi {
   /** SubBot, as the site and the CDN loader run it. */
   const write = async (req: AiStart, video: HTMLVideoElement, before: Cue[] = []) => {
     const mine = ++run;
+    const pressed = performance.now();
+    let firstMs: number | undefined;
+    /** When it began to write, and how much of the film it had then. */
+    let began: { at: number; covered: number } | null = null;
+    let speed = 0;
+    const pace = (covered: number): Pace => {
+      const now = performance.now();
+      began ??= { at: now, covered };
+      const secs = (now - began.at) / 1000;
+      // A player's own sound comes as fast as it loads, which tells nothing of the device.
+      // Nor does one that waits for the viewer.
+      if (
+        secs > 2 &&
+        !from?.asPlayed &&
+        (from?.feed || !speed || covered < began.covered + AHEAD / 2)
+      )
+        speed = (covered - began.covered) / secs;
+      return { ...(firstMs ? { firstMs } : {}), ...(speed > 0 ? { speed } : {}) };
+    };
     const live = (s: AiStatus) => {
-      if (mine === run) set(s);
+      if (mine === run) set(s.phase === 'live' ? { ...s, ...pace(s.covered) } : s);
     };
     const fail = (err: unknown) => {
       if (mine !== run) return;
@@ -420,8 +447,10 @@ function create(): AiApi {
           workerUrl: chrome.runtime.getURL('subbot-worker.js'),
           wasmUrl: chrome.runtime.getURL('subbot.wasm'),
           spawn: bridge(from),
+          ...(from?.feed ? {} : { lead: AHEAD }),
           draw(cues) {
             if (mine !== run) return;
+            if (cues.length) firstMs ??= performance.now() - pressed;
             const now = cues.map((c) => ({
               start: Math.round(c.start * 1000),
               end: Math.round(c.end * 1000),
@@ -597,6 +626,7 @@ function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
       return {
         phase: 'live',
         covered: s.covered,
+        heard: s.heard,
         duration: s.duration,
         language: s.language,
         words: 0,

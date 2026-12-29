@@ -13,6 +13,7 @@ import {
   ORIGIN,
   openPopup,
   SRT,
+  said,
   showing,
   test,
 } from './fixtures.js';
@@ -299,7 +300,7 @@ test('the bar fades while it listens, and the mouse brings it back', async ({ op
       json: { title: null, subtitles: [] },
     }),
   );
-  const { page, popup } = await open('/player.html');
+  const { page, popup } = await open('/player.html?long=600');
   await page.bringToFront();
   await page.mouse.move(200, 200);
   await page.mouse.move(210, 210);
@@ -357,6 +358,48 @@ test('what the player has loaded is not downloaded again, and the label is besid
   expect(Object.keys(all).length).toBe(18);
   expect(all).toEqual(Object.fromEntries(Object.keys(all).map((k) => [k, 1])));
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
+});
+
+test('how far it is, in the menu, and closing that takes the subtitle too', async ({ open }) => {
+  const { page, popup } = await open('/player.html?long=600');
+  await page.bringToFront();
+  const over = async () => {
+    await page.mouse.move(400, 300);
+    await page.mouse.move(410, 310);
+  };
+  await over();
+  await expect.poll(() => barButtons(page)).toContain('AI transcription');
+  // There is nothing to take off yet, and nothing to tell.
+  expect(await barButtons(page)).not.toContain('Close and remove subtitles for this video');
+  expect(await barButtons(page)).not.toContain('Details');
+  await barButton(page, 'AI transcription');
+  await expect.poll(() => barButtons(page), { timeout: 60_000 }).toContain('Details');
+  await barButton(page, 'Details');
+  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/(AI|Small) model \| \d+%/);
+  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/First line after \| \d+\.\d s/);
+  // It stays while the mouse rests on it, which the menu by itself does not.
+  await page.waitForTimeout(4000);
+  expect(await said(page)).toContain('First line after');
+  // It goes with the menu.
+  await page.mouse.move(400, 500);
+  await expect.poll(() => said(page)).not.toContain('First line after');
+  const all = 'Close and remove subtitles for this video';
+  await expect
+    .poll(
+      async () => {
+        await over();
+        return barButtons(page);
+      },
+      { timeout: 60_000 },
+    )
+    .toContain(all);
+  const now = await barButtons(page);
+  expect(now.indexOf(all)).toBe(now.indexOf('Close for this video') - 1);
+  await barButton(page, all);
+  await over();
+  await page.waitForTimeout(800);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  expect(await showing(popup)).toBe('');
 });
 
 test('subtitles are written on a page without https', async ({ open }) => {

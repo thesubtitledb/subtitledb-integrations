@@ -21,6 +21,7 @@ import { cueLines, cuesAt, formatOffset, repeatFrom, stacked } from './cues.js';
 import { withoutHearingImpaired } from './hi.js';
 import { isRtl, t } from './i18n.js';
 import { HOST } from './keys.js';
+import { PROGRESS_CSS, ProgressView, progressOf } from './progress.js';
 import { SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
 import {
   type AiStatus,
@@ -63,15 +64,17 @@ const CSS = `
 .bar .menu button:hover{background:rgba(255,255,255,.13)}
 .bar .menu button:active{background:rgba(255,255,255,.22)}
 .bar .row span{overflow:hidden;text-overflow:ellipsis;line-height:1.4}
+.bar .menu button.long{height:auto;min-height:30px;padding-block:5px;white-space:normal}
 .bar .pair{display:flex;align-items:center;height:30px;padding-inline-start:8px}
 .bar .pair>span{flex:1;overflow:hidden;text-overflow:ellipsis;line-height:1.4;color:rgba(235,235,245,.6)}
 .bar .pair button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border-radius:7px}
 .bar output{min-width:50px;text-align:center}
-.bar .say{padding:5px 8px 6px;white-space:normal}
-.bar .say b,.bar .say small{display:block;font-size:12px;line-height:1.4;font-weight:500}
+.bar .say{padding:5px 8px 6px}
+.bar .say b,.bar .say small{display:block;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:1.4;font-weight:500}
 .bar .say small{color:rgba(235,235,245,.6);font-weight:400}
 .bar hr{all:unset;display:block;height:1px;margin:4px 8px;background:rgba(255,255,255,.12)}
 @media (prefers-reduced-motion:reduce){.bar{transition:none}}
+${PROGRESS_CSS}
 ${SEARCH_CSS}`;
 
 /** The label fades this long after the pointer last moved over the video, also while something runs. */
@@ -159,6 +162,8 @@ export interface OverlayOptions {
     open(): void;
     /** No more bar on this video. */
     close(): void;
+    /** Nor any subtitle. */
+    closeAll(): void;
     search: SearchActions;
     /** Left out on a site whose player breaks when it is seeked from outside. */
     repeat?: () => void;
@@ -179,6 +184,8 @@ type IconName =
   | 'sync'
   | 'search'
   | 'back'
+  | 'more'
+  | 'less'
   | 'stop';
 
 /** Icon paths; built with createElementNS, as pages with Trusted Types refuse innerHTML. */
@@ -199,6 +206,8 @@ const ICON: Record<IconName, string[]> = {
   write: ['M3 5h14v10H3zM6 11.5h3M11 11.5h3M6 8.5h8'],
   search: ['M14 8.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z', 'M12.6 12.6 17 17'],
   back: ['M12.5 4 6.5 10l6 6'],
+  more: ['M5 8l5 5 5-5'],
+  less: ['M5 12l5-5 5 5'],
   stop: ['M5.5 5.5h9v9h-9z'],
   sync: [
     'M4 9a6 6 0 0 1 10.5-3L16 7.5M16 4v3.5h-3.5',
@@ -304,10 +313,16 @@ export class Overlay {
   private readonly run = part();
   private readonly subs = part();
   private readonly ask = part();
+  private readonly far = part();
   private readonly say = document.createElement('b');
   private readonly saySmall = document.createElement('small');
   private readonly identifyBtn: HTMLButtonElement;
   private readonly writeBtn: HTMLButtonElement;
+  private readonly closeAllBtn: HTMLButtonElement;
+  /** How far a run is, when that is asked for. It stays open from one run to the next. */
+  private readonly progress = new ProgressView();
+  private readonly moreBtn: HTMLButtonElement;
+  private more = false;
   private newsUntil = 0;
   /** The title that was picked in the search. */
   private told = '';
@@ -425,6 +440,15 @@ export class Overlay {
     said.className = 'say';
     this.saySmall.dir = 'auto';
     said.append(this.say, this.saySmall);
+    this.moreBtn = row(
+      t('bar.details'),
+      'more',
+      () => {
+        this.more = !this.more;
+        this.syncBar();
+      },
+      true,
+    );
     this.run.append(
       said,
       row(t('ai.stop'), 'stop', () => a.stop()),
@@ -468,12 +492,18 @@ export class Overlay {
       this.identifyBtn,
       this.writeBtn,
     );
+    this.closeAllBtn = row(t('bar.closeAll'), 'remove', () => a.closeAll());
+    this.closeAllBtn.classList.add('long');
+    // Last, for it grows as it goes: what is pressed must not move from under the pointer.
+    this.far.append(line(), this.moreBtn, this.progress.el);
     menu.append(
       this.run,
       this.subs,
       this.ask,
       line(),
+      this.closeAllBtn,
       row(t('bar.close'), 'close', () => a.close()),
+      this.far,
     );
     menu.hidden = true;
     this.opened = a.open;
@@ -548,6 +578,7 @@ export class Overlay {
     this.menuOpen = true;
     this.placed = '';
     this.peek(BAR_IDLE_MS);
+    if (this.more) this.drawProgress();
     this.opened();
   }
 
@@ -692,7 +723,18 @@ export class Overlay {
     for (const e of this.extra) e.hidden = !this.cues2.length;
     for (const b of [this.syncBtn, this.identifyBtn, this.writeBtn]) b.hidden = !this.can;
     write(this.say, line.text);
-    write(this.saySmall, line.more);
+    // Its place is kept, for the same reason.
+    this.saySmall.textContent = line.more || '\u00a0';
+    // What runs is about to write some.
+    this.closeAllBtn.hidden = !some && !runs;
+    const far = progressOf(s);
+    this.far.hidden = !far;
+    this.progress.el.hidden = !far || !this.more;
+    if (this.moreBtn.getAttribute('aria-expanded') !== String(this.more)) {
+      this.moreBtn.setAttribute('aria-expanded', String(this.more));
+      this.moreBtn.querySelector('svg')?.replaceWith(icon(this.more ? ICON.less : ICON.more));
+    }
+    if (far && this.more && this.menuOpen) this.drawProgress();
 
     const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
     const { text, busy } = labelFor(s, {
@@ -704,6 +746,12 @@ export class Overlay {
     write(this.label, text);
     this.spin.hidden = !busy;
     this.placed = '';
+  }
+
+  private drawProgress(): void {
+    const far = progressOf(this.status);
+    const { currentTime, duration } = this.video;
+    if (far) this.progress.show(far, this.cues, currentTime, duration);
   }
 
   /** Whether the bar has anything to offer on this video. */
@@ -749,9 +797,13 @@ export class Overlay {
       (!fs || contains(fs, this.video));
     // A button reached with the keyboard keeps the bar up while it has focus; one that was
     // clicked has it too, and does not.
+    // The same while somebody points at how far a run is, to read it.
+    const read = this.menuOpen && !this.progress.el.hidden && this.menu.matches(':hover');
     const up =
       this.useful &&
-      (performance.now() < this.barUntil || this.bar.querySelector(':focus-visible') !== null);
+      (performance.now() < this.barUntil ||
+        read ||
+        this.bar.querySelector(':focus-visible') !== null);
     if (!up) {
       this.bar.classList.remove('on');
       this.fold();
