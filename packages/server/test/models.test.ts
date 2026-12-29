@@ -38,6 +38,32 @@ describe('modelFile', () => {
     expect(asked).toHaveBeenCalledTimes(1);
   });
 
+  it('stops a download at the size of the file that was tested', async () => {
+    const models = await mkdtemp(join(dir, 'models-'));
+    const chunk = new Uint8Array(1 << 20);
+    let sent = 0;
+    let stopped = 0;
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response(
+          new ReadableStream({
+            pull(c) {
+              sent += chunk.length;
+              if (sent > 3 * 60e6) c.close();
+              else c.enqueue(chunk);
+            },
+            cancel() {
+              stopped++;
+            },
+          }),
+        ),
+    );
+    await expect(modelFile({ model: 'tiny', models })).rejects.toThrow(/larger than the file/);
+    expect(stopped).toBe(3);
+    expect(await readdir(models)).toEqual([]);
+  });
+
   it('keeps nothing that is not the file that was tested', async () => {
     const models = await mkdtemp(join(dir, 'models-'));
     const urls: string[] = [];

@@ -829,7 +829,13 @@ window_test("an address off the API's hosts is not asked at all", function()
   local before = #state.asked
   download_selected()
   equal(#state.asked, before, "the address was fetched")
-  equal(state.message(), "The API address is https://api.thesubtitledb.org, so downloads from evil.example are refused")
+  equal(state.message(), "The API address is https://api.thesubtitledb.org, so downloads from https://evil.example are refused")
+end)
+
+window_test("a download refused for http says so", function()
+  local state = searched("file:///tv/Show.S01E01.mkv", SUBTITLE, "http://api.thesubtitledb.org/get/5")
+  download_selected()
+  equal(state.message(), "The API address is https://api.thesubtitledb.org, so downloads from http://api.thesubtitledb.org are refused")
 end)
 
 window_test("the window opens on the languages in the settings", function()

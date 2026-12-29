@@ -1206,8 +1206,10 @@ function download_selected()
   local url = S.get(candidate.row, "download_url")
   if not url then message("That subtitle has no file") return end
   if not S.ours(url) then
-    message("The API address is " .. S.API_BASE .. ", so downloads from "
-            .. (S.host(url) or url) .. " are refused")
+    -- With the scheme: the host can be the right one, and only http wrong.
+    local host = S.host(url)
+    local from = host and string.lower(string.match(url, "^%a+://")) .. host or url
+    message("The API address is " .. S.API_BASE .. ", so downloads from " .. from .. " are refused")
     return
   end
 
