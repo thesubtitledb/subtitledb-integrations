@@ -1227,14 +1227,15 @@ input[type="range"]::-moz-range-thumb {
 .foot a {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--ink-2);
   text-decoration: none;
   font-size: 12px;
 }
 .foot a svg {
-  width: 16px;
-  height: 16px;
+  width: 43px;
+  height: 18px;
+  fill: initial;
   stroke: none;
 }
 .foot a:hover {

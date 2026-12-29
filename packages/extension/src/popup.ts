@@ -36,6 +36,7 @@ import {
   pickLocale,
   t,
 } from './i18n.js';
+import { logo } from './logo.js';
 import { sameLanguage } from './mt-files.js';
 import { shorterTitles } from './names.js';
 import { edgeShadow, FAMILY } from './overlay.js';
@@ -1723,6 +1724,7 @@ function wireStatic(): void {
     ),
   );
   $('aiStart').onclick = () => void runAi(false);
+  $('site').prepend(logo());
   $('trBtn').onclick = openTr;
   const native = () => void onVideo(() => globalThis.__tsdb?.original());
   $('trStop').onclick = native;

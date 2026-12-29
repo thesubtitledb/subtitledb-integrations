@@ -22,6 +22,7 @@ import { withoutHearingImpaired } from './hi.js';
 import { isRtl, languageLabel, t } from './i18n.js';
 import { HOST } from './keys.js';
 import { asLong, lengthOf } from './live.js';
+import { logo } from './logo.js';
 import { Look } from './look.js';
 import { sameLanguage } from './mt-files.js';
 import { marks, type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
@@ -95,8 +96,8 @@ const CSS = `
   color:var(--dim);font-size:12px;cursor:pointer}
 .bar .site:hover{color:#fff;background:rgba(255,255,255,.12)}
 .bar .site:focus-visible{outline:2px solid #0a84ff;outline-offset:-2px}
-.bar .site svg{width:15px;height:15px;flex:none;stroke:none}
-.bar .row small{margin-inline-start:auto;padding-inline-start:12px;font:inherit;color:var(--dim);
+.bar .site svg{width:38px;height:16px;flex:none;fill:initial;stroke:none}
+.bar .row small{margin-inline-start:auto;padding-inline-start:12px;font:inherit;line-height:1.5;color:var(--dim);
   max-width:96px;overflow:hidden;text-overflow:ellipsis}
 .bar output{min-width:50px;text-align:center}
 .bar .found,.bar .none{display:flex;flex:none;color:#30d158}
@@ -311,33 +312,14 @@ function part(): HTMLDivElement {
   return el;
 }
 
-/** Our mark and our address, at the end of the menu. */
+/** Our logo and our address, at the end of the menu. */
 function site(): HTMLAnchorElement {
   const a = document.createElement('a');
   a.className = 'site';
   a.href = 'https://thesubtitledb.org';
   a.target = '_blank';
   a.rel = 'noopener';
-  const make = (tag: string, at: Record<string, string>, ...kids: Element[]) => {
-    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [k, v] of Object.entries(at)) e.setAttribute(k, v);
-    e.append(...kids);
-    return e;
-  };
-  const stops = [
-    ['0', '#34b2ab'],
-    ['.5', '#208ba6'],
-    ['1', '#126a91'],
-  ].map(([offset = '', color = '']) => make('stop', { offset, 'stop-color': color }));
-  const face = make('linearGradient', { id: 'mark', x1: '0', y1: '0', x2: '1', y2: '1' }, ...stops);
-  const mark = make(
-    'svg',
-    { viewBox: '0 0 128 128', 'aria-hidden': 'true' },
-    face,
-    make('rect', { width: '128', height: '128', rx: '30', fill: 'url(#mark)' }),
-    make('rect', { x: '28', y: '78', width: '72', height: '15', rx: '7.5', fill: '#fff' }),
-  );
-  a.append(mark, 'thesubtitledb.org');
+  a.append(logo(), 'thesubtitledb.org');
   return a;
 }
 
