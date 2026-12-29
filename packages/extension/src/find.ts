@@ -16,6 +16,7 @@ import {
   optionsFor,
   orEnglish,
   RATE,
+  speechIn,
   toAsk,
   wordCount,
 } from '@subtitledb/subbot/server';
@@ -131,7 +132,7 @@ export async function findBySound(
       const first = await write(how);
       const r = lang
         ? first
-        : await orEnglish(first, clear, () => write({ ...how, language: 'en' }));
+        : await orEnglish(first, speechIn(w.heard), clear, () => write({ ...how, language: 'en' }));
       signal.throwIfAborted();
       const lines = linesFrom(r, w.heard, w.t1, 'live').cues;
       cues.push(...lines);

@@ -166,27 +166,31 @@ export const trust = (lang: string, odds: number): number =>
 
 /**
  * With no language known yet, a window is English unless another is so many times likelier.
- * In 205 windows of 49 videos English was taken for another that was up to 3 times likelier, and
- * of 38 that were rightly taken for another 35 were 13 times likelier or more.
+ * Of 74 windows that were in another language 71 were 13 times likelier or more.
  */
-const FOREIGN = 5;
+const FOREIGN = 10;
 
 /**
  * `r`, or the same window written in English: what it is taken for from a few words is often
- * wrong. A language is `sure` once one window was clearly in it, and the next need not be.
+ * wrong. A language is `sure` once one window was clearly in it, and the next need not be. Where
+ * that is English another takes as much as later in a film: a halting speaker in a hall was 130
+ * times likelier to be Turkish, a sentence after clear English.
  */
-export async function orEnglish<T extends { lang: string; likely?: [string, number] }>(
-  r: T,
-  sure: Set<string>,
-  again: () => Promise<T>,
-): Promise<T> {
-  if (r.lang === 'en') return r;
+export async function orEnglish<
+  T extends { lang: string; likely?: [string, number]; segments: unknown[] },
+>(r: T, speech: number, sure: Set<string>, again: () => Promise<T>): Promise<T> {
+  if (r.lang === 'en') {
+    if (speech >= OTHER.speech && r.segments.length) sure.add('en');
+    return r;
+  }
   const as = await again();
   if (!as.likely) return as;
   const [lang] = as.likely;
   const odds = trust(...as.likely);
-  if (odds >= FOREIGN) sure.add(lang);
-  return odds >= FOREIGN || (odds > 1 && sure.has(lang)) ? r : as;
+  const english = sure.has('en');
+  const clear = odds >= (english ? OTHER.odds : FOREIGN);
+  if (clear) sure.add(lang);
+  return clear || (sure.has(lang) && odds > (english ? OTHER.known : 1)) ? r : as;
 }
 
 export const together = (odds: number[]): number => odds.reduce((n, x) => n * x, 1);

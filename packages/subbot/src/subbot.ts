@@ -1052,7 +1052,7 @@ export class Subbot {
       let r = await worker.transcribe(heard.pcm, heard.at, t1, opts, job.drop.signal);
       if (told === 'auto' && !this.stopped) {
         const en = { ...opts, language: 'en' };
-        r = await orEnglish(r, this.clear, () =>
+        r = await orEnglish(r, speech, this.clear, () =>
           worker.transcribe(heard.pcm, heard.at, t1, en, job.drop.signal),
         );
       }

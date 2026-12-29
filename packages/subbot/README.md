@@ -190,10 +190,10 @@ in Hindi.
 
 A few words tell little of a language: English in a hall came back as Welsh, Thai and Malay. So until
 one is known a window that sounds like another than English is written in English too, and that is
-kept unless the other is 5 times likelier (`FOREIGN` in `src/window.ts`), or 250 times for a
-language that few films are in. Once a window was clearly in one, the next need not be. In 205
-windows of 49 videos English was taken for another that was up to 3 times likelier, and of 38 that
-were rightly taken for another 35 were 13 times likelier or more.
+kept unless the other is 10 times likelier (`FOREIGN` in `src/window.ts`), or 500 times for a
+language that few films are in. Once a window was clearly in one, the next need not be, and once
+English was clearly heard another takes 500 times, or its neighbours, as later in a film. Of 74
+windows that were in another language 71 were 13 times likelier to be in it or more.
 
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and
