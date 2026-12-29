@@ -2,7 +2,7 @@ import type { MediaHint, QueryResult, QuerySubtitle } from '@subtitledb/core';
 import { describe, expect, it } from 'vitest';
 import { bestFile } from '../src/files.js';
 import { useMessages } from '../src/i18n.js';
-import { about, hintOf } from '../src/searchbox.js';
+import { about, hintOf, nameOnly } from '../src/searchbox.js';
 import type { Suggestion } from '../src/titles.js';
 
 const film: Suggestion = {
@@ -97,4 +97,12 @@ describe('the file for it', () => {
     };
     await expect(bestFile(hint, 'en', video, down)).rejects.toThrow('offline');
   });
+});
+
+it('begins a search with the name alone', () => {
+  expect(nameOnly('The Red House (1947) | Classic Film Noir Thriller')).toBe('The Red House');
+  expect(nameOnly('Get Lamp (2010) (documentary about interactive fiction)')).toBe('Get Lamp');
+  expect(nameOnly('Sintel - Open Movie')).toBe('Sintel');
+  expect(nameOnly('Spider-Man')).toBe('Spider-Man');
+  expect(nameOnly('[REC]')).toBe('[REC]');
 });

@@ -60,6 +60,7 @@
   "file.load": "فتح ملف",
   "file.notSub": "ليس ملف ترجمة",
   "bar.label": "عناصر التحكم في الترجمة",
+  "bar.name": "الترجمة",
   "bar.first": "أول سطر عند $1",
   "bar.earlier": "تقديم",
   "bar.later": "تأخير",

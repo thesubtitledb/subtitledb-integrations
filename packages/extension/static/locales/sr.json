@@ -60,6 +60,7 @@
   "file.load": "Otvori datoteku",
   "file.notSub": "Nije datoteka titla",
   "bar.label": "Kontrole titlova",
+  "bar.name": "Titlovi",
   "bar.first": "Први ред у $1",
   "bar.earlier": "Ranije",
   "bar.later": "Kasnije",

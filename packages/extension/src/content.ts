@@ -16,7 +16,7 @@ import { type Found, pageHint } from './hint.js';
 import { languageLabel, t, useMessages } from './i18n.js';
 import { watchKeys } from './keys.js';
 import { Overlay } from './overlay.js';
-import type { SearchActions } from './searchbox.js';
+import { nameOnly, type SearchActions } from './searchbox.js';
 import {
   ask,
   DEFAULT_DUAL,
@@ -224,7 +224,7 @@ function create(): ContentApi {
   const search = (video: HTMLVideoElement): SearchActions => ({
     guess() {
       try {
-        return pageHint(document, video, location.hostname).hint.title ?? '';
+        return nameOnly(pageHint(document, video, location.hostname).hint.title ?? '');
       } catch {
         return '';
       }
@@ -299,6 +299,10 @@ function create(): ContentApi {
           else ai?.sync(vid);
         }),
         stop: go(() => globalThis.__tsdbAi?.finish()),
+        open() {
+          const ai = globalThis.__tsdbAi;
+          if (!unreadable(video) && !loaded) ai?.warm();
+        },
         close() {
           // Nothing goes on that there is no way to stop any more.
           void globalThis.__tsdbAi?.finish();

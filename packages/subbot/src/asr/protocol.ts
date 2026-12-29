@@ -105,8 +105,11 @@ export interface Answer {
 }
 
 export type ToAudio =
-  /** With `ask` the page makes the requests: `fetch` below, answered by `fetched`. */
-  | { type: 'init'; role: 'audio'; source: SourceSpec; ask?: boolean }
+  /**
+   * With `ask` the page makes the requests: `fetch` below, answered by `fetched`. `first`: what
+   * the page may not have the worker asks for itself.
+   */
+  | { type: 'init'; role: 'audio'; source: SourceSpec; ask?: boolean | 'first' }
   /** `whole`: about that much from about there, in the pieces the film is fetched in. */
   | { type: 'read'; id: number; t0: number; t1: number; whole?: boolean }
   /** Nobody waits for that read any more. */

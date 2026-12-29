@@ -72,7 +72,7 @@ export function stepsFor(s: AiStatus): Step[] {
 const waiting = (w: 'load' | 'play') => t(w === 'play' ? 'ai.why.notStarted' : 'ai.waits');
 
 /**
- * The same in one line, for the bar on the video, and what goes under it: the last words that
+ * The same in one line, for the menu on the video, and what goes under it: the last words that
  * were heard, when there are any.
  */
 export function lineFor(s: AiStatus): { text: string; more: string } {
@@ -90,6 +90,57 @@ export function lineFor(s: AiStatus): { text: string; more: string } {
     text,
     more: (at?.part === undefined || at.value ? also?.label : at.more) || at?.more || '',
   };
+}
+
+/** What the label needs to know beside what runs. */
+export interface Around {
+  /** The title that was just picked. */
+  told: string;
+  /** What a run came to is still news. */
+  fresh: boolean;
+  /** There are lines on the video. */
+  lines: boolean;
+  /** When the first of them comes, in seconds, until it does. */
+  first: number | null;
+}
+
+/**
+ * The label on the video: one thing at a time, and nothing that counts. What runs, by the name
+ * of the button that started it, until its first line is known. Then when that comes.
+ */
+export function labelFor(s: AiStatus, a: Around): { text: string; busy: boolean } {
+  const is = (text: string, busy = false) => ({ text, busy });
+  const first = a.first === null ? '' : t('bar.first', clock(a.first));
+  const coming =
+    s.phase === 'loading' && s.step === 'model' ? s : s.phase === 'hearing' ? s.model : null;
+  switch (s.phase) {
+    case 'loading':
+    case 'listening':
+    case 'live':
+    case 'hearing':
+      if (coming?.total && coming.loaded < coming.total)
+        return is(t('ai.model', mb(coming.loaded), mb(coming.total)), true);
+      if (s.phase === 'hearing' && s.waits) return is(waiting(s.waits), true);
+      if (s.find) return is(t('find.sound'), true);
+      return first ? is(first) : is(t('ai.title'), !a.lines);
+    case 'paused':
+      return is(t('ai.paused'));
+    case 'syncing':
+      return is(s.waits ? waiting(s.waits) : t('sync.auto'), true);
+  }
+  const over =
+    s.phase === 'identified'
+      ? s.title?.name
+      : s.phase === 'synced' || s.phase === 'error'
+        ? t(s.message)
+        : s.phase === 'complete'
+          ? t('ai.done')
+          : s.phase === 'unknown'
+            ? t(s.late ? 'find.late' : 'find.none')
+            : '';
+  // With a subtitle on, what became of the rest is soon of no interest.
+  const news = a.told || ((a.fresh || !a.lines) && over);
+  return is(news || first || t('bar.name'));
 }
 
 function heard(s: Written, at: number, of: number): Partial<Step> {

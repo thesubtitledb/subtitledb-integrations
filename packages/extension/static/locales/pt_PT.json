@@ -60,6 +60,7 @@
   "file.load": "Abrir ficheiro",
   "file.notSub": "Não é um ficheiro de legendas",
   "bar.label": "Controlos das legendas",
+  "bar.name": "Legendas",
   "bar.first": "Primeira linha aos $1",
   "bar.earlier": "Antes",
   "bar.later": "Depois",

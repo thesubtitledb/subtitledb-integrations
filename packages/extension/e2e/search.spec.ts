@@ -61,7 +61,9 @@ test('a film found in the bar goes on the video, and the player hears no key', a
   if (!first) throw new Error('no lines');
   await over(page);
   expect(first.start).toBeGreaterThan(5000);
-  await expect.poll(() => said(page)).toMatch(/First line at \d+:\d\d/);
+  // After the title, which it says first.
+  expect(await said(page)).toContain('Sintel');
+  await expect.poll(() => said(page), { timeout: 15_000 }).toMatch(/First line at \d+:\d\d/);
   // And then it is there.
   await page.evaluate((s) => {
     (document.querySelector('video') as HTMLVideoElement).currentTime = s;

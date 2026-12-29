@@ -1,5 +1,5 @@
 /**
- * The search on the video: a field in the bar's place with the titles under it. A film's
+ * The search on the video: a field in the menu's place with the titles under it. A film's
  * subtitle goes on at once; a show asks for its episode first. It lives in the overlay's
  * closed shadow root and asks the background script for everything, as a page may forbid both
  * the requests and the pictures.
@@ -19,15 +19,13 @@ export interface SearchActions {
 }
 
 export const SEARCH_CSS = `
-.find{position:absolute;top:12px;left:12px;width:min(340px,calc(100% - 24px));box-sizing:border-box;
-  display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;border-radius:16px;
-  background:rgba(28,28,30,.92);color:#fff;text-align:start;
-  -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:0 0 0 .5px rgba(255,255,255,.16),0 12px 36px rgba(0,0,0,.45);
-  font:400 13px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+.panel{box-sizing:border-box;border-radius:10px;background:rgba(28,28,30,.92);color:#fff;
+  box-shadow:0 0 0 .5px rgba(255,255,255,.14),0 6px 20px rgba(0,0,0,.35)}
+.find{position:absolute;width:300px;display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;
+  text-align:start;font:400 12.5px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
   animation:find .16s ease-out}
 @keyframes find{from{opacity:0;transform:translateY(-6px)}}
-.find .top{display:flex;align-items:center;gap:2px;height:42px;padding:0 10px 0 6px;flex:none}
+.find .top{display:flex;align-items:center;gap:2px;height:36px;padding:0 10px 0 4px;flex:none}
 .find button{all:unset;box-sizing:border-box;cursor:pointer}
 .find .back{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;
   border-radius:50%;flex:none}
@@ -35,7 +33,7 @@ export const SEARCH_CSS = `
 .find .back svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;
   stroke-linejoin:round}
 .find[dir=rtl] .back svg{transform:scaleX(-1)}
-.find input{all:unset;flex:1;min-width:0;height:30px;font-size:15px;cursor:text;user-select:text}
+.find input{all:unset;flex:1;min-width:0;height:28px;font-size:13px;cursor:text;user-select:text}
 .find input::placeholder{color:rgba(235,235,245,.45)}
 .find input::selection{background:#0a84ff}
 .find .spin{width:14px;height:14px;margin:0;flex:none;box-sizing:border-box;border-radius:50%;
@@ -79,6 +77,12 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return e;
 }
 
+/** A page's name for a video without what it says about it: a search for all of it finds nothing. */
+export function nameOnly(title: string): string {
+  const [name = ''] = title.split(/\s*[|([]|\s[-–—]\s/);
+  return name.trim().length > 1 ? name.trim() : title;
+}
+
 /** Under a title's name: what it is, and when. */
 export function about(s: Suggestion): string {
   const kind = s.series
@@ -95,7 +99,7 @@ export function hintOf(s: Suggestion): MediaHint | null {
 }
 
 export class SearchBox {
-  readonly el = el('div', 'find');
+  readonly el = el('div', 'find panel');
   private readonly input = el('input');
   private readonly spin = el('span', 'spin');
   private readonly under = el('div', 'under');

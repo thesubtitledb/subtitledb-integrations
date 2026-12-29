@@ -4,7 +4,7 @@
  * and sees to it that a speech model is downloaded once.
  */
 import { localeLanguages } from '@subtitledb/core';
-import { MODEL_BYTES, modelUrl } from '@subtitledb/subbot';
+import { MODEL_BYTES, MODELS, modelUrl } from '@subtitledb/subbot';
 import { tagRequests } from './api.js';
 import { bestFile } from './files.js';
 import { loadMessages, locale, messages, pickLocale } from './i18n.js';
@@ -27,6 +27,9 @@ const does: Does = {
     return tab?.id === undefined ? false : offer({ tabId: tab.id, frameIds: [frameId ?? 0] });
   },
   'tsdb-model': ({ model }) => keepModel(model),
+  async 'tsdb-has-model'({ model }) {
+    return Boolean(await (await caches.open(MODEL_CACHE)).match(modelUrl(model)));
+  },
   'tsdb-titles': ({ q }) => suggest(q),
   'tsdb-seasons': ({ imdb }) => seasons(imdb),
   'tsdb-poster': async ({ path }) => picture(path),
@@ -47,6 +50,13 @@ chrome.runtime.onMessage.addListener((m, from, answer: (got: { ok: unknown } | n
   );
   return true;
 });
+
+// The model that both start with is here before it is first wanted. A browser that was not
+// online then has it after its next start.
+for (const on of [chrome.runtime.onInstalled, chrome.runtime.onStartup])
+  on.addListener(() => {
+    keepModel(MODELS.fast.live).catch((err) => console.info('SubtitleDB: no model yet', err));
+  });
 
 async function offer(target: { tabId: number; frameIds: number[] }): Promise<boolean> {
   const saved = await chrome.storage.sync.get([KEY_LANG, KEY_SETTINGS]);

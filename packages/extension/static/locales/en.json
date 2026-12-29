@@ -60,6 +60,7 @@
   "file.load": "Open file",
   "file.notSub": "Not a subtitle file",
   "bar.label": "Subtitle controls",
+  "bar.name": "Subtitles",
   "bar.first": "First line at $1",
   "bar.earlier": "Earlier",
   "bar.later": "Later",

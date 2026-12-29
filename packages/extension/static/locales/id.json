@@ -60,6 +60,7 @@
   "file.load": "Buka berkas",
   "file.notSub": "Bukan berkas subtitel",
   "bar.label": "Kontrol subtitel",
+  "bar.name": "Subtitel",
   "bar.first": "Baris pertama di $1",
   "bar.earlier": "Lebih awal",
   "bar.later": "Lebih lambat",

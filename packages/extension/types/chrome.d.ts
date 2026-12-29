@@ -8,6 +8,8 @@ declare namespace chrome {
     const id: string;
     function getURL(path: string): string;
     function sendMessage(message: unknown): Promise<unknown>;
+    const onInstalled: { addListener(cb: () => void): void };
+    const onStartup: { addListener(cb: () => void): void };
     const onMessage: {
       addListener(
         cb: (message: unknown, sender: unknown, reply: (response: unknown) => void) => boolean,

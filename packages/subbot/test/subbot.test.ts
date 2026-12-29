@@ -516,6 +516,20 @@ describe('the whole file', () => {
     expect(states.at(-1)?.state).toBe('complete');
   });
 
+  it('has the model in as well where the host says that it is on this device', async () => {
+    const { spawn, log } = fakeSpawn({ truth: lines(20), duration: 20 });
+    const assets = { wasmUrl: 'w', modelUrl: 'm', cacheName: 'mine' };
+    const asked: string[] = [];
+    const kept = async (url: string, cache?: string) => {
+      asked.push(`${cache} ${url}`);
+      return true;
+    };
+    expect(await settle(warmUp(spawn, assets, kept))).toBe(true);
+    expect(asked).toEqual(['mine m']);
+    expect(log.loads).toBe(1);
+    dropWarm();
+  });
+
   it('starts no warm worker while a run is on', async () => {
     const { spawn, log } = fakeSpawn({ truth: lines(20), duration: 20 });
     const assets = { wasmUrl: 'w', modelUrl: 'm', cacheName: 'c' };

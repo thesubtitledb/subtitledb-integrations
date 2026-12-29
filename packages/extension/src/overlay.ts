@@ -8,11 +8,10 @@
  * is the fullscreen element nothing can sit over it, so the same cues go on a native
  * text track for exactly that time.
  *
- * The box also holds the control bar: a small pill at the top of the video that
- * appears while the pointer moves over it. With a subtitle it moves the lines, puts them in
- * time with the sound, resizes them, hides them or takes them off. Without one it names the
- * film by its sound, has SubBot write what is said, and tells how far that is. A title can be
- * searched for with or without one: searchbox.ts then takes the bar's place.
+ * At the left edge of the player is one small label, seen while the pointer moves: what is going
+ * on, in a word or two. Pointed at, it opens the one menu there is, with a word on every button:
+ * what can be started, what runs, or what can be done with the subtitle that is on. A title can
+ * be searched for with or without one: searchbox.ts then takes the menu's place, and looks alike.
  *
  * A second subtitle, in another language, is drawn as a block of its own under or over
  * the first, or at the top of the video.
@@ -31,7 +30,7 @@ import {
   type Style,
   secondColor,
 } from './shared.js';
-import { clock, lineFor } from './steps.js';
+import { labelFor, lineFor } from './steps.js';
 
 const CSS = `
 :host{all:initial}
@@ -42,66 +41,48 @@ const CSS = `
 .sub.blur{filter:blur(.3em)}
 .line{padding:.04em .34em;border-radius:.14em;text-align:center;white-space:pre-wrap;
   -webkit-box-decoration-break:clone;box-decoration-break:clone}
-.bar{position:absolute;top:12px;left:12px;transform:translateY(-6px);display:flex;align-items:center;
-  gap:2px;padding:4px;border-radius:999px;background:rgba(44,44,46,.86);color:#fff;
-  -webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);
-  box-shadow:0 0 0 .5px rgba(255,255,255,.12),0 6px 20px rgba(0,0,0,.35);
-  font:500 13px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
-  opacity:0;pointer-events:none;transition:opacity 1.5s ease,transform 1.5s ease;white-space:nowrap;
-  font-variant-numeric:tabular-nums;max-width:calc(100% - 24px);box-sizing:border-box}
-.bar.on{opacity:1;transform:none;pointer-events:auto;transition-duration:.15s}
-.bar button{all:unset;box-sizing:border-box;height:30px;min-width:30px;padding:0 10px;border-radius:999px;
-  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:inherit}
-.bar button:hover{background:rgba(255,255,255,.14)}
-.bar button[aria-pressed=true]{color:rgba(235,235,245,.45)}
-.bar .part{display:flex;align-items:center;gap:2px;min-width:0}
-.bar .text{gap:6px;min-width:0;flex:0 1 auto}
-.bar .text span,.bar .say b,.bar .say small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  line-height:1.35}
-.bar .say{display:flex;flex-direction:column;min-width:0;max-width:44ch;padding:0 6px}
-.bar .say b{font-weight:500}
-.bar .say small{font-size:11px;color:rgba(235,235,245,.6)}
-.bar .msg{padding:0 8px;color:rgba(235,235,245,.6);max-width:26ch;overflow:hidden;text-overflow:ellipsis;
-  line-height:1.35}
-.bar .when{color:#fff;flex:none;max-width:none}
-.bar .spin{flex:none;width:14px;height:14px;margin-inline-start:8px;box-sizing:border-box;border-radius:50%;
-  border:2px solid rgba(255,255,255,.25);border-top-color:#64b5ff;animation:spin .8s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-.bar button:active{background:rgba(255,255,255,.24)}
+.pic{position:absolute;inset:0;overflow:hidden}
+.bar{position:absolute;display:flex;flex-direction:column;align-items:flex-start;gap:4px;color:#fff;
+  font:500 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+  opacity:0;pointer-events:none;transition:opacity 1.5s ease;white-space:nowrap;
+  font-variant-numeric:tabular-nums;box-sizing:border-box}
+.bar.on{opacity:1;pointer-events:auto;transition-duration:.15s}
+.bar button{all:unset;box-sizing:border-box;cursor:pointer;color:inherit}
 .bar button:focus-visible{outline:2px solid #0a84ff;outline-offset:1px}
-.bar output{min-width:52px;padding:0 6px;text-align:center;color:rgba(235,235,245,.6)}
-.bar i{width:1px;height:16px;background:rgba(255,255,255,.18);margin:0 3px}
-.bar svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.bar.runs{gap:0;padding:2px;border-radius:14px;font-size:11px}
-.bar.runs button{height:24px;min-width:24px;padding:0 7px;border-radius:12px}
-.bar.runs .say{max-width:28ch;padding:0 4px}
-.bar.runs .say b,.bar.runs .say small{line-height:1.25}
-.bar.runs .say small{font-size:10px}
-.bar.runs .spin{width:11px;height:11px;margin-inline-start:6px}
-.bar.runs svg{width:13px;height:13px}
-.bar.small .text svg{display:none}
-.bar.small button{padding:0 7px;min-width:28px}
-.bar.small output{min-width:40px;padding:0}
+.bar svg{flex:none;width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;
+  stroke-linejoin:round}
+.bar .chip{display:flex;align-items:center;gap:6px;height:24px;max-width:100%;padding:0 9px;
+  border-radius:8px;background:rgba(28,28,30,.62)}
+.bar.open .chip,.bar .chip:hover{background:rgba(28,28,30,.92)}
+.bar .chip span:last-child{overflow:hidden;text-overflow:ellipsis;line-height:1.4}
+.bar .spin{flex:none;width:10px;height:10px;box-sizing:border-box;border-radius:50%;
+  border:1.5px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bar .menu{width:216px;max-width:100%;padding:4px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.bar .menu button.row{display:flex;align-items:center;gap:9px;width:100%;height:30px;padding:0 8px;border-radius:7px}
+.bar .menu button:hover{background:rgba(255,255,255,.13)}
+.bar .menu button:active{background:rgba(255,255,255,.22)}
+.bar .row span{overflow:hidden;text-overflow:ellipsis;line-height:1.4}
+.bar .pair{display:flex;align-items:center;height:30px;padding-inline-start:8px}
+.bar .pair>span{flex:1;overflow:hidden;text-overflow:ellipsis;line-height:1.4;color:rgba(235,235,245,.6)}
+.bar .pair button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border-radius:7px}
+.bar output{min-width:50px;text-align:center}
+.bar .say{padding:5px 8px 6px;white-space:normal}
+.bar .say b,.bar .say small{display:block;font-size:12px;line-height:1.4;font-weight:500}
+.bar .say small{color:rgba(235,235,245,.6);font-weight:400}
+.bar hr{all:unset;display:block;height:1px;margin:4px 8px;background:rgba(255,255,255,.12)}
 @media (prefers-reduced-motion:reduce){.bar{transition:none}}
 ${SEARCH_CSS}`;
 
-/** The bar fades this long after the pointer last moved over the video, also while something runs. */
+/** The label fades this long after the pointer last moved over the video, also while something runs. */
 const BAR_IDLE_MS = 2500;
 /** And this long after the pointer leaves the video. */
 const BAR_LEAVE_MS = 600;
-/** The top of the video the bar takes, in px. */
-const BAR_ROOM = 58;
-/** A video narrower than this has no room for the second subtitle's buttons. */
-const BAR_WIDE = 640;
-/** Nor, narrower than this, for AI transcription beside a subtitle's own. */
-const BAR_FULL = 960;
-/** Nor, narrower than this, for the text size. */
-const BAR_SIZES = 580;
-/** Nor, narrower than this, for the text size beside a second subtitle's, or for any of them
- * beside what a run came to. */
-const BAR_ROOMY = 860;
-/** Narrower than this it has words without pictures. */
-const BAR_MIN = 470;
+/** The menu closes this long after the pointer leaves it: it may cut a corner. */
+const MENU_LEAVE_MS = 300;
+/** From the player's edge to the label, in px, and the label's own height. */
+const EDGE = 8;
+const LABEL = 24;
 /** How long what a run came to stays up by itself. */
 const SAY_MS = 5000;
 
@@ -174,6 +155,8 @@ export interface OverlayOptions {
     sync(): void;
     /** Ends what runs, and takes off what it wrote. */
     stop(): void;
+    /** The menu is open: something may be started from it. */
+    open(): void;
     /** No more bar on this video. */
     close(): void;
     search: SearchActions;
@@ -195,7 +178,8 @@ type IconName =
   | 'write'
   | 'sync'
   | 'search'
-  | 'back';
+  | 'back'
+  | 'stop';
 
 /** Icon paths; built with createElementNS, as pages with Trusted Types refuse innerHTML. */
 const ICON: Record<IconName, string[]> = {
@@ -215,6 +199,7 @@ const ICON: Record<IconName, string[]> = {
   write: ['M3 5h14v10H3zM6 11.5h3M11 11.5h3M6 8.5h8'],
   search: ['M14 8.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z', 'M12.6 12.6 17 17'],
   back: ['M12.5 4 6.5 10l6 6'],
+  stop: ['M5.5 5.5h9v9h-9z'],
   sync: [
     'M4 9a6 6 0 0 1 10.5-3L16 7.5M16 4v3.5h-3.5',
     'M16 11a6 6 0 0 1-10.5 3L4 12.5M4 16v-3.5h3.5',
@@ -245,6 +230,25 @@ function part(): HTMLDivElement {
 function write(el: HTMLElement, text: string): void {
   el.hidden = !text;
   if (el.textContent !== text) el.textContent = text;
+}
+
+/**
+ * The player around the picture: it may be wider, with black at both sides, and there the label
+ * is in nobody's way. Its background tells it from a page that has the video in its middle.
+ */
+export function playerRect(video: Element, r: DOMRect): DOMRect {
+  let best = r;
+  let e: Element | null = video;
+  for (let i = 0; i < 8 && e; i++) {
+    e = e.parentElement ?? ((e.getRootNode() as ShadowRoot).host as Element | undefined) ?? null;
+    if (!e || e === document.body) break;
+    const p = e.getBoundingClientRect();
+    const high = Math.abs(p.top - r.top) <= 2 && Math.abs(p.bottom - r.bottom) <= 2;
+    const middle = Math.abs(r.left - p.left - (p.right - r.right)) <= 4;
+    if (!high || !middle || p.width <= best.width || p.left < 0) continue;
+    if (!/^(transparent|rgba\(.*, 0\))$/.test(getComputedStyle(e).backgroundColor)) best = p;
+  }
+  return best;
 }
 
 /** One subtitle's lines. */
@@ -283,38 +287,34 @@ export class Overlay {
   private hidden2 = false;
   private dual: Dual;
   private pointer: { x: number; y: number } | null = null;
-  /** The bar's buttons for the second subtitle. */
+  /** The menu's buttons for the second subtitle. */
   private readonly extra: HTMLElement[] = [];
   private readonly hide2Btn: HTMLButtonElement;
-  private readonly bar: HTMLDivElement;
+  /** The label and its menu. */
+  private readonly bar = document.createElement('div');
+  private readonly chip = document.createElement('button');
+  private readonly spin = document.createElement('span');
+  private readonly label = document.createElement('span');
+  private readonly menu = document.createElement('div');
+  private menuOpen = false;
+  private folding: ReturnType<typeof setTimeout> | undefined;
   private readonly readout: HTMLOutputElement;
   private readonly hideBtn: HTMLButtonElement;
-  /** The three things the bar can be: what can be started, what runs, and a subtitle's buttons. */
-  private readonly ask = part();
+  /** What the menu has: what runs, a subtitle's own, and what can be started. */
   private readonly run = part();
   private readonly subs = part();
-  private readonly size = part();
-  private readonly msg = document.createElement('span');
+  private readonly ask = part();
   private readonly say = document.createElement('b');
-  private readonly sayBox = document.createElement('div');
   private readonly saySmall = document.createElement('small');
-  private readonly spin = document.createElement('span');
-  private readonly stopBtn: HTMLButtonElement;
   private readonly identifyBtn: HTMLButtonElement;
   private readonly writeBtn: HTMLButtonElement;
-  private readonly againBtn: HTMLButtonElement;
-  /** What a run came to, before a subtitle's buttons. */
-  private readonly news = document.createElement('span');
   private newsUntil = 0;
   /** The title that was picked in the search. */
   private told = '';
-  /** When the first line comes, until it does: a film is named long before anybody speaks. */
-  private readonly when = document.createElement('span');
   private readonly search: SearchBox;
-  /** The search beside a subtitle's buttons. */
-  private readonly findBtn: HTMLButtonElement;
   private readonly root: ShadowRoot;
   private readonly syncBtn: HTMLButtonElement;
+  private readonly opened: () => void;
   private barOn: boolean;
   private status: AiStatus = { phase: 'idle' };
   /** Its sound can be listened to. */
@@ -324,7 +324,8 @@ export class Overlay {
   private track: TextTrack | null = null;
   private trackBuilt = false;
   private barUntil = 0;
-  private rect: DOMRect | null = null;
+  /** The picture and what the player has beside it. */
+  private player: DOMRect | null = null;
   /** The video that the subtitle is on, and the page it started on. */
   private film = { src: '', duration: 0, page: '' };
   private style: Style;
@@ -354,14 +355,14 @@ export class Overlay {
     this.wrap.className = 'wrap';
     this.top = document.createElement('div');
     this.top.className = 'wrap';
-    root.append(sheet, this.top, this.wrap);
+    const pic = document.createElement('div');
+    pic.className = 'pic';
+    pic.append(this.top, this.wrap);
+    root.append(sheet, pic);
     this.arrange();
     const a = o.actions;
-    const bar = document.createElement('div');
-    this.bar = bar;
+    const { bar, chip, menu } = this;
     bar.className = 'bar';
-    bar.setAttribute('role', 'toolbar');
-    bar.setAttribute('aria-label', t('bar.label'));
     if (isRtl()) bar.dir = 'rtl';
     const btn = (label: string, face: Node, fn: () => void) => {
       const b = document.createElement('button');
@@ -375,76 +376,108 @@ export class Overlay {
       });
       return b;
     };
-    /** A button that says what it does. */
-    const named = (label: string, face: Node, fn: () => void) => {
-      const b = btn(label, face, fn);
+    /** A row of the menu. `stays`: it may be pressed again, and the menu stays open. */
+    const row = (label: string, face: IconName, fn: () => void, stays = false) => {
+      const b = btn(label, icon(ICON[face]), () => {
+        if (!stays) this.fold();
+        fn();
+      });
       const s = document.createElement('span');
       s.textContent = label;
-      b.className = 'text';
+      b.className = 'row';
       b.append(s);
       return b;
     };
-    const sep = () => document.createElement('i');
+    /** Less and more of something, with its name before them. */
+    const pair = (label: string, ...kids: Node[]) => {
+      const e = document.createElement('div');
+      e.className = 'pair';
+      const s = document.createElement('span');
+      s.textContent = label;
+      e.append(s, ...kids);
+      return e;
+    };
+    const line = () => document.createElement('hr');
 
-    this.msg.className = 'msg';
-    this.identifyBtn = named(t('find.sound'), icon(ICON.sound), () => a.identify());
-    this.writeBtn = named(t('ai.title'), icon(ICON.write), () => a.transcribe());
-    this.search = new SearchBox(a.search, icon(ICON.back), () => this.peek(BAR_IDLE_MS));
-    if (isRtl()) this.search.el.dir = 'rtl';
-    const find = () => named(t('search.go'), icon(ICON.search), () => this.search.start());
-    this.findBtn = find();
-    this.ask.append(this.msg, find(), this.identifyBtn, this.writeBtn);
-
+    chip.type = 'button';
+    chip.className = 'chip';
+    chip.setAttribute('aria-expanded', 'false');
+    this.label.setAttribute('aria-live', 'polite');
     this.spin.className = 'spin';
-    const said = this.sayBox;
+    chip.append(this.spin, this.label);
+    // A finger has no way to point: it opens and closes the menu by a press.
+    chip.addEventListener('pointerenter', (e) => e.pointerType !== 'touch' && this.unfold());
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.menuOpen && (e as PointerEvent).pointerType !== 'mouse') this.fold();
+      else this.unfold();
+    });
+    bar.addEventListener('pointerenter', () => clearTimeout(this.folding));
+    bar.addEventListener('pointerleave', () => {
+      clearTimeout(this.folding);
+      this.folding = setTimeout(() => this.fold(), MENU_LEAVE_MS);
+    });
+    menu.className = 'menu panel';
+    menu.setAttribute('role', 'toolbar');
+    menu.setAttribute('aria-label', t('bar.label'));
+
+    const said = document.createElement('div');
     said.className = 'say';
     this.saySmall.dir = 'auto';
     said.append(this.say, this.saySmall);
-    this.stopBtn = named(t('ai.stop'), document.createTextNode(''), () => a.stop());
-    this.run.append(this.spin, said, this.stopBtn);
-    for (const e of [this.msg, this.news, this.when]) e.setAttribute('role', 'status');
-    this.news.className = 'msg';
-    this.when.className = 'msg when';
-    this.againBtn = named(t('ai.title'), icon(ICON.write), () => a.transcribe());
+    this.run.append(
+      said,
+      row(t('ai.stop'), 'stop', () => a.stop()),
+    );
 
     this.readout = document.createElement('output');
     this.readout.dir = 'ltr';
-    this.hideBtn = btn(t('bar.hide'), icon(ICON.hide), () => a.hide());
-    this.syncBtn = named(t('sync.auto'), icon(ICON.sync), () => a.sync());
-    this.size.append(
-      sep(),
-      btn(t('bar.smaller'), letter('−'), () => a.size(-0.4)),
-      btn(t('bar.bigger'), letter('+'), () => a.size(0.4)),
-    );
-    this.hide2Btn = btn(t('dual.hide'), document.createTextNode('2'), () => a.hideSecond());
+    this.hideBtn = row(t('bar.hide'), 'hide', () => a.hide(), true);
+    this.hide2Btn = row(t('dual.hide'), 'hide', () => a.hideSecond(), true);
     this.extra.push(
-      sep(),
-      btn(t('bar.swap'), icon(ICON.swap), () => a.swap()),
+      row(t('bar.swap'), 'swap', () => a.swap(), true),
       this.hide2Btn,
     );
-    if (a.repeat) this.extra.push(btn(t('bar.repeat'), icon(ICON.repeat), a.repeat));
+    if (a.repeat) this.extra.push(row(t('bar.repeat'), 'repeat', a.repeat, true));
+    this.syncBtn = row(t('sync.auto'), 'sync', () => a.sync());
     this.subs.append(
-      this.news,
-      this.when,
-      btn(t('bar.earlier'), icon(ICON.earlier), () => a.shift(-500)),
-      this.readout,
-      btn(t('bar.later'), icon(ICON.later), () => a.shift(500)),
+      pair(
+        t('now.sync'),
+        btn(t('bar.earlier'), icon(ICON.earlier), () => a.shift(-500)),
+        this.readout,
+        btn(t('bar.later'), icon(ICON.later), () => a.shift(500)),
+      ),
       this.syncBtn,
-      this.findBtn,
-      this.againBtn,
-      this.size,
-      sep(),
-      this.hideBtn,
+      pair(
+        t('style.size'),
+        btn(t('bar.smaller'), letter('−'), () => a.size(-0.4)),
+        btn(t('bar.bigger'), letter('+'), () => a.size(0.4)),
+      ),
       ...this.extra,
-      btn(t('bar.remove'), icon(ICON.remove), () => a.remove()),
+      this.hideBtn,
+      row(t('bar.remove'), 'remove', () => a.remove()),
+      line(),
     );
-    bar.append(
-      this.ask,
+
+    this.search = new SearchBox(a.search, icon(ICON.back), () => this.peek(BAR_IDLE_MS));
+    if (isRtl()) this.search.el.dir = 'rtl';
+    this.identifyBtn = row(t('find.sound'), 'sound', () => a.identify());
+    this.writeBtn = row(t('ai.title'), 'write', () => a.transcribe());
+    this.ask.append(
+      row(t('search.go'), 'search', () => this.search.start()),
+      this.identifyBtn,
+      this.writeBtn,
+    );
+    menu.append(
       this.run,
       this.subs,
-      sep(),
-      btn(t('bar.close'), icon(ICON.close), () => a.close()),
+      this.ask,
+      line(),
+      row(t('bar.close'), 'close', () => a.close()),
     );
+    menu.hidden = true;
+    this.opened = a.open;
+    bar.append(chip, menu);
     quiet(bar);
     quiet(this.search.el);
     root.append(bar, this.search.el);
@@ -507,6 +540,20 @@ export class Overlay {
     this.newsUntil = performance.now() + SAY_MS;
     this.peek(SAY_MS);
     this.syncBar();
+  }
+
+  private unfold(): void {
+    clearTimeout(this.folding);
+    if (this.menuOpen) return;
+    this.menuOpen = true;
+    this.placed = '';
+    this.peek(BAR_IDLE_MS);
+    this.opened();
+  }
+
+  private fold(): void {
+    clearTimeout(this.folding);
+    this.menuOpen = false;
   }
 
   /** A key pressed in our box: whether it is for the search. */
@@ -588,6 +635,7 @@ export class Overlay {
 
   destroy(): void {
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.folding);
     document.removeEventListener('pointermove', this.moved, { capture: true });
     document.removeEventListener('pointerdown', this.elsewhere, true);
     this.host.remove();
@@ -599,7 +647,7 @@ export class Overlay {
 
   private readonly moved = (e: PointerEvent) => {
     this.pointer = { x: e.clientX, y: e.clientY };
-    const r = this.rect;
+    const r = this.player;
     if (!r) return;
     if (
       e.clientX >= r.left &&
@@ -616,54 +664,45 @@ export class Overlay {
 
   /** A press on the player ends the search. */
   private readonly elsewhere = (e: Event) => {
-    if (!e.composedPath().includes(this.host)) this.search.close();
+    if (e.composedPath().includes(this.host)) return;
+    this.search.close();
+    this.fold();
   };
 
   private syncBar(): void {
     this.readout.textContent = formatOffset(this.offsetMs);
-    const label = t(this.hidden ? 'bar.show' : 'bar.hide');
-    this.hideBtn.title = label;
-    this.hideBtn.setAttribute('aria-label', label);
-    this.hideBtn.setAttribute('aria-pressed', String(this.hidden));
-    this.hideBtn.replaceChildren(icon(this.hidden ? ICON.show : ICON.hide));
-    const label2 = t(this.hidden2 ? 'dual.show' : 'dual.hide');
-    this.hide2Btn.title = label2;
-    this.hide2Btn.setAttribute('aria-label', label2);
-    this.hide2Btn.setAttribute('aria-pressed', String(this.hidden2));
+    const toggle = (b: HTMLButtonElement, hidden: boolean, label: string) => {
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.setAttribute('aria-pressed', String(hidden));
+      b.querySelector('svg')?.replaceWith(icon(hidden ? ICON.show : ICON.hide));
+      const s = b.querySelector('span');
+      if (s) s.textContent = label;
+    };
+    toggle(this.hideBtn, this.hidden, t(this.hidden ? 'bar.show' : 'bar.hide'));
+    toggle(this.hide2Btn, this.hidden2, t(this.hidden2 ? 'dual.show' : 'dual.hide'));
 
     const s = this.status;
     const line = lineFor(s);
     const runs = Boolean(line.text);
+    const some = this.cues.length > 0;
     this.run.hidden = !runs;
-    this.subs.hidden = runs || !this.cues.length;
-    this.ask.hidden = runs || this.cues.length > 0;
-    this.bar.classList.toggle('runs', runs);
-
+    this.subs.hidden = runs || !some;
+    this.ask.hidden = runs;
+    for (const e of this.extra) e.hidden = !this.cues2.length;
+    for (const b of [this.syncBtn, this.identifyBtn, this.writeBtn]) b.hidden = !this.can;
     write(this.say, line.text);
     write(this.saySmall, line.more);
-    const failed =
-      s.phase === 'unknown'
-        ? s.late
-          ? 'find.late'
-          : 'find.none'
-        : s.phase === 'error'
-          ? s.message
-          : '';
-    write(this.msg, failed ? t(failed) : s.phase === 'complete' ? t('ai.done') : '');
-    const news =
-      this.told ||
-      (s.phase === 'identified'
-        ? s.title?.name
-        : s.phase === 'synced' || s.phase === 'error'
-          ? t(s.message)
-          : s.phase === 'complete' && t('ai.done'));
-    write(this.news, (performance.now() < this.newsUntil && news) || '');
-    const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
-    const ahead = first - this.video.currentTime > 1;
-    write(this.when, ahead ? t('bar.first', clock(first)) : '');
-    this.identifyBtn.hidden = !this.can;
-    this.writeBtn.hidden = !this.can;
 
+    const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
+    const { text, busy } = labelFor(s, {
+      told: performance.now() < this.newsUntil ? this.told : '',
+      fresh: performance.now() < this.newsUntil,
+      lines: some,
+      first: first - this.video.currentTime > 1 ? first : null,
+    });
+    write(this.label, text);
+    this.spin.hidden = !busy;
     this.placed = '';
   }
 
@@ -713,12 +752,14 @@ export class Overlay {
     const up =
       this.useful &&
       (performance.now() < this.barUntil || this.bar.querySelector(':focus-visible') !== null);
-    if (!up) this.bar.classList.remove('on');
-    if (visible) this.rect = rect;
+    if (!up) {
+      this.bar.classList.remove('on');
+      this.fold();
+    }
     // Hidden subtitles keep the box while there is a bar to bring them back. Without any it is
     // there for the bar alone, which the keyboard finds also when it is not seen.
     if (!visible || (this.hidden && !this.barOn) || (!this.cues.length && !this.useful)) {
-      if (!visible) this.rect = null;
+      if (!visible) this.player = null;
       if (this.host.isConnected) this.host.remove();
       return;
     }
@@ -727,6 +768,11 @@ export class Overlay {
     this.place(rect);
     this.paint();
     if (!this.useful) this.search.close();
+    if (this.menu.hidden === this.menuOpen) {
+      this.menu.hidden = !this.menuOpen;
+      this.bar.classList.toggle('open', this.menuOpen);
+      this.chip.setAttribute('aria-expanded', String(this.menuOpen));
+    }
     this.bar.hidden = !this.useful || this.search.open;
     this.bar.classList.toggle('on', up);
   };
@@ -746,30 +792,29 @@ export class Overlay {
       'pointer-events:none',
       'z-index:2147483647',
       'display:block',
-      'overflow:hidden',
       `font-size:${fs.toFixed(1)}px`,
     ].join(';');
     const edge = (r.height * this.style.bottom) / 100;
     this.wrap.style.bottom = `${edge.toFixed(1)}px`;
-    // Clear of the control bar, which is up there too.
-    this.top.style.top = `${Math.max(edge, this.barOn ? BAR_ROOM : 0).toFixed(1)}px`;
+    const player = playerRect(this.video, r);
+    this.player = player;
+    const left = `${player.left - r.left + EDGE}px`;
+    for (const e of [this.bar, this.search.el]) {
+      e.style.left = left;
+      e.style.top = `${EDGE}px`;
+      e.style.maxWidth = `${player.width - 2 * EDGE}px`;
+    }
+    // Clear of the label, which is up there too, where the two would meet.
+    this.top.style.top = `${Math.max(edge, this.barOn ? EDGE + LABEL + 4 : 0).toFixed(1)}px`;
     for (const w of [this.wrap, this.top]) {
       w.style.fontFamily = FAMILY[this.style.font];
       w.style.fontWeight = String(this.style.weight);
     }
     this.second.el.style.fontSize = `${this.dual.size}em`;
-    const brief = !this.news.hidden && r.width < BAR_ROOMY;
-    const two = this.cues2.length > 0 && r.width >= BAR_WIDE;
-    for (const e of this.extra) e.hidden = !two || brief;
-    if (!brief && r.width < BAR_SIZES) this.when.hidden = true;
-    const full = two || !this.when.hidden;
-    this.size.hidden = brief || r.width < (full ? BAR_ROOMY : BAR_SIZES);
-    for (const b of [this.syncBtn, this.findBtn])
-      b.hidden = brief || (b === this.syncBtn && !this.can);
-    // As much of the list as there is room for over the lines.
-    this.search.el.style.maxHeight = `${Math.max(120, Math.min(380, r.height * 0.75 - 12)).toFixed(0)}px`;
-    this.againBtn.hidden = !this.can || r.width < BAR_FULL;
-    this.bar.classList.toggle('small', r.width < BAR_MIN);
+    // As much of a list as there is room for over the lines.
+    const room = (part: number) => `${Math.max(110, r.height * part - EDGE).toFixed(0)}px`;
+    this.menu.style.maxHeight = room(0.9 - LABEL / r.height);
+    this.search.el.style.maxHeight = `min(380px, ${room(0.75)})`;
   }
 
   private paint(): void {

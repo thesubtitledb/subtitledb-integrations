@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useMessages } from '../src/i18n.js';
 import type { AiStatus } from '../src/shared.js';
-import { lineFor, stepsFor } from '../src/steps.js';
+import { labelFor, lineFor, stepsFor } from '../src/steps.js';
 
 beforeAll(() =>
   useMessages(
@@ -83,5 +83,54 @@ describe('what is shown of a run', () => {
   it('nothing once it is over', () => {
     for (const phase of ['idle', 'complete', 'unknown'] as const)
       expect(stepsFor({ phase })).toEqual([]);
+  });
+});
+
+describe('the label on the video', () => {
+  const none = { told: '', fresh: false, lines: false, first: null };
+  const live: AiStatus = {
+    phase: 'live',
+    covered: 42,
+    duration: 5439,
+    words: 9,
+    said: [{ at: 29, text: 'There is a machine' }],
+    language: 'en',
+  };
+  const says = (s: AiStatus, a = {}) => labelFor(s, { ...none, ...a });
+
+  it('names what runs, and counts nothing but a download', () => {
+    const load = { phase: 'loading', loaded: 0, total: 0, quality: 'fast' } as const;
+    const writes = { text: 'AI transcription', busy: true };
+    expect(says({ ...load, step: 'engine' })).toEqual(writes);
+    expect(says({ ...load, step: 'audio' })).toEqual(writes);
+    expect(says({ phase: 'listening' })).toEqual(writes);
+    expect(says(live)).toEqual(writes);
+    expect(says({ ...load, step: 'model', loaded: 11e6, total: 44e6 }).text).toBe(
+      'Downloading 11 MB of 44 MB',
+    );
+    // The same words all the way, also while it looks something up.
+    for (const doing of ['hear', 'ask'] as const)
+      expect(says({ ...hearing, doing })).toEqual({ text: 'Auto identify video', busy: true });
+    expect(says({ ...hearing, waits: 'play' }).text).toBe('Press play first');
+    expect(says({ phase: 'syncing' }).text).toBe('Auto sync');
+  });
+
+  it('says when the first line comes, and then that it is at work', () => {
+    expect(says(live, { lines: true, first: 29 })).toEqual({
+      text: 'First line at 0:29',
+      busy: false,
+    });
+    expect(says(live, { lines: true })).toEqual({ text: 'AI transcription', busy: false });
+    expect(says({ phase: 'idle' }, { lines: true, first: 107 }).text).toBe('First line at 1:47');
+  });
+
+  it('tells what came of it, and with a subtitle on only for a moment', () => {
+    const named: AiStatus = { phase: 'identified', title: { name: 'Sintel', hint: {} } };
+    expect(says(named, { fresh: true, lines: true, first: 107 }).text).toBe('Sintel');
+    expect(says(named, { lines: true, first: 107 }).text).toBe('First line at 1:47');
+    expect(says(named, { lines: true }).text).toBe('Subtitles');
+    expect(says({ phase: 'unknown' }).text).toBe('Not recognised');
+    expect(says({ phase: 'idle' }, { told: 'Sintel', lines: true }).text).toBe('Sintel');
+    expect(says({ phase: 'idle' })).toEqual({ text: 'Subtitles', busy: false });
   });
 });

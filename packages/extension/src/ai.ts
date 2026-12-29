@@ -39,7 +39,9 @@ import {
   runTranscription,
   type Spawn,
   type SubbotState,
+  takeWarm,
   type WorkerLike,
+  warmUp,
 } from '@subtitledb/subbot';
 import type { SourceSpec } from '@subtitledb/subbot/listen';
 import { RATE, wordCount } from '@subtitledb/subbot/server';
@@ -61,7 +63,7 @@ import {
   type Waits,
 } from './shared.js';
 import { open, type Played } from './sound.js';
-import { type Feed, type From, sourceOf } from './source.js';
+import { byList, byPage, type From, sourceOf } from './source.js';
 import { stretch } from './stretches.js';
 
 export interface AiApi {
@@ -72,6 +74,8 @@ export interface AiApi {
   sync(vid: number): AiStatus;
   /** Everything ends, and what was written goes. */
   stop(): void;
+  /** Something may be started soon: the model is made ready, where it is on this device. */
+  warm(): void;
   /** The same, but the lines written so far stay on the video as a subtitle. */
   finish(): Promise<void>;
   status(): AiStatus;
@@ -87,6 +91,12 @@ const CACHE = MODEL_CACHE;
 
 /** The model is wanted again: it is kept, also when the run ends before the worker did that. */
 const keepModel = (model: string) => void ask('tsdb-model', { model }).catch(() => {});
+/** What a run needs of a model. Those of the extension are kept for all sites. */
+const assets = (model: string | null) => ({
+  wasmUrl: chrome.runtime.getURL('subbot.wasm'),
+  modelUrl: model && modelUrl(model),
+  cacheName: CACHE,
+});
 /** A film whose first loaded part starts later than this is not named: only openings are known. */
 const LATE = 120;
 
@@ -152,22 +162,20 @@ function create(): AiApi {
     let coming: { loaded: number; total: number } | null = { loaded: 0, total };
     const ac = new AbortController();
     let sound: Played | null = null;
-    const asr = new AsrWorker(
-      bridge(),
-      {
-        wasmUrl: chrome.runtime.getURL('subbot.wasm'),
-        modelUrl: modelUrl(model),
-        cacheName: CACHE,
-      },
-      (what, loaded, all) => {
-        // It is still being stored once it is in.
-        if (what !== 'model' || !coming) return;
-        coming = { loaded, total: all || total };
-        if (status.phase === 'hearing') live({ ...status, model: coming });
-        else live({ phase: 'loading', step: 'model', ...coming, quality: 'fast' });
-      },
-      () => {},
-    );
+    const come = (what: 'wasm' | 'model', loaded: number, all: number) => {
+      // It is still being stored once it is in.
+      if (what !== 'model' || !coming) return;
+      coming = { loaded, total: all || total };
+      if (status.phase === 'hearing') live({ ...status, model: coming });
+      else live({ phase: 'loading', step: 'model', ...coming, quality: 'fast' });
+    };
+    const ready = takeWarm(assets(model));
+    const asr = ready ?? new AsrWorker(bridge(), assets(model), come, () => {});
+    if (ready) {
+      ready.onProgress = come;
+      ready.onFail = () => {};
+      ready.load();
+    }
     // The page is left while it listens.
     const left = () => keepModel(model);
     addEventListener('pagehide', left);
@@ -193,8 +201,7 @@ function create(): AiApi {
     );
     const limit = Math.min(OPENING, video.duration || OPENING);
     try {
-      const { feed } = await sourceOf(video, bridge(), ac.signal);
-      sound = await open(video, bridge(feed));
+      sound = await open(video, bridge(await sourceOf(video, bridge(), ac.signal)));
       ac.signal.throwIfAborted();
       const named = await findBySound(sound, asr, {
         spoken: req.spoken,
@@ -246,7 +253,7 @@ function create(): AiApi {
   ) => {
     const asr = new AsrWorker(
       spawn,
-      { wasmUrl: chrome.runtime.getURL('subbot.wasm'), modelUrl: null, cacheName: CACHE },
+      assets(null),
       () => {},
       () => {},
     );
@@ -293,7 +300,7 @@ function create(): AiApi {
     const text = serialize(cues);
     try {
       const from = await sourceOf(video, bridge(), ac.signal);
-      const spawn = bridge(from.feed);
+      const spawn = bridge(from);
       const r = from.asPlayed
         ? await syncByEar(video, text, ac.signal, spawn, (on) => {
             idle = on;
@@ -412,7 +419,7 @@ function create(): AiApi {
         runTranscription(t, {
           workerUrl: chrome.runtime.getURL('subbot-worker.js'),
           wasmUrl: chrome.runtime.getURL('subbot.wasm'),
-          spawn: bridge(from.feed),
+          spawn: bridge(from),
           draw(cues) {
             if (mine !== run) return;
             const now = cues.map((c) => ({
@@ -446,6 +453,11 @@ function create(): AiApi {
   };
 
   return {
+    warm() {
+      if (job) return;
+      const kept = () => ask('tsdb-has-model', { model: MODELS.fast.live });
+      warmUp(bridge(), assets(MODELS.fast.live), kept).catch(() => {});
+    },
     sync(vid) {
       stop();
       const video = globalThis.__tsdb?.element(vid);
@@ -654,8 +666,34 @@ function frameHost(): Promise<{ win: Window; token: string }> {
   return host;
 }
 
-/** `feed`: where the sound is to be read from, instead of the video's own address. */
-function bridge(feed: Feed | null = null): Spawn {
+/** `from`: where the sound is to be read from, instead of the video's own address. */
+function bridge(from: From | null = null): Spawn {
+  const make = spawnHere(from);
+  if (!from) return make;
+  return () => {
+    // Which kind of worker it is to be shows by its first message.
+    let w: WorkerLike | null = null;
+    const on: WorkerLike = {
+      onmessage: null,
+      onerror: null,
+      postMessage(m, transfer) {
+        if (!w) {
+          const { role, source } = m as { role?: string; source?: SourceSpec };
+          const sound = role === 'audio' && !source?.sound;
+          w = (sound && from.open?.()) || (role === 'audio' ? byPage(make()) : make());
+          w.onmessage = (e) => on.onmessage?.(e);
+          w.onerror = (e) => on.onerror?.(e);
+        }
+        w.postMessage(m, transfer);
+      },
+      terminate: () => w?.terminate(),
+    };
+    return on;
+  };
+}
+
+function spawnHere(from: From | null): Spawn {
+  const feed = from?.feed;
   const origin = new URL(chrome.runtime.getURL('')).origin;
   return () => {
     const ch = new MessageChannel();
@@ -671,7 +709,7 @@ function bridge(feed: Feed | null = null): Spawn {
         feed().then(
           (source) =>
             send(
-              { ...init, ask: false, source: { ...source, sound: init.source?.sound } },
+              { ...init, ask: byList(source), source: { ...source, sound: init.source?.sound } },
               source.kind === 'fed' ? [source.port] : [],
             ),
           (err) => w.onerror?.({ message: String(err?.message ?? err) }),

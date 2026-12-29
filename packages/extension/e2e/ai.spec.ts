@@ -1,11 +1,15 @@
 import type { Page } from '@playwright/test';
 import {
   alignTo,
+  barBox,
   barButton,
   barButtons,
+  barLabel,
   barShown,
   cuesOn,
+  EXTENSION_ID,
   expect,
+  named,
   ORIGIN,
   openPopup,
   SRT,
@@ -20,6 +24,7 @@ import {
  */
 
 test.describe.configure({ timeout: 300_000 });
+test.use({ model: true });
 
 /** Notes whatever is done to the video that a viewer would see or hear. */
 const watch = (page: Page) =>
@@ -75,6 +80,10 @@ test('SubBot writes subtitles for a video on the page', async ({ open, context }
 test('a film with no title is named by its sound', async ({ open, context }) => {
   const json = (body: object) => ({ headers: { 'access-control-allow-origin': '*' }, json: body });
   let asked = 0;
+  let go = () => {};
+  const seen = new Promise<void>((ok) => {
+    go = ok;
+  });
   let srt = '';
   // The file says what was heard, or it would not be taken.
   const at = (ms: number) => new Date(ms).toISOString().slice(11, 23).replace('.', ',');
@@ -84,6 +93,8 @@ test('a film with no title is named by its sound', async ({ open, context }) => 
   await context.route(/\/v1\/by-cues\b/, async (r) => {
     const { cues } = r.request().postDataJSON() as { cues: { start_ms: number; text: string }[] };
     asked += cues.length;
+    // Not before what it heard was seen in the popup.
+    await seen;
     srt = cues
       .map((c, i) => `${i + 1}\n${at(c.start_ms)} --> ${at(c.start_ms + 2000)}\n${c.text}\n`)
       .join('\n');
@@ -117,6 +128,7 @@ test('a film with no title is named by its sound', async ({ open, context }) => 
   await expect(steps).toContainText(/Words: \d+/, { timeout: 60_000 });
   // What was heard, each line with its time.
   await expect(steps.locator('.said p').first()).toHaveText(/^\d+:\d\d.*\w/);
+  go();
   await expect(popup.locator('#now')).toBeVisible({ timeout: 120_000 });
   expect(asked).toBeGreaterThan(0);
   await expect(popup.locator('#q')).toHaveValue('Sintel');
@@ -293,8 +305,15 @@ test('the bar fades while it listens, and the mouse brings it back', async ({ op
   await page.mouse.move(210, 210);
   await expect.poll(() => barButtons(page)).toContain('AI transcription');
   await barButton(page, 'AI transcription');
+  // One of these, and nothing that counts up.
+  const says = /^(AI transcription|First line at \d+:\d\d|Downloading .*)$/;
+  for (let i = 0; i < 5; i++) expect(await barLabel(page)).toMatch(says);
   await expect.poll(() => barButtons(page)).toContain('Stop');
   await expect.poll(() => barShown(popup), { timeout: 10_000 }).toBe(false);
+  // The menu goes with it: pointing at the picture brings back the label alone.
+  await page.mouse.move(400, 300);
+  await expect.poll(() => barShown(popup)).toBe(true);
+  expect(await named(page, 'button')).not.toContain('Stop');
   expect(await barButtons(page)).toContain('Stop');
   await page.mouse.move(220, 220);
   await expect.poll(() => barShown(popup)).toBe(true);
@@ -302,6 +321,42 @@ test('the bar fades while it listens, and the mouse brings it back', async ({ op
   // With or without a line by then.
   await expect.poll(() => barButtons(page)).toContain('Search');
   expect(await barButtons(page)).not.toContain('Stop');
+});
+
+test('the model is there before anything is asked of it', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${EXTENSION_ID}/worker.html`);
+  const kept = () =>
+    page.evaluate(async () => {
+      const cache = await caches.open('tsdb-subbot');
+      return (await cache.keys()).map((r) => r.url.split('/').at(-1));
+    });
+  await expect.poll(kept, { timeout: 120_000 }).toEqual(['ggml-tiny-q8_0.bin']);
+});
+
+test('what the player has loaded is not downloaded again, and the label is beside the picture', async ({
+  open,
+}) => {
+  const by = `run${Date.now()}`;
+  const { page, popup } = await open(`/shared.html?by=${by}`);
+  await page.bringToFront();
+  await page.waitForFunction(() => document.body.dataset.fed === 'all');
+  await watch(page);
+  await page.mouse.move(400, 200);
+  await page.mouse.move(410, 210);
+  await expect.poll(() => barLabel(page), { timeout: 20_000 }).toBe('Subtitles');
+  // The player begins at 30 and its picture at 160.
+  const box = await barBox(page);
+  expect(box.x).toBeGreaterThan(30);
+  expect(box.x + box.width).toBeLessThan(160);
+  await barButton(page, 'AI transcription');
+  await expect.poll(() => showing(popup), { timeout: 240_000, intervals: [200] }).not.toBe('');
+  const asked = async (): Promise<Record<string, number>> =>
+    (await page.request.get(`${ORIGIN}/asked?by=${by}`)).json();
+  const all = await asked();
+  expect(Object.keys(all).length).toBe(18);
+  expect(all).toEqual(Object.fromEntries(Object.keys(all).map((k) => [k, 1])));
+  expect(await page.getAttribute('body', 'data-touched')).toBeNull();
 });
 
 /** The film of a File, and one that a player is given piece by piece and cannot be sure of. */

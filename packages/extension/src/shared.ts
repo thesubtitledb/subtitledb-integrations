@@ -156,6 +156,8 @@ export interface Asks {
   'tsdb-film': { ask: object; got: boolean };
   /** Has a speech model on this device for the next time, when a run ended before it was kept. */
   'tsdb-model': { ask: { model: string }; got: boolean };
+  /** Whether that is on this device already. */
+  'tsdb-has-model': { ask: { model: string }; got: boolean };
   'tsdb-titles': { ask: { q: string }; got: Suggestion[] };
   'tsdb-seasons': { ask: { imdb: string }; got: Season[] };
   /** The picture's bytes in base64: a message is JSON. */

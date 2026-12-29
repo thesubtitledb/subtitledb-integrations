@@ -60,6 +60,7 @@
   "file.load": "Bestand openen",
   "file.notSub": "Geen ondertitelbestand",
   "bar.label": "Ondertitelregelaars",
+  "bar.name": "Ondertitels",
   "bar.first": "Eerste regel op $1",
   "bar.earlier": "Eerder",
   "bar.later": "Later",

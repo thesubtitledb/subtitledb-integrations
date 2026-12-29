@@ -19,21 +19,27 @@ export const EXTENSION_ID = createHash('sha256')
   .replace(/[0-9a-f]/g, (c) => String.fromCharCode(97 + Number.parseInt(c, 16)));
 
 interface Fixtures {
+  /** Whether the speech model may be downloaded, as it is when the extension is installed. */
+  model: boolean;
   context: BrowserContext;
   /** Opens a page, then the popup pointed at it, as a click on the toolbar button would. */
   open: (url: string) => Promise<{ page: Page; popup: Popup }>;
 }
 
 export const test = base.extend<Fixtures>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the fixture names.
-  context: async ({}, use) => {
+  model: [false, { option: true }],
+  context: async ({ model }, use) => {
     const dir = await mkdtemp(join(tmpdir(), 'tsdb-ext-'));
     // The full Chromium build: the headless shell cannot load extensions.
     const context = await chromium.launchPersistentContext(dir, {
       channel: 'chromium',
       headless: !process.env.HEADED,
       viewport: { width: 1000, height: 700 },
-      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`],
+      args: [
+        `--disable-extensions-except=${DIST}`,
+        `--load-extension=${DIST}`,
+        ...(model ? [] : ['--host-resolver-rules=MAP huggingface.co 127.0.0.1:9']),
+      ],
     });
     await use(context);
     await context.close();
@@ -147,8 +153,60 @@ export async function barShown(popup: Popup): Promise<boolean> {
   }, popup.tabId);
 }
 
-/** The names of the buttons in the bar over the video, those that can be seen. */
-export const barButtons = (page: Page) => named(page, 'button');
+/** What the label on the video says, or null when there is none. */
+export async function barLabel(page: Page): Promise<string | null> {
+  return (await label(page))?.name ?? null;
+}
+
+/** The label, which is the button on the page that opens something, and has a menu of ours. */
+async function label(page: Page): ReturnType<typeof findLabel> {
+  // It is drawn anew with a subtitle, which may be between its being found and measured.
+  return findLabel(page).catch(() => findLabel(page));
+}
+
+async function findLabel(page: Page) {
+  if (!(await page.locator('tsdb-subtitles').count())) return null;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('Accessibility.enable');
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  const node = nodes.find(
+    (n) => n.role?.value === 'button' && n.properties?.some((p) => p.name === 'expanded'),
+  );
+  let at: readonly [number, number] | null = null;
+  let box = { x: 0, width: 0 };
+  if (node) {
+    const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: node.backendDOMNodeId });
+    const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = model.content;
+    at = [(x1 + x3) / 2, (y1 + y3) / 2];
+    box = { x: x1, width: x3 - x1 };
+  }
+  await cdp.detach();
+  return node && at ? { name: String(node.name?.value), at, box } : null;
+}
+
+/** Where the label is, from the left. */
+export async function barBox(page: Page) {
+  const is = await label(page);
+  if (!is) throw new Error('no label');
+  return is.box;
+}
+
+/** Points at the label, which opens the menu. */
+export async function openBar(page: Page): Promise<void> {
+  const is = await label(page);
+  if (!is) return;
+  // From beside it, where the menu is not: what is open already would stay open otherwise.
+  await page.mouse.move(is.at[0] + 2, is.at[1]);
+  await page.mouse.move(...is.at);
+  await page.waitForTimeout(100);
+}
+
+/** The names of the buttons in the menu on the video. */
+export async function barButtons(page: Page): Promise<string[]> {
+  await openBar(page);
+  return named(page, 'button');
+}
 
 /** The names of all of one kind in the box over the video, which no selector reaches. */
 export async function named(page: Page, role: string): Promise<string[]> {
@@ -160,11 +218,11 @@ export async function named(page: Page, role: string): Promise<string[]> {
 }
 
 /**
- * A button in the bar over the video. The bar lives in a closed shadow root, which
- * no selector reaches, so it is found in the accessibility tree and clicked where
- * it is drawn.
+ * A button in the menu on the video. That lives in a closed shadow root, which no selector
+ * reaches, so it is found in the accessibility tree and clicked where it is drawn.
  */
 export async function barButton(page: Page, name: string | RegExp, role = 'button'): Promise<void> {
+  if (role === 'button') await openBar(page);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('DOM.enable');
   await cdp.send('Accessibility.enable');

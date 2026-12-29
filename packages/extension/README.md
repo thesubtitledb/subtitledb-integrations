@@ -11,20 +11,22 @@ posters; a show then offers its seasons and episodes. Each file gets a match sco
 name. Pick a file and it is drawn over the video, in
 fullscreen too. A file from the computer works the same way.
 
-A bar at the top left of the video, shown while the mouse moves over it, does the same without the
-popup. It comes by itself when there is a film, playing or not: a video of two minutes or more that takes up a
-good part of the window. Until then there are only two small scripts on a page. Without a subtitle it
-offers "Search", "Auto identify video" and "AI transcription", and tells how far those two are. With one it
-moves the lines in half-second steps, puts them in time ("Auto sync"), resizes them, and hides
-or removes them, and until the first line comes it says when that is. It fades 2.5 s after the mouse stops and 0.6 s after it leaves the video. Its
-cross closes it for that video, for as long as the tab is open; Settings turns it off for all,
+At the left edge of the player there is a small label while the mouse moves over the video: one or
+two words on what is going on, "AI transcription" say, or "First line at 0:29". Where the player has
+black beside the picture it stands there. Pointed at, or pressed on a touch screen, it opens a menu that
+does the same as the popup, with a word on every button. It is there by itself when there is a film, playing or not:
+a video of two minutes or more that takes up a good part of the window. Until then there are only two
+small scripts on a page. The menu has "Search", "Auto identify video" and "AI transcription", what runs
+with "Stop", and with a subtitle on its timing in half-second steps, "Auto sync", its size, and hiding
+or removing it. All of it fades 2.5 s after the mouse stops and 0.6 s after it leaves the video.
+"Close for this video" is for as long as the tab is open; Settings turns the label off for all,
 and turned on again it is back everywhere. The style page has
 presets, font, weight, size, text and background colour, text edge, background opacity
 and height; they apply on every site. Settings has the theme (dark by default, light, or
 following the system), the interface language, hearing-impaired text (shown or removed)
-and the bar.
+and the label.
 
-"Search" on the bar opens a field in its place, with the titles and their posters under it. A film's
+"Search" opens a field in the menu's place, with the titles and their posters under it. A film's
 best fitting file goes on at once; a show asks for its season and episode first. Arrow keys, Enter
 and Escape work, and nothing that is typed there reaches the player. It closes by itself when the
 player is pressed. The other files of a title are in the popup.
@@ -40,7 +42,7 @@ that matches, trying three at most. The language is remembered: the next film ge
 second subtitle as soon as the first is picked. The second one has its own sync, hide and
 remove, and its own position (below or above the first, or at the top of the video), size
 and colour on the style page. It can be blurred until the mouse points at it or the video
-is paused. The bar on the video swaps the two, hides the second one, and goes back to the
+is paused. The menu on the video swaps the two, hides the second one, and goes back to the
 start of the line being said, or of the one before when pressed again. A
 protected player may stop when it is seeked from outside, so that last button is left out there. AI subtitles
 cannot be paired: starting them takes both off.
@@ -55,7 +57,7 @@ video in the same player, nothing is drawn, and what was running for the one bef
 length, on the same page address. A file picked while an ad plays is for the film after it.
 
 "Auto identify video" names a film the page does not: SubBot's small model (44 MB, downloaded
-once for all sites, also when the page is left before it is all there) writes down what is said on the device, and `/v1/by-cues` tells which film
+once for all sites) writes down what is said on the device, and `/v1/by-cues` tells which film
 begins like that. Only the written lines are sent, never the sound. The file is then
 put on the video, in time, in the viewer's language when there is one. The corpus is
 indexed by how films begin, so it listens from the start, for ten minutes at most. It asks after
@@ -76,9 +78,15 @@ opens, as a browser lists only its first 250 files, and those read for the film 
 tried first.
 
 While it runs, the popup lists the steps: the model and its download, how far it has listened,
-the words so far with the lines it heard and when, and the lookups. On the video the bar is a
-small box at the top left then, with how far it is, the last words and Stop. It fades out when the
-mouse rests, as the bar always does. Closing it stops what runs.
+the words so far with the lines it heard and when, and the lookups. On the video the label
+says what runs, and once it is known when the first line comes; its menu has how far it is, the
+last words and Stop. Closing it stops what runs.
+
+The model is downloaded when the extension is installed (44 MB), and made ready when the menu on
+the video is opened, so that listening starts within a second. The pieces of a stream are asked
+for by the page, as its player does: the browser then keeps them for both, and none is downloaded
+twice where they are the same. Where the picture and the sound come in one and in several
+qualities, the smallest is read, which the player may not use.
 
 "Auto sync" puts the subtitle on screen in time with the sound, with the engine of the CDN
 loader: [auto sync](../autosync/README.md) hears where somebody speaks in a few short
@@ -116,8 +124,9 @@ sound a player loads, and tells of a video inside a component, whose events do n
 second notes the playlists the page fetches, waits until there is a film, and then has
 `background.js` inject `content.js` and `ai.js` into that frame. The popup injects them into
 every frame of the tab, and calls them through `scripting.executeScript`, always at once: by itself
-the browser waits for each frame to have loaded, and one endless ad would hold up everything. Nothing is sent
-anywhere before the viewer asks for something, and no website is named in the code.
+the browser waits for each frame to have loaded, and one endless ad would hold up everything. Nothing
+of a page is sent anywhere before the viewer asks for something, and no website is named in the
+code.
 The content script lives in the extension's isolated world, so the page cannot see or
 call it.
 
@@ -129,9 +138,9 @@ call it.
 | `src/hi.ts`                   | hearing-impaired text out of a line; pure                                                                                                           |
 | `src/i18n.ts`                 | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
 | `src/content.ts`              | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
-| `src/overlay.ts`              | a closed shadow root over the video's rectangle, with the bar; a text track when the video itself is fullscreen                                     |
+| `src/overlay.ts`              | a closed shadow root over the video's rectangle, with the label and its menu; a text track when the video itself is fullscreen                      |
 | `src/spot.ts`, `src/film.ts`  | waits until there is a film, and what counts as one                                                                                                 |
-| `src/background.ts`           | puts the bar on that film, looks things up for the search on it, and finishes the download of a model                                               |
+| `src/background.ts`           | puts the bar on that film, looks things up for the search on it, and downloads the model at install                                                 |
 | `src/searchbox.ts`            | the search on the video                                                                                                                             |
 | `src/keys.ts`                 | keeps what is typed there from the page                                                                                                             |
 | `src/files.ts`                | the files of a title, and the one that fits best                                                                                                    |
