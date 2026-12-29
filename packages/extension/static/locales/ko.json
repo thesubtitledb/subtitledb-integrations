@@ -141,7 +141,7 @@
   "hi.remove": "제거",
   "settings.bar": "비디오 위 제어 막대",
   "find.sound": "동영상 자동 인식",
-  "find.found": "$1 찾음",
+  "find.found": "찾음: $1",
   "find.none": "제목을 감지하지 못했습니다. 직접 검색하세요.",
   "find.late": "처음부터 재생하세요",
   "step.model": "AI 모델",

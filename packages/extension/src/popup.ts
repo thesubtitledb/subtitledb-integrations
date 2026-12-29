@@ -43,6 +43,8 @@ import {
   type AiStart,
   type AiStatus,
   BOX_COLORS,
+  COLOR_NAMES,
+  COMMON,
   DEFAULT_DUAL,
   DEFAULT_STYLE,
   type Dual,
@@ -75,60 +77,9 @@ import { posterUrl, type Season, type Suggestion, seasons, suggest } from './tit
 
 const SITE = 'https://thesubtitledb.org';
 const ALL = ['<all_urls>'];
-/** Languages offered before a title says which it has. Corpus codes. */
-const COMMON = [
-  'en',
-  'es',
-  'ea',
-  'fr',
-  'de',
-  'it',
-  'pt',
-  'pb',
-  'nl',
-  'pl',
-  'ru',
-  'tr',
-  'ar',
-  'he',
-  'el',
-  'sv',
-  'no',
-  'da',
-  'fi',
-  'cs',
-  'hu',
-  'ro',
-  'bg',
-  'hr',
-  'sr',
-  'uk',
-  'zh',
-  'zt',
-  'ja',
-  'ko',
-  'vi',
-  'th',
-  'id',
-  'ms',
-  'hi',
-  'fa',
-];
 const PAGE = 30;
 /** Files tried for the second subtitle before the best timed of them is kept. */
 const TRIES = 3;
-const COLOR_NAMES: Record<string, string> = {
-  '#ffffff': 'color.white',
-  '#ffd60a': 'color.yellow',
-  '#64d2ff': 'color.cyan',
-  '#30d158': 'color.green',
-  '#ff9f0a': 'color.orange',
-  '#ff6482': 'color.pink',
-  '#000000': 'color.black',
-  '#1c1c1e': 'color.graphite',
-  '#0b1f4d': 'color.navy',
-  '#3b0a2a': 'color.plum',
-};
 
 type Frame = FrameScan & { frameId: number; ai: AiStatus | null };
 interface Target {
@@ -1496,6 +1447,14 @@ function wireStatic(): void {
   input('q').addEventListener('keydown', suggestKeys);
   input('q').addEventListener('blur', () => setTimeout(closeSuggest, 120));
   input('q').addEventListener('focus', () => input('q').select());
+  // Chosen in the menu on the video.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const now = changes[KEY_LANG]?.newValue;
+    if (area !== 'sync' || typeof now !== 'string' || now === lang) return;
+    lang = now;
+    fillLanguages(null);
+    if (isResolvableForm()) void search();
+  });
   $('lang').addEventListener('change', () => {
     const picked = $<HTMLSelectElement>('lang').value;
     if (slot === 'second') {

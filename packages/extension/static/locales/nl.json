@@ -141,7 +141,7 @@
   "hi.remove": "Verwijder",
   "settings.bar": "Regelbalk op de video",
   "find.sound": "Video automatisch herkennen",
-  "find.found": "$1 gevonden",
+  "find.found": "Gevonden: $1",
   "find.none": "Titel niet herkend. Zoek in plaats daarvan.",
   "find.late": "Speel het af vanaf het begin",
   "step.model": "AI-model",

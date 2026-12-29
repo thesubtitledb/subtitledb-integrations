@@ -260,3 +260,21 @@ export async function said(page: Page): Promise<string> {
     .map((n) => n.name?.value)
     .join(' | ');
 }
+
+/** Picks from a list in the menu on the video, as its own list on the screen cannot be reached. */
+export async function barChoose(page: Page, name: string, value: string): Promise<void> {
+  await openBar(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('Accessibility.enable');
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  const node = nodes.find((n) => n.role?.value === 'combobox' && n.name?.value === name);
+  expect(node, `a list named ${name}`).toBeTruthy();
+  const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: node?.backendDOMNodeId });
+  await cdp.send('Runtime.callFunctionOn', {
+    objectId: object.objectId,
+    functionDeclaration: `function (v) { this.value = v; this.dispatchEvent(new Event('change')); }`,
+    arguments: [{ value }],
+  });
+  await cdp.detach();
+}

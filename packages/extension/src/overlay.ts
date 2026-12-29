@@ -19,12 +19,15 @@
 import type { Cue } from '@subtitledb/core';
 import { cueLines, cuesAt, formatOffset, repeatFrom, stacked } from './cues.js';
 import { withoutHearingImpaired } from './hi.js';
-import { isRtl, t } from './i18n.js';
+import { isRtl, languageLabel, t } from './i18n.js';
 import { HOST } from './keys.js';
+import { Look } from './look.js';
 import { marks, type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
 import { SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
 import {
   type AiStatus,
+  COMMON,
+  DEFAULT_STYLE,
   type Dual,
   type Edge,
   type Font,
@@ -69,6 +72,19 @@ const CSS = `
 .bar .pair{display:flex;align-items:center;height:30px;padding-inline-start:8px}
 .bar .pair>span{flex:1;overflow:hidden;text-overflow:ellipsis;line-height:1.4;color:rgba(235,235,245,.6)}
 .bar .pair button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border-radius:7px}
+.bar .pair select{all:unset;box-sizing:border-box;max-width:118px;height:24px;margin-inline-end:4px;padding:0 8px;border-radius:7px;
+  background:rgba(255,255,255,.12);line-height:24px;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.bar .pair select:hover{background:rgba(255,255,255,.2)}
+.bar .pair select:focus-visible{outline:2px solid #0a84ff}
+.bar .pair option{color:#fff;background:#2c2c2e}
+.bar .look,.bar .menu.looking>*{display:none}
+.bar .menu.looking>.look{display:block}
+.bar .look .pair button{width:24px;font-size:15px}
+.bar .look output{min-width:42px}
+.bar .look .pair>span{color:inherit}
+.bar .pair.lang{gap:9px}
+.bar .pair.lang>span{color:inherit}
+.bar .pair.lang select{max-width:104px}
 .bar output{min-width:50px;text-align:center}
 .bar .found,.bar .none{display:flex;flex:none;color:#30d158}
 .bar .none{color:#ff453a}
@@ -155,6 +171,8 @@ export interface OverlayOptions {
   /** Whether there is a bar. */
   bar: boolean;
   dual: Dual;
+  /** The language that subtitles are looked for in. */
+  wanted: string;
   /** What the bar's buttons do; the content script owns the state. */
   actions: {
     shift(deltaMs: number): void;
@@ -176,11 +194,16 @@ export interface OverlayOptions {
     closeAll(): void;
     search: SearchActions;
     /** Left out on a site whose player breaks when it is seeked from outside. */
+    restyle(next: Partial<Style>): void;
+    /** Subtitles are wanted in this language from now on. */
+    language(code: string): void;
     repeat?: () => void;
   };
 }
 
 type IconName =
+  | 'lang'
+  | 'look'
   | 'none'
   | 'found'
   | 'earlier'
@@ -204,6 +227,14 @@ type IconName =
 const ICON: Record<IconName, string[]> = {
   found: ['M4 10.5 8.2 15 16 5.5'],
   none: ['M5 5l10 10M15 5 5 15'],
+  lang: [
+    'M10 17.2a7.2 7.2 0 1 0 0-14.4 7.2 7.2 0 0 0 0 14.4Z',
+    'M3 10h14M10 2.8c2.2 2 3.2 4.4 3.2 7.2s-1 5.2-3.2 7.2c-2.2-2-3.2-4.4-3.2-7.2s1-5.2 3.2-7.2Z',
+  ],
+  look: [
+    'M10 2.8a7.2 7.2 0 1 0 0 14.4c1.4 0 1.8-.9 1.4-1.8-.5-1.2.3-2.2 1.6-2.2h1.6a2.6 2.6 0 0 0 2.6-2.6c0-4.4-3.2-7.8-7.2-7.8Z',
+    'M6.3 11h.01M7 7.3h.01M10.3 5.9h.01M13.6 7.6h.01',
+  ],
   swap: ['M6.5 16V4M3 7.5 6.5 4 10 7.5', 'M13.5 4v12M10 12.5l3.5 3.5 3.5-3.5'],
   repeat: ['M4 10a6 6 0 1 0 2-4.5L4 7.3', 'M4 3.5v3.8h3.8'],
   earlier: ['M8 5 3 10l5 5M3 10h11'],
@@ -291,6 +322,14 @@ function block(): Block {
 }
 
 /** "A" with a small minus or plus. */
+const options = (of: Array<[string, string]>) =>
+  of.map(([value, text]) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    return o;
+  });
+
 function letter(sign: string): HTMLSpanElement {
   const s = document.createElement('span');
   const small = document.createElement('small');
@@ -317,6 +356,11 @@ export class Overlay {
   private readonly bar = document.createElement('div');
   private readonly chip = document.createElement('button');
   private readonly spin = document.createElement('span');
+  private readonly lang: HTMLSelectElement;
+  private readonly look: Look;
+  private readonly lookEl = part();
+  private asking = false;
+  private missed = '';
   private readonly check = document.createElement('span');
   private readonly cross = document.createElement('span');
   private readonly label = document.createElement('span');
@@ -429,6 +473,21 @@ export class Overlay {
       return e;
     };
     const line = () => document.createElement('hr');
+    /** Its list lies over the page, where the mouse is beside the menu. */
+    const choice = (label: string, of: Array<[string, string]>, fn: (v: string) => void) => {
+      const s = document.createElement('select');
+      s.setAttribute('aria-label', label);
+      s.append(...options(of));
+      s.addEventListener('change', () => {
+        s.blur();
+        fn(s.value);
+      });
+      s.addEventListener('blur', () => {
+        if (!this.bar.matches(':hover')) this.fold();
+      });
+      s.addEventListener('keydown', (e) => e.stopPropagation());
+      return s;
+    };
 
     chip.type = 'button';
     chip.className = 'chip';
@@ -453,6 +512,7 @@ export class Overlay {
     bar.addEventListener('pointerenter', () => clearTimeout(this.folding));
     bar.addEventListener('pointerleave', () => {
       clearTimeout(this.folding);
+      if (this.root.activeElement instanceof HTMLSelectElement) return;
       this.folding = setTimeout(() => this.fold(), MENU_LEAVE_MS);
     });
     menu.className = 'menu panel';
@@ -508,18 +568,44 @@ export class Overlay {
       line(),
     );
 
+    this.lang = choice(t('res.lang'), [], (code) => a.language(code));
+    this.setLanguage(o.wanted);
+    const language = pair(t('settings.language'), this.lang);
+    language.classList.add('lang');
+    language.prepend(icon(ICON.lang));
+    const sign = (label: string, text: string, fn: () => void) => {
+      const s = document.createElement('span');
+      s.textContent = text;
+      return btn(label, s, fn);
+    };
+    this.look = new Look({ pair, choice, press: sign }, (next) => a.restyle(next));
+    this.look.show(o.style);
+    const looks = (on: boolean) => {
+      menu.classList.toggle('looking', on);
+      menu.scrollTop = 0;
+    };
+    this.lookEl.append(
+      row(t('style.open'), 'back', () => looks(false), true),
+      ...this.look.rows,
+      row(t('style.reset'), 'repeat', () => a.restyle(DEFAULT_STYLE), true),
+    );
+    this.lookEl.classList.add('look');
+
     this.search = new SearchBox(a.search, icon(ICON.back), () => this.peek(BAR_IDLE_MS));
     if (isRtl()) this.search.el.dir = 'rtl';
     this.identifyBtn = row(t('find.sound'), 'sound', () => a.identify());
     this.writeBtn = row(t('ai.title'), 'write', () => a.transcribe());
     this.ask.append(
       row(t('search.go'), 'search', () => this.search.start()),
+      language,
       this.identifyBtn,
       this.writeBtn,
+      row(t('style.open'), 'look', () => looks(true), true),
     );
     this.closeAllBtn = row(t('bar.closeAll'), 'remove', () => a.closeAll());
     this.closeAllBtn.classList.add('long');
     menu.append(
+      this.lookEl,
       this.subs,
       this.ask,
       line(),
@@ -546,6 +632,7 @@ export class Overlay {
 
   setStyle(s: Style): void {
     this.style = s;
+    this.look.show(s);
     this.redraw();
   }
 
@@ -586,8 +673,26 @@ export class Overlay {
   }
 
   /** Says which title a subtitle is for. */
+  setLanguage(code: string): void {
+    const codes = COMMON.includes(code) ? COMMON : [code, ...COMMON];
+    this.lang.replaceChildren(...options(codes.map((c) => [c, languageLabel(c)])));
+    this.lang.value = code;
+  }
+
+  /** Something is looked up, or what came of it: `null` once it is over. */
+  asks(on: boolean, none = ''): void {
+    this.asking = on;
+    this.missed = none;
+    this.told = '';
+    this.newsUntil = none ? performance.now() + SAY_MS : 0;
+    this.peek(SAY_MS);
+    this.syncBar();
+  }
+
   tell(name: string): void {
     this.told = name;
+    this.asking = false;
+    this.missed = '';
     this.newsUntil = performance.now() + SAY_MS;
     this.peek(SAY_MS);
     this.syncBar();
@@ -759,12 +864,17 @@ export class Overlay {
     if (far && this.more && this.menuOpen) this.drawProgress();
 
     const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
-    const { text, busy, found, none } = labelFor(s, {
-      told: performance.now() < this.newsUntil ? this.told : '',
-      fresh: performance.now() < this.newsUntil,
-      lines: some,
-      first: first - this.video.currentTime > 1 ? first : null,
-    });
+    const missed = performance.now() < this.newsUntil && this.missed;
+    const { text, busy, found, none } = this.asking
+      ? { text: t('step.search'), busy: true, found: false, none: false }
+      : missed
+        ? { text: missed, busy: false, found: false, none: true }
+        : labelFor(s, {
+            told: performance.now() < this.newsUntil ? this.told : '',
+            fresh: performance.now() < this.newsUntil,
+            lines: some,
+            first: first - this.video.currentTime > 1 ? first : null,
+          });
     write(this.label, text);
     this.spin.hidden = !busy;
     this.check.hidden = !found;
@@ -806,6 +916,11 @@ export class Overlay {
       lines: marks(this.cues, duration),
       at: duration > 0 ? Math.min(1, currentTime / duration) : 0,
     };
+  }
+
+  /** The style of the subtitles is being set. */
+  private get looking(): boolean {
+    return this.menuOpen && this.menu.classList.contains('looking');
   }
 
   /** Whether the bar has anything to offer on this video. */
@@ -852,7 +967,7 @@ export class Overlay {
     // A button reached with the keyboard keeps the bar up while it has focus; one that was
     // clicked has it too, and does not.
     // The same while something runs and somebody points at it, to read how it goes.
-    const read = this.menuOpen && !this.run.hidden && this.bar.matches(':hover');
+    const read = this.menuOpen && (this.looking || !this.run.hidden) && this.bar.matches(':hover');
     const up =
       this.useful &&
       (performance.now() < this.barUntil ||
@@ -926,7 +1041,10 @@ export class Overlay {
   private paint(): void {
     const ms = this.video.currentTime * 1000;
     const { first, second } = this;
-    const one = this.hidden ? [] : cuesAt(this.cues, ms, this.offsetMs);
+    const now = this.hidden ? [] : cuesAt(this.cues, ms, this.offsetMs);
+    // There is something to see it on, also where nobody speaks.
+    const one =
+      now.length || !this.looking ? now : [{ start: -1, end: -1, text: t('style.sample') }];
     const two =
       this.hidden || this.hidden2 ? [] : cuesAt(this.cues2, ms, this.offsetMs + this.offset2);
     const [upper, lower] = this.order() as [Block, Block];

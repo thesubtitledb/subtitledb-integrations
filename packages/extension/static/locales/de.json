@@ -141,7 +141,7 @@
   "hi.remove": "Entfernen",
   "settings.bar": "Steuerleiste im Video",
   "find.sound": "Video automatisch erkennen",
-  "find.found": "$1 gefunden",
+  "find.found": "Gefunden: $1",
   "find.none": "Titel nicht erkannt. Stattdessen suchen.",
   "find.late": "Von Anfang an abspielen",
   "step.model": "KI-Modell",

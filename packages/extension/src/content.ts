@@ -27,6 +27,7 @@ import {
   type Dual,
   type FrameScan,
   KEY_DUAL,
+  KEY_LANG,
   KEY_SETTINGS,
   KEY_STYLE,
   type Loaded,
@@ -211,6 +212,8 @@ function create(): ContentApi {
       dual = readDual(changes[KEY_DUAL].newValue);
       overlay?.setDual(dual);
     }
+    const lang = changes[KEY_LANG]?.newValue;
+    if (typeof lang === 'string') speak(lang);
     if (changes[KEY_SETTINGS]) {
       const was = settings.bar;
       settings = readSettings(changes[KEY_SETTINGS].newValue);
@@ -220,6 +223,12 @@ function create(): ContentApi {
       refresh();
     }
   });
+
+  /** Subtitles are looked for in this language. */
+  const speak = (code: string) => {
+    if (setup) setup = { ...setup, languages: [code] };
+    overlay?.setLanguage(code);
+  };
 
   const idOf = (v: HTMLVideoElement) => {
     let id = ids.get(v);
@@ -376,9 +385,26 @@ function create(): ContentApi {
       language,
       removeHi: settings.hi === 'remove',
       bar: barOn(video),
+      wanted: setup?.languages[0] ?? 'en',
       actions: {
+        language(code) {
+          speak(code);
+          void chrome.storage.sync.set({ [KEY_LANG]: code }).catch(() => {});
+          const hint = loaded?.hint;
+          if (!hint || loaded?.language === code) return;
+          const mine = overlay;
+          overlay?.asks(true);
+          search(video)
+            .pick(hint, loaded?.label ?? '')
+            .catch(() => t('ai.err'))
+            .then((none) => {
+              // With another subtitle there is another box, which says so itself.
+              if (none || overlay === mine) overlay?.asks(false, none ?? '');
+            });
+        },
         shift: (d) => offset((loaded?.offsetMs ?? 0) + d),
         size: resize,
+        restyle: (next) => restyle(next),
         hide: () => hide(!loaded?.hidden),
         remove: clear,
         swap,
@@ -572,10 +598,11 @@ function create(): ContentApi {
   /** Text size from the bar: saved like the popup saves it, so every frame follows. */
   const resize = (delta: number) => {
     const [lo, hi] = STYLE_LIMITS.size;
-    style = {
-      ...style,
-      size: Math.round(Math.min(hi, Math.max(lo, style.size + delta)) * 10) / 10,
-    };
+    restyle({ size: Math.round(Math.min(hi, Math.max(lo, style.size + delta)) * 10) / 10 });
+  };
+
+  const restyle = (next: Partial<Style>) => {
+    style = readStyle({ ...style, ...next });
     overlay?.setStyle(style);
     void chrome.storage.sync.set({ [KEY_STYLE]: style }).catch(() => {});
   };

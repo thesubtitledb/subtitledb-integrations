@@ -1219,3 +1219,8 @@ input[type="range"]::-moz-range-thumb {
     transition: none !important;
   }
 }
+
+#lookBtn .dots {
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}

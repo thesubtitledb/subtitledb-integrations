@@ -157,7 +157,7 @@ test('a film with no title is named by its sound', async ({ open, context }) => 
   expect(api.asked).toBeGreaterThan(0);
   await expect(popup.locator('#q')).toHaveValue('Sintel');
   await expect(popup.locator('#nowLabel')).toHaveText('Sintel');
-  await expect(popup.locator('#aiText')).toHaveText('Found Sintel');
+  await expect(popup.locator('#aiText')).toHaveText('Found: Sintel');
   await expect(popup.locator('#ai')).toBeHidden();
   await expect(popup.locator('#list .res').first()).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('tsdb-subtitles')).toHaveCount(1);
@@ -221,7 +221,7 @@ test('a film is named while subtitles are being written for it', async ({ open, 
   // What was written stays until then.
   expect(await written(popup)).toBeGreaterThan(0);
   go();
-  await expect.poll(() => said(page), { timeout: 60_000 }).toContain('Found Sintel');
+  await expect.poll(() => said(page), { timeout: 60_000 }).toContain('Found: Sintel');
   await expect.poll(() => onVideo(popup)).toBe('Sintel');
 });
 

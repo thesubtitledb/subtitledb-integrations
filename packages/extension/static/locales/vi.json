@@ -141,7 +141,7 @@
   "hi.remove": "Gỡ",
   "settings.bar": "Thanh điều khiển trên video",
   "find.sound": "Tự động nhận diện video",
-  "find.found": "Đã tìm thấy $1",
+  "find.found": "Đã tìm thấy: $1",
   "find.none": "Không nhận ra tên phim. Hãy tìm kiếm.",
   "find.late": "Phát từ đầu",
   "step.model": "Mô hình AI",

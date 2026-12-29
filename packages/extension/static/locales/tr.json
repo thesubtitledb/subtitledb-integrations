@@ -141,7 +141,7 @@
   "hi.remove": "Kaldır",
   "settings.bar": "Videodaki denetim çubuğu",
   "find.sound": "Videoyu otomatik tanı",
-  "find.found": "$1 bulundu",
+  "find.found": "Bulundu: $1",
   "find.none": "Başlık algılanamadı. Bunun yerine arayın.",
   "find.late": "Baştan oynatın",
   "step.model": "Yapay zekâ modeli",

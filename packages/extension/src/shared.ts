@@ -377,6 +377,47 @@ export const MODEL_CACHE = 'tsdb-subbot';
 /** chrome.storage.sync keys. */
 export const KEY_STYLE = 'style';
 export const KEY_LANG = 'lang';
+
+/** Languages offered before a title says which it has. Corpus codes. */
+export const COMMON = [
+  'en',
+  'es',
+  'ea',
+  'fr',
+  'de',
+  'it',
+  'pt',
+  'pb',
+  'nl',
+  'pl',
+  'ru',
+  'tr',
+  'ar',
+  'he',
+  'el',
+  'sv',
+  'no',
+  'da',
+  'fi',
+  'cs',
+  'hu',
+  'ro',
+  'bg',
+  'hr',
+  'sr',
+  'uk',
+  'zh',
+  'zt',
+  'ja',
+  'ko',
+  'vi',
+  'th',
+  'id',
+  'ms',
+  'hi',
+  'fa',
+];
+
 /** On this device: what the bar needs to know, ready to be read by a page. */
 export const KEY_READY = 'ready';
 export interface Ready {
@@ -385,3 +426,16 @@ export interface Ready {
 }
 export const KEY_SETTINGS = 'settings';
 export const KEY_DUAL = 'dual';
+
+export const COLOR_NAMES: Record<string, string> = {
+  '#ffffff': 'color.white',
+  '#ffd60a': 'color.yellow',
+  '#64d2ff': 'color.cyan',
+  '#30d158': 'color.green',
+  '#ff9f0a': 'color.orange',
+  '#ff6482': 'color.pink',
+  '#000000': 'color.black',
+  '#1c1c1e': 'color.graphite',
+  '#0b1f4d': 'color.navy',
+  '#3b0a2a': 'color.plum',
+};

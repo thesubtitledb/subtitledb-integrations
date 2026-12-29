@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import {
   barButton,
   barButtons,
+  barChoose,
   barShown,
   cuesOn,
   expect,
@@ -126,4 +127,53 @@ test('says so when nothing is found, and a press on the player ends it', async (
   await expect.poll(() => barButtons(page)).toContain('Auto identify video');
   await page.mouse.move(900, 650);
   await expect.poll(() => barShown(popup), { timeout: 10_000 }).toBe(false);
+});
+
+test('the language is chosen on the video, and the same film comes in it', async ({ open }) => {
+  const { page, popup } = await open('/plain.html');
+  await over(page);
+  await expect.poll(() => barButtons(page)).toContain('Search');
+  await barButton(page, 'Search');
+  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await page.keyboard.type('sintel 2010', { delay: 20 });
+  await page.waitForTimeout(400);
+  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Found: Sintel');
+  await over(page);
+  await barChoose(page, 'Subtitle language', 'es');
+  const on = () =>
+    popup.evaluate(async (tabId) => {
+      const [got] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => globalThis.__tsdb?.scan().loaded?.language ?? '',
+      });
+      return got?.result ?? '';
+    }, popup.tabId);
+  await expect.poll(on, { timeout: 40_000 }).toBe('es');
+  // The popup has it too.
+  await expect(popup.locator('#lang')).toHaveValue('es');
+  // One there is none in says so, and what is on stays.
+  await over(page);
+  await barChoose(page, 'Subtitle language', 'no');
+  await expect.poll(() => said(page), { timeout: 40_000 }).toContain('No Norwegian subtitles');
+  expect(await on()).toBe('es');
+});
+
+test('the style is set on the video, where it can be seen', async ({ open }) => {
+  const { page, popup } = await open('/plain.html');
+  await over(page);
+  await expect.poll(() => barButtons(page)).toContain('Subtitle style');
+  await barButton(page, 'Subtitle style');
+  await expect.poll(() => said(page)).toContain('This is how subtitles will look.');
+  await barChoose(page, 'Text colour', '#ffd60a');
+  await barButton(page, 'Size +');
+  const kept = () =>
+    popup.evaluate(async () => (await chrome.storage.sync.get('style')).style as object);
+  await expect.poll(kept).toMatchObject({ color: '#ffd60a', size: 5 });
+  await barButton(page, 'Reset');
+  await expect.poll(kept).toMatchObject({ color: '#ffffff', size: 4.6 });
+  // Back to the rest of the menu.
+  await barButton(page, 'Subtitle style');
+  await expect.poll(() => barButtons(page)).toContain('Search');
 });

@@ -141,7 +141,7 @@
   "hi.remove": "削除",
   "settings.bar": "ビデオ上のコントロールバー",
   "find.sound": "動画を自動識別",
-  "find.found": "$1 が見つかりました",
+  "find.found": "見つかりました: $1",
   "find.none": "タイトルを検出できませんでした。検索してください。",
   "find.late": "最初から再生してください",
   "step.model": "AIモデル",
