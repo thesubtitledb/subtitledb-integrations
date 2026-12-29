@@ -19,7 +19,7 @@ export function watchStreams(): void {
     'loadstart',
     () => {
       turned.push(performance.now());
-      if (turned.length > 50) turned.shift();
+      if (turned.length > 1000) turned.shift();
     },
     true,
   );
@@ -47,7 +47,12 @@ const BEFORE = 10_000;
  */
 export const streams = (): string[] => {
   const turns = globalThis.__tsdbTurned ?? [];
-  const turn = (at: number) => turns.filter((t) => t - BEFORE <= at).length;
+  const turn = (at: number) => {
+    const n = turns.filter((t) => t <= at).length;
+    // The last one before it, or the next one if that is nearer.
+    const next = (turns[n] ?? Infinity) - at;
+    return next < BEFORE && next < at - (turns[n - 1] ?? -Infinity) ? n + 1 : n;
+  };
   return (globalThis.__tsdbStreams ?? [])
     .map(({ url, at }) => ({ url, at, turn: turn(at) }))
     .sort((a, b) => b.turn - a.turn || a.at - b.at)

@@ -84,6 +84,12 @@ const CACHE = 'tsdb-subbot';
 /** A film whose first loaded part starts later than this is not named: only openings are known. */
 const LATE = 120;
 
+/** So much of a film heard is all of it, where a player may never load a second here or there. */
+const ALL = 0.95;
+
+/** A page's title without the news or the sign that some sites put before it. */
+const titleNow = () => document.title.replace(/^(\(\d+\)|[^\p{L}\p{N}(])+/u, '');
+
 function create(): AiApi {
   let job: { stop(): void; waits?(): Waits } | null = null;
   /** The video that is written for. */
@@ -332,10 +338,11 @@ function create(): AiApi {
     // An ad in the film's own element, or the film anew in another quality.
     const length = video.duration;
     const src = sourceNow(video);
-    const { title } = document;
+    const title = titleNow();
     const turned = () => {
       if (mine !== run || sourceNow(video) === src) return;
       video.removeEventListener('loadstart', turned);
+      video.removeEventListener('ended', over);
       const had = lines;
       ac.abort();
       session?.dispose();
@@ -345,21 +352,32 @@ function create(): AiApi {
       const back = () => {
         if (!(Math.abs(video.duration - length) < 0.5)) return;
         job?.stop();
-        // Another episode may be as long.
-        void write(req, video, document.title === title ? had : []);
+        const same = titleNow() === title;
+        if (!same) {
+          // Another episode, as long as the last.
+          lines = [];
+          globalThis.__tsdb?.write(req.vid, lines, '');
+        }
+        void write(req, video, same ? had : []);
       };
       video.addEventListener('durationchange', back);
       job = { stop: () => video.removeEventListener('durationchange', back) };
     };
     video.addEventListener('loadstart', turned);
+    const over = () => {
+      if (mine !== run || !from?.asPlayed || status.phase !== 'live' || !lines.length) return;
+      if (status.covered >= ALL * video.duration) void finish({ phase: 'complete' });
+    };
+    video.addEventListener('ended', over);
     job = {
       stop() {
         ac.abort();
         video.removeEventListener('loadstart', turned);
+        video.removeEventListener('ended', over);
       },
     };
 
-    let from: From;
+    let from: From | undefined;
     try {
       from = await sourceOf(video, bridge(), ac.signal);
     } catch (err) {

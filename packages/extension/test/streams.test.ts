@@ -22,3 +22,14 @@ it('tries what the page read for this film before what it read for the last one'
   globalThis.__tsdbTurned = [500, 901_000, 1_300_000, 1_330_000];
   expect(streams()[0]).toBe('ep2/main');
 });
+
+it('knows them apart when the next film is chosen at once', () => {
+  globalThis.__tsdbStreams = [
+    { url: 'ep1/main', at: 1000 },
+    { url: 'ep1/sound', at: 1200 },
+    { url: 'ep2/main', at: 7400 },
+    { url: 'ep2/sound', at: 7700 },
+  ];
+  globalThis.__tsdbTurned = [900, 7500];
+  expect(streams()).toEqual(['ep2/main', 'ep2/sound', 'ep1/main', 'ep1/sound']);
+});

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 /** What a run was given, and how the test ends it. */
 interface Run {
   draw(cues: unknown[]): void;
+  heard(seconds: number): void;
   done(): void;
   fail(e: unknown): void;
 }
@@ -33,7 +34,7 @@ vi.mock('../src/overlay.js', () => ({
     destroy() {}
   },
 }));
-vi.mock('../src/source.js', () => ({ sourceOf: async () => ({ feed: null, asPlayed: false }) }));
+vi.mock('../src/source.js', () => ({ sourceOf: async () => ({ feed: null, asPlayed: true }) }));
 vi.mock('@subtitledb/subbot', async (real) => ({
   ...(await real<object>()),
   runTranscription: (
@@ -44,6 +45,8 @@ vi.mock('@subtitledb/subbot', async (real) => ({
       t.signal?.addEventListener('abort', () => no(new DOMException('', 'AbortError')));
       h.runs.push({
         draw: deps.draw,
+        heard: (covered: number) =>
+          t.config.onState?.({ state: 'live', covered, duration: 5400, language: 'en', heard: [] }),
         done: () => ok({ text: 'WEBVTT\n', format: 'vtt' }),
         fail(error: unknown) {
           t.config.onState?.({ state: 'error', error });
@@ -138,4 +141,31 @@ it('tells how a run ended, and keeps its lines', async () => {
   expect(ai.status().phase).toBe('idle');
   expect(h.drawn).toHaveLength(2);
   expect(page.scan().loaded).toBeTruthy();
+
+  // At the end of the film a second that the player never loaded is not waited for. Half of
+  // the film is: the viewer may go back to it.
+  let run = await begin();
+  run.heard(2700);
+  video.dispatchEvent(new Event('ended'));
+  expect(ai.status().phase).toBe('live');
+  run.heard(5380);
+  video.dispatchEvent(new Event('ended'));
+  await vi.waitFor(() => expect(ai.status().phase).toBe('complete'));
+  expect(h.drawn).toHaveLength(2);
+
+  // Another film as long takes the place of this one: its lines go. After an ad they stay.
+  const change = async (title: string) => {
+    const before = h.runs.length;
+    document.title = title;
+    video.currentSrc += '+';
+    video.dispatchEvent(new Event('loadstart'));
+    video.dispatchEvent(new Event('durationchange'));
+    await vi.waitFor(() => expect(h.runs.length).toBe(before + 1));
+  };
+  run = await begin();
+  await change('(1) Film');
+  expect(h.drawn).toHaveLength(2);
+  await change('The next one');
+  expect(h.drawn).toHaveLength(0);
+  ai.stop();
 });
