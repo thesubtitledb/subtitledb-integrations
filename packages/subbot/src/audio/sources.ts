@@ -195,8 +195,9 @@ export class Mp4Source implements Source {
     const parts = await readAll(frags, (f) => this.r.src.read(f.start, f.end), signal);
     for (const [i, f] of frags.entries()) {
       const bytes = parts[i] as Uint8Array;
+      const room = mp4.roomIn(bytes);
       for (const moof of mp4.boxes(bytes).filter((b) => b.type === 'moof')) {
-        for (const run of mp4.parseMoof(bytes, moof, this.tracks, f.start)) {
+        for (const run of mp4.parseMoof(bytes, moof, this.tracks, f.start, room)) {
           if (run.trackId !== track.id) continue;
           for (const c of mp4.chunksOf(run.samples, track, bytes))
             if (c.ts < t1 && c.ts + c.dur > t0) out.push(c);
@@ -602,9 +603,10 @@ export class SegmentedSource implements Source {
       );
     const { track, tracks } = await this.init(seg.init);
     const chunks: EncodedChunk[] = [];
+    const room = mp4.roomIn(bytes);
     let at = Number.POSITIVE_INFINITY;
     for (const moof of moofs)
-      for (const run of mp4.parseMoof(bytes, moof, tracks, seg.byteRange?.[0])) {
+      for (const run of mp4.parseMoof(bytes, moof, tracks, seg.byteRange?.[0], room)) {
         const [of, first] = [tracks.get(run.trackId), run.samples[0]];
         if (of && first) at = Math.min(at, first.dts / of.timescale);
         if (!track || run.trackId !== track.id) continue;

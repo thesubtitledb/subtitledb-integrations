@@ -73,7 +73,8 @@ export interface Mp4Track {
   duration: number;
   language: string;
   codec: AudioCodec | null;
-  samples: Mp4Sample[];
+  /** Put together when it is asked for: only the track that is listened to needs it. */
+  readonly samples: Mp4Sample[];
   /** Media time the presentation starts at, from the edit list. AAC priming, usually. */
   editOffset: number;
   trex?: { dur: number; size: number; flags: number };
@@ -106,11 +107,9 @@ export function parseMoov(u8: Uint8Array, moov: Box): Movie {
       });
     }
   }
-  let room = MOST;
   for (const trak of children(u8, moov).filter((c) => c.type === 'trak')) {
-    const t = parseTrak(u8, trak, room);
+    const t = parseTrak(u8, trak);
     if (!t) continue;
-    room -= t.samples.length;
     const trex = trexes.get(t.id);
     if (trex) t.trex = trex;
     movie.tracks.push(t);
@@ -118,7 +117,7 @@ export function parseMoov(u8: Uint8Array, moov: Box): Movie {
   return movie;
 }
 
-function parseTrak(u8: Uint8Array, trak: Box, room: number): Mp4Track | null {
+function parseTrak(u8: Uint8Array, trak: Box): Mp4Track | null {
   const tkhd = child(u8, trak, 'tkhd');
   const mdia = child(u8, trak, 'mdia');
   if (!tkhd || !mdia) return null;
@@ -167,6 +166,7 @@ function parseTrak(u8: Uint8Array, trak: Box, room: number): Mp4Track | null {
     }
   }
 
+  let table: Mp4Sample[] | undefined;
   return {
     id,
     handler,
@@ -174,7 +174,11 @@ function parseTrak(u8: Uint8Array, trak: Box, room: number): Mp4Track | null {
     duration,
     language,
     codec,
-    samples: sampleTable(u8, stbl, room),
+    get samples() {
+      // PCM has a sample for each moment, and no browser decodes it by the names it has here.
+      table ??= codec && codec.kind !== 'pcm' ? sampleTable(u8, stbl) : [];
+      return table;
+    },
     editOffset,
   };
 }
@@ -308,15 +312,15 @@ function opusHead(u8: Uint8Array, dops: Box): Uint8Array {
   return out;
 }
 
-/** Samples of all tracks together: days of a film, and 17 minutes where the sound is PCM. */
-const MOST = 5e7;
+/** Samples of a track: more than a day of sound. */
+const MOST = 5e6;
 
 /** A table says how many rows it has. It has no more than fit into its box. */
 const rows = (b: Box, first: number, size: number, n: number): number =>
   Math.min(n, Math.ceil(Math.max(0, b.end - first) / size));
 
 /** stts, stsc, stsz and stco/co64 folded into one flat list of samples. */
-export function sampleTable(u8: Uint8Array, stbl: Box, room = MOST): Mp4Sample[] {
+export function sampleTable(u8: Uint8Array, stbl: Box): Mp4Sample[] {
   const stts = child(u8, stbl, 'stts');
   const stsc = child(u8, stbl, 'stsc');
   const stsz = child(u8, stbl, 'stsz') ?? child(u8, stbl, 'stz2');
@@ -330,7 +334,7 @@ export function sampleTable(u8: Uint8Array, stbl: Box, room = MOST): Mp4Sample[]
     const bits = stsz.type === 'stsz' ? 32 : (u8[body + 3] ?? 8);
     const said = be.u32(u8, body + 4);
     const n = fixed ? said : rows(stsz, body + 8, bits / 8 || 1, said);
-    if (n > room)
+    if (n > MOST)
       throw new SubbotError('the MP4 lists more samples than can be read', 'unsupported_container');
     if (fixed) for (let i = 0; i < n; i++) sizes.push(fixed);
     else if (stsz.type === 'stsz')
@@ -406,20 +410,23 @@ export interface FragmentRun {
   samples: Mp4Sample[];
 }
 
+/** How many samples the fragments in `u8` have together at most: each has a byte at least. */
+export const roomIn = (u8: Uint8Array) => ({ left: Math.min(u8.length, MOST) });
+
 /**
  * The sample runs of one `moof`. Offsets are into `u8`, which must hold the `moof` and
  * the `mdat` that follows it, as every segment file does.
+ * `at` is where `u8` starts in the file: a tfhd can name its data by file offset. All that
+ * is read out of one `u8` shares its `room`.
  */
-/** `at` is where `u8` starts in the file: a tfhd can name its data by file offset. */
 export function parseMoof(
   u8: Uint8Array,
   moof: Box,
   tracks: Map<number, Mp4Track>,
   at = 0,
+  room = roomIn(u8),
 ): FragmentRun[] {
   const out: FragmentRun[] = [];
-  // A sample has a byte at least. Of a `moof` without its data only the first is asked for.
-  let left = u8.length;
   for (const traf of children(u8, moof).filter((c) => c.type === 'traf')) {
     const tfhd = child(u8, traf, 'tfhd');
     if (!tfhd) continue;
@@ -462,7 +469,8 @@ export function parseMoof(
         q += 4;
       }
       if (tr.flags & 0x4) q += 4;
-      for (let i = 0; i < n && (left-- > 0 || i === 0); i++) {
+      // Of a `moof` without its data only the first is asked for.
+      for (let i = 0; i < n && (room.left-- > 0 || i === 0); i++) {
         let dur = defDur;
         let size = defSize;
         if (tr.flags & 0x100) {
