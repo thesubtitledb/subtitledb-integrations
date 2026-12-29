@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import {
   alignTo,
   barButton,
+  barButtons,
   EXTENSION_ID,
   expect,
   ORIGIN,
@@ -28,7 +29,6 @@ test('finds the title, searches the API, and draws the picked file over the vide
 
   await expect(popup.locator('#q')).toHaveValue('Sintel');
   await expect(popup.locator('#year')).toHaveValue('2010');
-  await expect(popup.locator('#from')).toHaveText('From the page');
 
   // The search runs on its own: the page named the film.
   const rows = popup.locator('#list .res');
@@ -36,7 +36,7 @@ test('finds the title, searches the API, and draws the picked file over the vide
   await expect(popup.locator('#match b')).toContainText('Sintel');
   await rows.first().click();
   await expect(popup.locator('#now')).toBeVisible();
-  await expect(rows.first().locator('.ra')).toHaveText('On screen');
+  await expect(rows.first().getByRole('img', { name: 'On screen' })).toBeVisible();
 
   const last = await popup.evaluate(
     () => (window as { __tsdbLast?: { first: { start: number; text: string } } }).__tsdbLast,
@@ -71,7 +71,7 @@ test('finds the title, searches the API, and draws the picked file over the vide
 test('sync, hide and remove act on what is on screen', async ({ open }) => {
   const { page, popup } = await open('/plain.html');
   await popup.locator('#file').setInputFiles(SRT);
-  await expect(popup.locator('#nowMeta')).toContainText('from your computer');
+  await expect(popup.locator('#nowMeta')).toHaveText('Your file');
   await page.bringToFront();
   await expect.poll(() => showing(popup)).toBe('Hello from a file');
 
@@ -92,7 +92,7 @@ test('sync, hide and remove act on what is on screen', async ({ open }) => {
 
   await popup.locator('#nowRemove').click();
   await expect(popup.locator('#now')).toBeHidden();
-  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  await expect.poll(() => showing(popup)).toBe('');
 });
 
 test('an ad or the next video in the same player is left without the lines of the film', async ({
@@ -181,13 +181,11 @@ async function typeSearch(popup: Page, text: string): Promise<void> {
   await expect
     .poll(() =>
       popup.evaluate(() => {
-        const on = (id: string) => !(document.getElementById(id) as HTMLElement).hidden;
         const go = document.getElementById('go') as HTMLButtonElement;
-        return on('hero') ? 'hero' : on('search') && !go.disabled ? 'search' : 'busy';
+        return !(document.getElementById('search') as HTMLElement).hidden && !go.disabled;
       }),
     )
-    .not.toBe('busy');
-  if (await popup.locator('#hero').isVisible()) await popup.locator('#heroBack').click();
+    .toBe(true);
   await popup.locator('#q').fill(text);
 }
 
@@ -228,8 +226,48 @@ test('the bar on the video syncs and resizes without the popup', async ({ open }
   const again = await openPopup(popup.context(), page.url());
   await expect(again.locator('#nowOffset')).toHaveText('+0.5 s');
 
+  // Without a subtitle the bar is there to get one.
   await barButton(page, 'Remove subtitles');
-  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  await expect(again.locator('#boot')).toBeHidden();
+  await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
+  await expect.poll(() => barButtons(page)).toContain('Auto identify video');
+  expect(await barButtons(page)).toContain('AI transcription');
+  // Out of sight, but there for the keyboard.
+  await page.mouse.move(900, 650);
+  await expect.poll(barShown).toBe(false);
+});
+
+test('the bar can be closed for a video, and turned off for all', async ({ open }) => {
+  const { page, popup } = await open('/plain.html');
+  await page.bringToFront();
+  const over = async () => {
+    const box = await page.locator('#v').boundingBox();
+    await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
+    await page.mouse.move((box?.x ?? 0) + 210, (box?.y ?? 0) + 210);
+  };
+  const gone = async () => {
+    await over();
+    await page.waitForTimeout(800);
+    await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  };
+  await over();
+  await expect.poll(() => barButtons(page)).toContain('Close for this video');
+  await barButton(page, 'Close for this video');
+  await gone();
+  // Nor after the page is loaded again and the popup opened on it.
+  await page.reload();
+  const again = await openPopup(popup.context(), page.url());
+  await page.bringToFront();
+  await gone();
+
+  // Off and on again brings it back, closed or not.
+  await again.locator('#setBtn').click();
+  await again.locator('#barOn').uncheck();
+  await again.locator('#barOn').check();
+  await over();
+  await expect.poll(() => barButtons(page)).toContain('Auto identify video');
+  await again.locator('#barOn').uncheck();
+  await gone();
 });
 
 test('suggestions lead to a show, its seasons and an episode', async ({ open }) => {
@@ -250,8 +288,8 @@ test('suggestions lead to a show, its seasons and an episode', async ({ open }) 
     'https://thesubtitledb.org/search?q=tt0903747',
   );
   await expect(popup.locator('#rstate')).toHaveText('Pick an episode.');
-  // Nothing left from the search before: no count, no list.
-  await expect(popup.locator('#rcount')).toHaveText('');
+  // Nothing left from the search before.
+  await expect(popup.locator('#list .res')).toHaveCount(0);
   await expect(popup.locator('#heroPoster')).toHaveCSS('background-image', /\/p\/w185\//);
   await popup.locator('#seasonChips button', { hasText: /^S1$/ }).click();
   await popup.locator('#episodeChips button').first().click();
@@ -266,8 +304,31 @@ test('suggestions lead to a show, its seasons and an episode', async ({ open }) 
   await expect(popup.locator('#match small')).not.toContainText('S1 E1');
   await expect(popup.locator('#rstate')).toHaveText('Pick an episode.');
 
-  await popup.locator('#heroBack').click();
-  await expect(popup.locator('#search')).toBeVisible();
+  // Typing another title puts what was found out of the way.
+  await typeSearch(popup, 'Sintel');
+  await expect(popup.locator('#suggest li').first()).toBeVisible({ timeout: 20_000 });
+  await expect(popup.locator('#hero')).toBeHidden();
+  await popup.locator('#q').press('Escape');
+  await expect(popup.locator('#hero')).toBeVisible();
+});
+
+test('the heading beside the player names the film when the page only names the site', async ({
+  open,
+  context,
+}) => {
+  const url = 'https://example.org/player';
+  await context.route(url, (r) =>
+    r.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><html lang="en"><head><title>zzqx player qqzx</title>
+        <meta property="og:title" content="zzqx player qqzx"></head>
+        <body><h1>zzqx player qqzx</h1><h2>Films</h2>
+        <section><h2>Sintel</h2><div><video width="640" height="360"></video></div></section>
+        </body></html>`,
+    }),
+  );
+  const { popup } = await open(url);
+  await expect(popup.locator('#match b')).toHaveText('Sintel', { timeout: 20_000 });
 });
 
 test('dark by default; theme and interface language are saved', async ({ open }) => {
@@ -276,7 +337,7 @@ test('dark by default; theme and interface language are saved', async ({ open })
   await expect(popup.locator('html')).toHaveAttribute('lang', 'en');
   await popup.locator('#setBtn').click();
   await expect(popup.locator('#settings')).toBeVisible();
-  await popup.locator('input[name=theme][value=light]').check({ force: true });
+  await popup.locator('#theme').selectOption('light');
   await expect(popup.locator('html')).toHaveAttribute('data-theme', 'light');
 
   await popup.locator('#uiLang').selectOption('ar');
@@ -289,14 +350,14 @@ test('dark by default; theme and interface language are saved', async ({ open })
   await again.locator('#setBtn').click();
   await again.locator('#uiLang').selectOption('');
   await expect(again.locator('html')).toHaveAttribute('dir', 'ltr');
-  await expect(again.locator('#search .go')).toHaveText('Search');
+  await expect(again.locator('#go')).toHaveAttribute('aria-label', 'Search');
 });
 
 test('a video in another origin’s iframe', async ({ open }) => {
   const { page, popup } = await open('/iframe.html');
   // The top page names the film; the player frame only says "Video player".
   await expect(popup.locator('#q')).toHaveValue('Sintel');
-  await expect(popup.locator('#videos')).toBeHidden();
+  await expect(popup.locator('#vlist')).toBeHidden();
   await popup.locator('#file').setInputFiles(SRT);
   await page.bringToFront();
   await expect.poll(() => showing(popup)).toBe('Hello from a file');
@@ -332,8 +393,8 @@ test('fullscreen: inside the fullscreen element, and on a track when the video i
     .poll(() =>
       page.evaluate(() => {
         const t = Array.from((document.getElementById('v') as HTMLVideoElement).textTracks);
-        const tsdb = t.find((x) => x.label === 'TSDB');
-        return tsdb ? `${tsdb.mode} ${tsdb.cues?.length}` : 'none';
+        const ours = t.find((x) => x.label === 'SubtitleDB');
+        return ours ? `${ours.mode} ${ours.cues?.length}` : 'none';
       }),
     )
     .toBe('showing 2');
@@ -343,7 +404,7 @@ test('fullscreen: inside the fullscreen element, and on a track when the video i
 
 test('lists every video big enough to subtitle, the biggest first', async ({ open }) => {
   const { popup } = await open('/two.html');
-  await expect(popup.locator('#videos')).toBeVisible();
+  await expect(popup.locator('#vlist')).toBeVisible();
   await expect(popup.locator('.vrow')).toHaveCount(2);
   await expect(popup.locator('.vrow').first()).toContainText('640 × 360');
   await expect(popup.locator('.vrow').first()).toHaveAttribute('aria-checked', 'true');
@@ -362,15 +423,14 @@ test('says why on a page extensions cannot touch', async ({ context }) => {
   await expect(popup.locator('#search')).toBeHidden();
 });
 
-test('a typed search with no match says so and offers AI subtitles first', async ({ open }) => {
+test('a typed search with no match says so', async ({ open }) => {
   const { popup } = await open('/two.html');
   await typeSearch(popup, 'zzqx no such film qqzx');
   await popup.locator('#go').click();
-  await expect(popup.locator('#rstate')).toContainText('No title matched', { timeout: 20_000 });
-  await expect(popup.locator('#ai')).toHaveClass(/lead/);
+  await expect(popup.locator('#rstate')).toHaveText('No match', { timeout: 20_000 });
   // No src yet on these videos: SubBot cannot start, and the popup says why.
   await expect(popup.locator('#aiStart')).toBeDisabled();
-  await expect(popup.locator('#aiWhy')).toBeVisible();
+  await expect(popup.locator('#aiText')).toHaveText('Press play first');
 });
 
 test('the worker frame refuses to start a worker without the extension’s token', async ({

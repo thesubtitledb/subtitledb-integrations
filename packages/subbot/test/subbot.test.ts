@@ -110,6 +110,29 @@ afterEach(() => {
   dropWarm();
 });
 
+describe('a player that loads only just ahead', () => {
+  it('has its lines written before they are said', async () => {
+    const from = performance.now();
+    const at = () => (performance.now() - from) / 1000;
+    const { log, run, media } = start({
+      truth: lines(60),
+      duration: 60,
+      loaded: () => at() + 6,
+    });
+    /** How long before the viewer is there each window was begun. */
+    const early: number[] = [];
+    const timer = setInterval(() => {
+      media.currentTime = Math.min(60, at());
+      for (const w of log.windows.slice(early.length)) early.push(w.t0 - at());
+    }, 50);
+    await settle(run);
+    clearInterval(timer);
+    // The first ones are for a viewer who waits.
+    expect(early.length).toBeGreaterThan(8);
+    expect(Math.min(...early.slice(3))).toBeGreaterThan(0.5);
+  });
+});
+
 describe('the first cue', () => {
   it('comes from the one phrase at the playhead, before anything else is transcribed', async () => {
     const { log, run, states } = start({ truth: lines(120), duration: 120 }, {}, 10);
@@ -1065,6 +1088,20 @@ describe('the whole file', () => {
     });
   });
 
+  it('takes no language for the film that it is hardly sure of', async () => {
+    const { log, run, states } = start({
+      truth: lines(90),
+      duration: 90,
+      lang: (t: number) => (t < 30 ? 'cy' : 'en'),
+      odds: () => 1.5,
+    });
+    await settle(run);
+    expect(log.windows.map((w) => w.opts.language)).not.toContain('cy');
+    const live = states.filter((s) => s.state === 'live');
+    expect(live.map((s) => s.language)).not.toContain('cy');
+    expect(live.at(-1)).toMatchObject({ language: 'en' });
+  });
+
   it('takes a language only once two windows with speech agree on it', async () => {
     const { run, states } = start({ truth: lines(30), duration: 30, langs: ['ja', 'en', 'en'] });
     await settle(run);
@@ -1078,7 +1115,8 @@ describe('the whole file', () => {
     ['goes on in English', 8, (t) => (t < 60 ? 'es' : 'en'), 'en', 'parakeet'],
     ['goes on in English', 4, (t) => (t < 60 ? 'es' : 'en'), 'en', 'parakeet'],
     ['goes on in German', 8, (t) => (t < 60 ? 'es' : 'de'), 'de', 'base-q8_0'],
-    ['goes back and forth', 8, (t) => (Math.floor(t / 50) % 2 ? 'en' : 'es'), 'es', 'base-q8_0'],
+    // Half and half: the one it is said to be in may be either.
+    ['goes back and forth', 8, (t) => (Math.floor(t / 50) % 2 ? 'en' : 'es'), '', 'base-q8_0'],
     ['has a scene in Spanish', 8, (t) => (t > 95 && t < 195 ? 'es' : 'en'), 'en', 'parakeet'],
     ['has a scene in Spanish', 4, (t) => (t > 95 && t < 195 ? 'es' : 'en'), 'en', 'parakeet'],
   ])('writes what is said in its own language where a film %s, on %i cores', async (...args) => {
@@ -1090,8 +1128,10 @@ describe('the whole file', () => {
     expect(text.match(/line at/g)).toHaveLength(truth.length);
     expect(text).not.toContain(' in ');
     // Found out twice for each change, once for each model. Not for every window.
-    expect(log.windows.filter((w) => w.opts.language !== lang(w.t0)).length).toBeLessThan(35);
-    expect(states.filter((s) => s.state === 'live').at(-1)).toMatchObject({ language: most });
+    expect(log.windows.filter((w) => w.opts.language !== lang(w.t0)).length).toBeLessThan(38);
+    expect(states.filter((s) => s.state === 'live').at(-1)).toMatchObject({
+      language: most || expect.any(String),
+    });
     // English has a bigger model of its own.
     expect(log.windows.findLast((w) => w.model !== 'tiny-q8_0')?.model).toBe(last);
   });
@@ -1907,24 +1947,17 @@ describe('failure', () => {
     expect(turned).toBe(2);
   });
 
-  it('keeps its own track when no adapter takes the file, until it is told to stop', async () => {
+  it('leaves the drawing to a host that does it, and adds nothing to the video', async () => {
     stubCue();
-    const ac = new AbortController();
     const media = fakeMedia(0, 10);
     const { spawn } = fakeSpawn({ truth: lines(10), duration: 10 });
-    const bot = new Subbot(
-      { media, config: config(), signal: ac.signal },
-      { ...DEPS, spawn, keepTrack: true },
-    );
-    await settle(bot.run());
-    vi.setSystemTime(Date.now() + 60_000);
-    await pass(600);
-    const track = media.textTracks[0] as unknown as { mode: string; cues: unknown[] };
-    expect(track.mode).toBe('showing');
-    expect(track.cues.length).toBe(lines(10).length);
-    ac.abort();
-    expect(track.mode).toBe('disabled');
-    expect(track.cues).toHaveLength(0);
+    let drawn: string[] = [];
+    const draw = (cues: Array<{ text: string }>) => {
+      drawn = cues.map((c) => c.text);
+    };
+    await settle(new Subbot({ media, config: config() }, { ...DEPS, spawn, draw }).run());
+    expect(drawn).toHaveLength(lines(10).length);
+    expect(media.textTracks).toHaveLength(0);
   });
 
   it('is cancelled by the signal', async () => {

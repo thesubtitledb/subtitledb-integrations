@@ -293,7 +293,7 @@ export interface TitleMatch {
   score: number;
 }
 
-/** One line SubBot heard, for POST /v1/subbot/identify. */
+/** One line SubBot heard, for POST /v1/by-cues. */
 export interface SpeechCue {
   /** Milliseconds into the video. */
   start_ms: number;
@@ -326,6 +326,39 @@ export interface SpeechMatchResponse {
   }>;
   probes: number;
   runner_up: number;
+}
+
+/** The film or episode some lines are from. */
+export interface CueTitle {
+  /** Of the film, or of the show. */
+  imdb: string;
+  tmdb_id: number | null;
+  media_type: string;
+  name: string;
+  year: number | null;
+  /** Only for an episode. */
+  season?: number;
+  episode?: number;
+}
+
+/** One of its files that hold the lines. */
+export interface CueMatch {
+  language: string;
+  format: string;
+  release_name: string;
+  /** Milliseconds to add to every cue of the file. */
+  shift_ms: number;
+  hits: number;
+  download_url: string;
+}
+
+/** POST /v1/by-cues. `title` is null when nothing stood out. */
+export interface CueMatchResponse {
+  title: CueTitle | null;
+  /** Up to ten, the best first. */
+  subtitles: CueMatch[];
+  /** When several titles fit as well: up to five, the best first. */
+  candidates?: CueTitle[];
 }
 
 /**

@@ -1,5 +1,5 @@
 {
-  "appName": { "message": "TheSubtitleDB: napisy do każdego wideo" },
+  "appName": { "message": "SubtitleDB - Dodaj napisy do każdego wideo" },
   "appDescription": {
     "message": "Napisy z TheSubtitleDB do każdego oglądanego wideo, a gdy ich brak, napisy AI tworzone na urządzeniu."
   }

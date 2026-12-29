@@ -119,6 +119,15 @@ export const SRT = {
   ),
 };
 
+/** The names of the buttons in the bar over the video, those that can be seen. */
+export async function barButtons(page: Page): Promise<string[]> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  await cdp.detach();
+  return nodes.filter((n) => n.role?.value === 'button').map((n) => String(n.name?.value));
+}
+
 /**
  * A button in the bar over the video. The bar lives in a closed shadow root, which
  * no selector reaches, so it is found in the accessibility tree and clicked where

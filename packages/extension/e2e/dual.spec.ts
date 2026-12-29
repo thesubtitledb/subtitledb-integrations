@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { Loaded, LoadRequest } from '../src/shared.js';
+import type { Loaded } from '../src/shared.js';
 import { barButton, expect, openPopup, type Popup, showing, test } from './fixtures.js';
 
 /** Two subtitles at once: from files for what is drawn, from the live API for what is found. */
@@ -66,7 +66,7 @@ async function both(popup: Popup): Promise<void> {
 test('two files are drawn together, moved together and moved apart', async ({ open }) => {
   const { page, popup } = await open('/plain.html');
   await both(popup);
-  await expect(popup.locator('#meta2')).toContainText('timed to the first');
+  await expect(popup.locator('#meta2')).toHaveText('Your file');
   await page.bringToFront();
   // The second file is 3.2 s late: its lines start with the first's.
   await expect.poll(() => showing(popup)).toBe('One / Uno');
@@ -107,11 +107,10 @@ test('two files are drawn together, moved together and moved apart', async ({ op
       func: () => {
         const api = globalThis.__tsdb as NonNullable<typeof globalThis.__tsdb>;
         const { vid, label, language, id } = api.scan().loaded as NonNullable<Loaded>;
-        const bar = {} as LoadRequest['bar'];
         // Read as soon as it answers, as the popup does.
         const load = async () => {
           const cues = [{ start: 12_000, end: 20_000, text: 'Two' }];
-          const now = await api.load({ vid, label, language, id, cues, bar, rtl: false });
+          const now = await api.load({ vid, label, language, id, cues });
           return now?.second?.label;
         };
         return Promise.all([load(), load()]);
@@ -187,7 +186,7 @@ test('both are on the track when the video itself is fullscreen', async ({ open 
     .poll(() =>
       page.evaluate(() => {
         const t = Array.from((document.getElementById('v') as HTMLVideoElement).textTracks).find(
-          (x) => x.label === 'TSDB',
+          (x) => x.label === 'SubtitleDB',
         );
         return Array.from(t?.cues ?? [])
           .slice(0, 3)
@@ -205,7 +204,7 @@ test('a language picked once is found, timed and brought back by itself', async 
   await expect(popup.locator('#add2')).toBeVisible();
   await popup.locator('#lang2').selectOption('es');
   await expect(popup.locator('#meta2')).toContainText('Spanish', { timeout: 20_000 });
-  await expect(popup.locator('#meta2')).toContainText('timed to the first');
+  await expect(popup.locator('#meta2')).not.toContainText('Check timing');
 
   // The list can be turned to the second subtitle, to choose another file for it.
   await popup.locator('input[name=slot][value=second]').check({ force: true });
@@ -227,7 +226,7 @@ test('a language picked once is found, timed and brought back by itself', async 
 
   // Next time, picking the first is enough.
   await popup.locator('#nowRemove').click();
-  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  await expect.poll(() => showing(popup)).toBe('');
   const again = await openPopup(popup.context(), page.url());
   await expect(again.locator('#lang')).toHaveValue('en');
   await again.locator('#list .res').first().click({ timeout: 20_000 });

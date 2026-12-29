@@ -49,7 +49,10 @@ export interface TranscribeProgress {
  */
 export interface Identified {
   sub_id: number;
+  /** Of the film, or of the show, whose `name` it is. */
   imdb_id: string;
+  name?: string;
+  /** Both 0 for a film. */
   season: number;
   episode: number;
   /** The shown file's language, as the corpus stores it. */

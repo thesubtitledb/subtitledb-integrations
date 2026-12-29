@@ -188,6 +188,13 @@ a word in the old language does not hide a scene in the new one. One with two la
 written in one of them. Languages that Whisper mixes up stay mixed up: a film in Urdu may be partly
 in Hindi.
 
+A few words tell little of a language: English in a hall came back as Welsh, Thai and Malay. So until
+one is known a window that sounds like another than English is written in English too, and that is
+kept unless the other is 10 times likelier (`FOREIGN` in `src/window.ts`), or 500 times for a
+language that few films are in. Once a window was clearly in one, the next need not be, and once
+English was clearly heard another takes 500 times, or its neighbours, as later in a film. Of 74
+windows that were in another language 71 were 13 times likelier to be in it or more.
+
 Cues go to the element's own `TextTrack`, the one the html5 adapter's `<track>`
 already stands for, so the browser renders them. A player that owns captions and
 turns the native track off gets an overlay. When every second is covered the run

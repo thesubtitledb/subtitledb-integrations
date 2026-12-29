@@ -40,16 +40,6 @@ describe('fit', () => {
     expect(other?.score).toBe(70);
   });
 
-  it('weighs a streaming tag against the site when there is no file', () => {
-    const nf = fit({ release: 'Show.S01E01.1080p.NF.WEB-DL' }, { duration: 0, site: 'Netflix' });
-    const amzn = fit(
-      { release: 'Show.S01E01.1080p.AMZN.WEB-DL' },
-      { duration: 0, site: 'Netflix' },
-    );
-    expect(nf).toEqual({ score: 100, why: 'release', minutes: 0 });
-    expect(amzn?.score).toBe(70);
-  });
-
   it('says nothing when there is nothing to compare', () => {
     expect(fit({ durationS: 0, release: '' }, { duration: FILM })).toBeNull();
     expect(fit({ durationS: 5000 }, { duration: 0 })).toBeNull();
@@ -99,13 +89,18 @@ describe('styles and settings', () => {
   });
 
   it('keeps what it knows and rejects the rest, the language folder included', () => {
-    expect(readSettings({ theme: 'light', ui: 'pt_BR', hi: 'remove', bar: false })).toEqual({
+    const kept = {
       theme: 'light',
       ui: 'pt_BR',
       hi: 'remove',
       bar: false,
-    });
-    expect(readSettings({ theme: 'neon', ui: '../x' })).toEqual(DEFAULT_SETTINGS);
+      quality: 'best',
+      spoken: 'ja',
+    };
+    expect(readSettings({ ...kept, more: 1 })).toEqual(kept);
+    expect(readSettings({ theme: 'neon', ui: '../x', quality: 'x', spoken: '<b>' })).toEqual(
+      DEFAULT_SETTINGS,
+    );
   });
 });
 

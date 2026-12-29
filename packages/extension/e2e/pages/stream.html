@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>zzqx player qqzx</title></head>
+<body style="margin:0;background:#111">
+<video id="v" width="640" height="360" muted playsinline></video>
+<script>
+  fetch('/media/sintel-excerpt.webm')
+    .then((r) => r.blob())
+    .then((b) => {
+      v.src = URL.createObjectURL(b);
+      return v.play();
+    });
+</script>
+</body>
+</html>

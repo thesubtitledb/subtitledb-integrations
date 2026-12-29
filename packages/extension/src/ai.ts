@@ -11,31 +11,66 @@
  * - The page cannot use those workers. Each spawn carries a token handed to the frame
  *   through the extension's own messaging, which page scripts have no access to.
  */
+import { runSync } from '@subtitledb/autosync';
+import {
+  answer,
+  type Heard,
+  LIMITS,
+  linesOf,
+  search as searchSync,
+} from '@subtitledb/autosync/server';
 import {
   CONVERTIBLE,
+  type Cue,
   createSession,
+  type IdentifiedText,
   localeLanguages,
+  parseVtt,
   type SubtitleSession,
+  serialize,
   syntheticCandidate,
   type TranscribeQuality,
 } from '@subtitledb/core';
 import {
+  AsrWorker,
   MODEL_BYTES,
   MODELS,
+  modelUrl,
   runTranscription,
   type Spawn,
   type SubbotState,
   type WorkerLike,
 } from '@subtitledb/subbot';
+import type { SourceSpec } from '@subtitledb/subbot/listen';
+import { RATE, wordCount } from '@subtitledb/subbot/server';
 import { unreadable } from './ai-check.js';
 // Plain fetch here: these requests leave from the page, where a User-Agent header would
 // cost a CORS preflight. The client name still says who made them.
 import { CLIENT } from './api.js';
-import type { AiStart, AiStatus } from './shared.js';
+import { sortCues } from './cues.js';
+import { findBySound, OPENING } from './find.js';
+import {
+  type AiStart,
+  type AiStatus,
+  type FindStart,
+  type FoundTitle,
+  lastSaid,
+  type Waits,
+} from './shared.js';
+import { open, type Played } from './sound.js';
+import { type Feed, type From, sourceOf } from './source.js';
+import { stretch } from './stretches.js';
 
 export interface AiApi {
   start(req: AiStart): AiStatus;
+  /** Names the film by its first lines and puts its subtitle on. */
+  find(req: FindStart): AiStatus;
+  /** Puts the subtitle on screen in time with the sound. */
+  sync(vid: number): AiStatus;
+  /** Everything ends, and what was written goes. */
   stop(): void;
+  /** The same, but the lines written so far stay on the video as a subtitle. */
+  finish(): Promise<void>;
   status(): AiStatus;
 }
 
@@ -45,12 +80,30 @@ declare global {
 
 if (!globalThis.__tsdbAi) globalThis.__tsdbAi = create();
 
+const CACHE = 'tsdb-subbot';
+/** A film whose first loaded part starts later than this is not named: only openings are known. */
+const LATE = 120;
+
+/** So much of a film heard is all of it, where a player may never load a second here or there. */
+const ALL = 0.95;
+
+/** A page's title without the news or the sign that some sites put before it. */
+const titleNow = () => document.title.replace(/^(\(\d+\)|[^\p{L}\p{N}(])+/u, '');
+
 function create(): AiApi {
+  let job: { stop(): void; waits?(): Waits } | null = null;
+  /** The video that is written for. */
+  let writes: number | null = null;
+  /** The language it hears there. */
+  let tongue = '';
+  /** What it wrote so far. */
+  let lines: Cue[] = [];
   let session: SubtitleSession | null = null;
   let status: AiStatus = { phase: 'idle' };
   let run = 0;
 
   const set = (s: AiStatus) => {
+    if (s.phase === 'live' && s.language) tongue = s.language;
     status = s;
   };
 
@@ -58,20 +111,355 @@ function create(): AiApi {
     run++;
     session?.dispose();
     session = null;
-    for (const t of Array.from(document.querySelectorAll('video'))) {
-      for (const track of Array.from(t.textTracks)) {
-        if (track.label.startsWith(LABEL)) track.mode = 'disabled';
-      }
-    }
+    job?.stop();
+    job = null;
+    if (writes !== null) globalThis.__tsdb?.write(writes, [], '');
+    writes = null;
+    lines = [];
     if (status.phase !== 'idle') set({ phase: 'idle' });
   };
 
+  /** What is written so far is the subtitle now, also where it could not go on. */
+  const finish = async (last: AiStatus = { phase: 'idle' }) => {
+    const vid = writes;
+    const language = tongue;
+    const all = lines;
+    stop();
+    if (vid === null || !all.length) return;
+    // It stops whatever ran, so what came of it is said after.
+    const kept = globalThis.__tsdb?.keep(vid, all, language);
+    const mine = run;
+    await kept;
+    if (mine === run) set(last);
+  };
+
+  const find = async (req: FindStart, video: HTMLVideoElement) => {
+    const mine = ++run;
+    const live = (s: AiStatus) => {
+      if (mine === run) set({ ...s, find: true });
+    };
+    const model = MODELS.fast.live;
+    const total = MODEL_BYTES[model] ?? 0;
+    live({ phase: 'loading', step: 'engine', loaded: 0, total, quality: 'fast' });
+    let coming: { loaded: number; total: number } | null = { loaded: 0, total };
+    const ac = new AbortController();
+    let sound: Played | null = null;
+    const asr = new AsrWorker(
+      bridge(),
+      {
+        wasmUrl: chrome.runtime.getURL('subbot.wasm'),
+        modelUrl: modelUrl(model),
+        cacheName: CACHE,
+      },
+      (what, loaded, all) => {
+        // It is still being stored once it is in.
+        if (what !== 'model' || !coming) return;
+        coming = { loaded, total: all || total };
+        if (status.phase === 'hearing') live({ ...status, model: coming });
+        else live({ phase: 'loading', step: 'model', ...coming, quality: 'fast' });
+      },
+      () => {},
+    );
+    const mineNow = {
+      waits: () => (sound?.waits() ? stuck(video) : null),
+      stop() {
+        ac.abort();
+        asr.terminate();
+        sound?.close();
+      },
+    };
+    job = mineNow;
+    // The model is in, but the file may still be opening.
+    asr.ready.then(
+      () => {
+        coming = null;
+        if (status.phase === 'hearing') live({ ...status, model: null });
+        else if (status.phase === 'loading')
+          live({ phase: 'loading', step: 'audio', loaded: 0, total: 0, quality: 'fast' });
+      },
+      () => {},
+    );
+    const limit = Math.min(OPENING, video.duration || OPENING);
+    try {
+      const { feed } = await sourceOf(video, bridge(), ac.signal);
+      sound = await open(video, bridge(feed));
+      ac.signal.throwIfAborted();
+      const got = await findBySound(sound, asr, {
+        spoken: req.spoken,
+        languages: req.languages,
+        signal: ac.signal,
+        onProgress: (p) =>
+          live({ phase: 'hearing', ...p, limit, model: coming, heard: Math.min(p.heard, limit) }),
+      });
+      if (mine !== run) return;
+      const [first] = sound.has() ?? [];
+      if (got) await putOn(got, req, true);
+      else live({ phase: 'unknown', late: Boolean(first && first[0] > LATE) });
+    } catch (err) {
+      live({ phase: 'error', message: explain(err) });
+    } finally {
+      mineNow.stop();
+    }
+  };
+
+  /** Puts the subtitle of a film that was recognised on the video, as if it was picked. */
+  const putOn = async (
+    { text, identified: i }: IdentifiedText,
+    req: { vid: number },
+    byFind: boolean,
+  ) => {
+    const inShow = Boolean(i.season || i.episode);
+    const at = inShow ? { season: i.season, episode: i.episode } : {};
+    const name = i.name ?? '';
+    const title: FoundTitle = {
+      name,
+      hint: {
+        ...(name ? { title: name } : {}),
+        ...at,
+        [inShow ? 'seriesImdbId' : 'imdbId']: i.imdb_id,
+      },
+    };
+    // This stops whatever ran here, so what came of it is said after.
+    await globalThis.__tsdb?.load({
+      vid: req.vid,
+      cues: sortCues(parseVtt(text)),
+      label: [name || i.imdb_id, inShow ? `S${i.season} E${i.episode}` : ''].join(' ').trim(),
+      language: i.lang,
+      id: i.sub_id,
+      hint: title.hint,
+    });
+    set({ phase: 'identified', title, find: byFind });
+  };
+
+  /** With what the player was given: the same engine, and never a place that is not there yet. */
+  const syncByEar = async (
+    video: HTMLVideoElement,
+    text: string,
+    signal: AbortSignal,
+    spawn: Spawn,
+    idle: (on: boolean) => void,
+  ) => {
+    const asr = new AsrWorker(
+      spawn,
+      { wasmUrl: chrome.runtime.getURL('subbot.wasm'), modelUrl: null, cacheName: CACHE },
+      () => {},
+      () => {},
+    );
+    let sound: Played | null = null;
+    const stop = () => {
+      sound?.close();
+      asr.terminate();
+    };
+    signal.addEventListener('abort', stop);
+    const file = { text, format: 'vtt' };
+    try {
+      const from = await open(video, spawn);
+      sound = from;
+      signal.throwIfAborted();
+      await asr.ears;
+      const hear = async (a: number, b: number): Promise<Heard> => {
+        const got = await from.read(a, b - a);
+        signal.throwIfAborted();
+        if (!got) return { from: a, to: a, speech: [] };
+        const speech = await asr.listen(got.pcm, got.at);
+        return { from: got.at, to: got.at + got.pcm.length / RATE, speech };
+      };
+      return answer(file, await syncAsPlayed(video, from, linesOf(file), hear, signal, idle), {});
+    } finally {
+      signal.removeEventListener('abort', stop);
+      stop();
+    }
+  };
+
+  const sync = async (video: HTMLVideoElement, cues: Cue[]) => {
+    const mine = ++run;
+    const ac = new AbortController();
+    let idle = false;
+    job = { stop: () => ac.abort(), waits: () => (idle ? stuck(video) : null) };
+    set({ phase: 'syncing' });
+    let early = false;
+    const put = (text: string) => {
+      if (mine === run) globalThis.__tsdb?.retime(sortCues(parseVtt(text)));
+    };
+    const soon = (text: string) => {
+      early = true;
+      put(text);
+    };
+    const text = serialize(cues);
+    try {
+      const from = await sourceOf(video, bridge(), ac.signal);
+      const spawn = bridge(from.feed);
+      const r = from.asPlayed
+        ? await syncByEar(video, text, ac.signal, spawn, (on) => {
+            idle = on;
+          })
+        : await runSync(
+            { media: video, text, format: 'vtt', config: {}, signal: ac.signal, early: soon },
+            { workerUrl: '', wasmUrl: chrome.runtime.getURL('subbot.wasm'), spawn },
+          );
+      if (mine !== run) return;
+      const ok = r.status === 'moved' || r.status === 'on-time';
+      if (ok || early) put(r.text);
+      set({
+        phase: 'synced',
+        ok,
+        message:
+          r.status === 'moved'
+            ? 'sync.moved'
+            : ok
+              ? 'sync.already'
+              : r.status === 'failed'
+                ? explain(r.error)
+                : 'sync.unsure',
+      });
+    } catch (err) {
+      // Stopped, or it could not be started at all.
+      if (mine === run) set({ phase: 'synced', ok: false, message: explain(err) });
+    }
+  };
+
+  /** SubBot, as the site and the CDN loader run it. */
+  const write = async (req: AiStart, video: HTMLVideoElement, before: Cue[] = []) => {
+    const mine = ++run;
+    const live = (s: AiStatus) => {
+      if (mine === run) set(s);
+    };
+    const fail = (err: unknown) => {
+      if (mine !== run) return;
+      const message = explain(err);
+      if (lines.length) void finish({ phase: 'error', message });
+      else set({ phase: 'error', message });
+    };
+    const models = MODELS[req.quality];
+    const total = MODEL_BYTES[models.live] ?? 0;
+    live({ phase: 'loading', step: 'engine', loaded: 0, total, quality: req.quality });
+
+    const ac = new AbortController();
+    // An ad in the film's own element, or the film anew in another quality.
+    const length = video.duration;
+    const src = sourceNow(video);
+    const title = titleNow();
+    const turned = () => {
+      if (mine !== run || sourceNow(video) === src) return;
+      video.removeEventListener('loadstart', turned);
+      video.removeEventListener('ended', over);
+      const had = lines;
+      ac.abort();
+      session?.dispose();
+      session = null;
+      run++;
+      set({ phase: 'paused' });
+      const back = () => {
+        if (!(Math.abs(video.duration - length) < 0.5)) return;
+        job?.stop();
+        const same = titleNow() === title;
+        if (!same) {
+          // Another episode, as long as the last.
+          lines = [];
+          globalThis.__tsdb?.write(req.vid, lines, '');
+        }
+        void write(req, video, same ? had : []);
+      };
+      video.addEventListener('durationchange', back);
+      job = { stop: () => video.removeEventListener('durationchange', back) };
+    };
+    video.addEventListener('loadstart', turned);
+    const over = () => {
+      if (mine !== run || !from?.asPlayed || status.phase !== 'live' || !lines.length) return;
+      if (status.covered >= ALL * video.duration) void finish({ phase: 'complete' });
+    };
+    video.addEventListener('ended', over);
+    job = {
+      stop() {
+        ac.abort();
+        video.removeEventListener('loadstart', turned);
+        video.removeEventListener('ended', over);
+      },
+    };
+
+    let from: From | undefined;
+    try {
+      from = await sourceOf(video, bridge(), ac.signal);
+    } catch (err) {
+      return fail(err);
+    }
+    if (mine !== run) return;
+
+    writes = req.vid;
+    tongue = req.spoken;
+    session = createSession({
+      formats: [...CONVERTIBLE],
+      convertTo: 'vtt',
+      clientName: CLIENT,
+      downloadClient: CLIENT,
+      removeWatermark: true,
+      languages: req.languages.length ? req.languages : localeLanguages(),
+      transcribe: {
+        when: 'always',
+        // It was asked to write. Finding a file is what Auto identify is for.
+        identify: false,
+        quality: req.quality as TranscribeQuality,
+        language: req.spoken || 'auto',
+        onState: (s: SubbotState) =>
+          s.state === 'error' ? fail(s.error) : live(fromState(s, req.quality)),
+      },
+      transcriber: (t) =>
+        runTranscription(t, {
+          workerUrl: chrome.runtime.getURL('subbot-worker.js'),
+          wasmUrl: chrome.runtime.getURL('subbot.wasm'),
+          spawn: bridge(from.feed),
+          draw(cues) {
+            if (mine !== run) return;
+            const now = cues.map((c) => ({
+              start: Math.round(c.start * 1000),
+              end: Math.round(c.end * 1000),
+              text: c.text,
+            }));
+            // Those from before an ad stay until they are written again.
+            const old = before.filter((b) => !now.some((c) => c.start < b.end && c.end > b.start));
+            lines = old.length ? sortCues([...old, ...now]) : now;
+            globalThis.__tsdb?.write(req.vid, lines, tongue);
+          },
+          cacheName: CACHE,
+        }),
+      onError: fail,
+    });
+    session
+      .load(syntheticCandidate(req.spoken || 'auto'), { media: video })
+      .then((got) => {
+        if (mine !== run) return;
+        if (!got) {
+          if (status.phase !== 'error') fail(null);
+          return;
+        }
+        if (lines.length) return void finish({ phase: 'complete' });
+        // It heard all of it: that should not look as if it never ran.
+        stop();
+        set({ phase: 'error', message: 'ai.none' });
+      })
+      .catch(fail);
+  };
+
   return {
+    sync(vid) {
+      stop();
+      const video = globalThis.__tsdb?.element(vid);
+      const cues = globalThis.__tsdb?.cues(vid);
+      if (video && cues?.length) void sync(video, cues);
+      return status;
+    },
+    find(req) {
+      stop();
+      const video = globalThis.__tsdb?.element(req.vid);
+      if (video) void find(req, video);
+      else set({ phase: 'error', message: 'res.gone', find: true });
+      return status;
+    },
     start(req) {
       stop();
       const video = globalThis.__tsdb?.element(req.vid);
       if (!video) {
-        set({ phase: 'error', message: 'ai.err.gone' });
+        set({ phase: 'error', message: 'res.gone' });
         return status;
       }
       const why = unreadable(video);
@@ -80,62 +468,79 @@ function create(): AiApi {
         return status;
       }
       globalThis.__tsdb?.clear();
-
-      const mine = ++run;
-      const live = (s: AiStatus) => {
-        if (mine === run) set(s);
-      };
-      const models = MODELS[req.quality];
-      const total = MODEL_BYTES[models.live] ?? 0;
-      live({ phase: 'loading', step: 'engine', loaded: 0, total, quality: req.quality });
-
-      session = createSession({
-        formats: [...CONVERTIBLE],
-        convertTo: 'vtt',
-        clientName: CLIENT,
-        downloadClient: CLIENT,
-        removeWatermark: true,
-        languages: req.languages.length ? req.languages : localeLanguages(),
-        transcribe: {
-          when: 'always',
-          quality: req.quality as TranscribeQuality,
-          language: req.spoken || 'auto',
-          onState: (s: SubbotState) => live(fromState(s, req.quality)),
-        },
-        transcriber: (t) =>
-          runTranscription(t, {
-            workerUrl: chrome.runtime.getURL('subbot-worker.js'),
-            wasmUrl: chrome.runtime.getURL('subbot.wasm'),
-            spawn: bridge(),
-            keepTrack: true,
-            cacheName: 'tsdb-subbot',
-          }),
-        onError: (err) => live({ phase: 'error', message: explain(err) }),
-      });
-      session
-        .load(syntheticCandidate(req.spoken || 'auto'), { media: video })
-        .then((got) => {
-          if (mine !== run) return;
-          if (!got) {
-            if (status.phase !== 'error') live({ phase: 'error', message: 'ai.err.stopped' });
-            return;
-          }
-          if (got.identified) {
-            live({ phase: 'identified', subId: got.identified.sub_id, lang: got.identified.lang });
-          } else if (status.phase !== 'identified') {
-            live({ phase: 'complete', lines: countCues(got.text) });
-          }
-        })
-        .catch((err) => live({ phase: 'error', message: explain(err) }));
+      void write(req, video);
       return status;
     },
     stop,
-    status: () => ({ ...status }),
+    finish,
+    status() {
+      if (status.phase === 'live') {
+        const said = lines.map((c) => ({ start: c.start / 1000, text: c.text }));
+        return { ...status, words: wordCount(said), said: lastSaid(said) };
+      }
+      if (status.phase === 'hearing' || status.phase === 'syncing')
+        return { ...status, waits: job?.waits?.() ?? null };
+      return { ...status };
+    },
   };
 }
 
-/** The label SubBot's track carries, as its renderer names it. */
-const LABEL = 'AI subtitles';
+/** Why nothing more is loaded. */
+const stuck = (video: HTMLVideoElement): Waits => (video.paused ? 'play' : 'load');
+
+/** The most of a film that is listened to for auto sync as it plays, in stretches. */
+const MOST = 24;
+/** Before so many of them nothing is sure. */
+const LEAST = 3;
+
+/**
+ * Auto sync where only what the player was given is there: those parts of it with the most lines,
+ * and more as it comes.
+ */
+async function syncAsPlayed(
+  video: HTMLVideoElement,
+  sound: Played,
+  lines: ReturnType<typeof linesOf>,
+  hear: (a: number, b: number) => Promise<Heard>,
+  signal: AbortSignal,
+  idle: (on: boolean) => void,
+) {
+  const known: Heard[] = [];
+  let now: Awaited<ReturnType<typeof placeOf>> | null = null;
+  for (;;) {
+    signal.throwIfAborted();
+    const part = stretch(
+      lines,
+      sound.has() ?? [],
+      known.map((h) => [h.from, h.to] as const),
+      LIMITS.length,
+    );
+    idle(!part);
+    if (!part) {
+      // Sure enough to move it, with nothing more to hear for now.
+      if (now && now.sure >= LIMITS.enough) return now;
+      await new Promise((ok) => setTimeout(ok, 500));
+      continue;
+    }
+    known.push(await hear(...part));
+    if (known.length < LEAST) continue;
+    now = await placeOf(lines, video, known);
+    if (now.sure >= LIMITS.sure || now.strange >= LIMITS.sure || known.length >= MOST) return now;
+  }
+}
+
+/** Where the lines belong by what was heard already, and nothing more. */
+const placeOf = (
+  lines: ReturnType<typeof linesOf>,
+  { duration }: HTMLVideoElement,
+  known: Heard[],
+) =>
+  searchSync(
+    lines,
+    { known, duration: async () => duration, hear: async (a) => ({ from: a, to: a, speech: [] }) },
+    undefined,
+    { ...LIMITS, most: 0, closer: 0 },
+  );
 
 function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
   switch (s.state) {
@@ -146,43 +551,39 @@ function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
     case 'listening':
       return { phase: 'listening' };
     case 'live':
-      return { phase: 'live', covered: s.covered, duration: s.duration, language: s.language };
+      return {
+        phase: 'live',
+        covered: s.covered,
+        duration: s.duration,
+        language: s.language,
+        words: 0,
+        said: [],
+      };
     case 'paused':
       return { phase: 'paused' };
     case 'complete':
-      return { phase: 'complete', lines: s.cues };
+      return { phase: 'complete' };
+    // Said once its subtitle is on the video: putOn().
     case 'identified':
-      return { phase: 'identified', subId: s.identified.sub_id, lang: s.identified.lang };
+      return { phase: 'listening' };
     case 'error':
       return { phase: 'error', message: explain(s.error) };
   }
 }
 
-function explain(err: unknown): string {
-  const code = (err as { code?: string } | null)?.code;
-  switch (code) {
-    case 'no_source':
-      return 'ai.err.noSource';
-    case 'audio_unreadable':
-      return 'ai.err.audio';
-    case 'unsupported_container':
-    case 'unsupported_codec':
-      return 'ai.err.format';
-    case 'no_audio_track':
-      return 'ai.err.noAudio';
-    case 'no_webcodecs':
-      return 'ai.err.webcodecs';
-    case 'model_download':
-      return 'ai.err.model';
-    case 'aborted':
-      return 'ai.err.aborted';
-    default:
-      return err instanceof Error && err.message ? err.message : 'ai.err.stopped';
-  }
-}
+const sourceNow = (v: HTMLVideoElement) => v.currentSrc || v.src;
 
-function countCues(vtt: string): number {
-  return (vtt.match(/-->/g) ?? []).length;
+/** A message key. What exactly went wrong is for the console. */
+function explain(err: unknown): string {
+  console.warn('SubtitleDB:', err);
+  const { code, name, message } = (err ?? {}) as { code?: string; name?: string; message?: string };
+  if (code === 'model_download') return 'ai.err.model';
+  const unreadable =
+    /^(no_source|audio_unreadable|unsupported_container|unsupported_codec|no_audio_track|no_webcodecs)$/;
+  if (unreadable.test(code ?? '') || name === 'SecurityError' || name === 'NotSupportedError')
+    return 'ai.err.sound';
+  if (message === 'no tap') return 'res.gone';
+  return message === 'no sound' ? 'ai.err.sound' : 'ai.err';
 }
 
 /**
@@ -222,7 +623,8 @@ function frameHost(): Promise<{ win: Window; token: string }> {
   return host;
 }
 
-function bridge(): Spawn {
+/** `feed`: where the sound is to be read from, instead of the video's own address. */
+function bridge(feed: Feed | null = null): Spawn {
   const origin = new URL(chrome.runtime.getURL('')).origin;
   return () => {
     const ch = new MessageChannel();
@@ -230,7 +632,19 @@ function bridge(): Spawn {
       onmessage: null,
       onerror: null,
       postMessage(m, transfer = []) {
-        ch.port1.postMessage({ k: 'm', m, t: transfer }, transfer);
+        const send = (x: unknown, t: Transferable[]) =>
+          ch.port1.postMessage({ k: 'm', m: x, t }, t);
+        const init = m as { type?: string; role?: string; source?: SourceSpec };
+        if (!feed || init.type !== 'init' || init.role !== 'audio') return send(m, transfer);
+        // Nothing else is posted until it is open.
+        feed().then(
+          (source) =>
+            send(
+              { ...init, ask: false, source: { ...source, sound: init.source?.sound } },
+              source.kind === 'fed' ? [source.port] : [],
+            ),
+          (err) => w.onerror?.({ message: String(err?.message ?? err) }),
+        );
       },
       terminate() {
         ch.port1.postMessage({ k: 't' });

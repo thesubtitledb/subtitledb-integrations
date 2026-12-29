@@ -9,7 +9,12 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "paths": {
       "@subtitledb/autosync/beside": ["../autosync/src/beside.ts"],
+      "@subtitledb/autosync/server": ["../autosync/src/server.ts"],
+      "@subtitledb/autosync": ["../autosync/src/index.ts"],
+      "@subtitledb/subbot/listen": ["../subbot/src/listen.ts"],
       "@subtitledb/core": ["../core/src/index.ts"],
+      "@subtitledb/core/speech": ["../core/src/speech.ts"],
+      "@subtitledb/subbot/server": ["../subbot/src/server.ts"],
       "@subtitledb/subbot": ["../subbot/src/index.ts"]
     },
     "types": ["node"]

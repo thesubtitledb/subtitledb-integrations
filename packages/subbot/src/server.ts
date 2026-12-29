@@ -19,6 +19,7 @@ export {
   OTHER,
   oddsOf,
   optionsFor,
+  orEnglish,
   partOf,
   speechIn,
   together,

@@ -24,18 +24,17 @@ function srt(n: number, t0: number, gap: number, word: string): string {
 }
 
 const MATCH = {
-  match: {
-    sub_id: 501,
-    imdb_id: 'tt1727587',
-    season: 0,
-    episode: 0,
-    lang: 'en',
-    shift_ms: 4000,
-    hits: 9,
-  },
-  files: [],
-  probes: 12,
-  runner_up: 0,
+  title: { imdb: 'tt1727587', tmdb_id: 45745, media_type: 'movie', name: 'Sintel', year: 2010 },
+  subtitles: [
+    {
+      language: 'en',
+      format: 'srt',
+      release_name: '',
+      shift_ms: 4000,
+      hits: 9,
+      download_url: 'https://api.thesubtitledb.org/get/501',
+    },
+  ],
 };
 const HEARD = [{ start_ms: 61_000, text: 'What brings you to the land of the gatekeepers' }];
 const EN = bundleSubtitle({ id: 501, language: 'en' });
@@ -43,7 +42,7 @@ const DE = bundleSubtitle({ id: 777, language: 'de' });
 
 function routes(identify: unknown = MATCH) {
   return [
-    { match: /\/v1\/subbot\/identify/, body: identify },
+    { match: /\/v1\/by-cues/, body: identify },
     { match: /\/v1\/by-subid\/501/, body: { ...movieBundle([EN]), subtitle: EN } },
     { match: /\/v1\/by-imdb\/tt1727587/, body: movieBundle([DE]) },
     { match: /\/get\/501$/, text: srt(120, 10_000, 4000, 'line') },
@@ -66,7 +65,7 @@ describe('identifySpeech', () => {
     const { d, calls } = deps();
     await identifySpeech(d, 'en', HEARD);
     const post = calls[0];
-    expect(post?.url).toContain('/v1/subbot/identify');
+    expect(post?.url).toContain('/v1/by-cues');
     expect(post?.init?.method).toBe('POST');
     expect(JSON.parse(String(post?.init?.body))).toEqual({ lang: 'en', cues: HEARD });
   });
@@ -74,7 +73,14 @@ describe('identifySpeech', () => {
   it('shows the spoken-language file, shifted onto the video', async () => {
     const { d } = deps();
     const r = await identifySpeech(d, 'en', HEARD);
-    expect(r?.identified).toMatchObject({ sub_id: 501, matched_sub_id: 501, shift_ms: 4000 });
+    expect(r?.identified).toMatchObject({
+      sub_id: 501,
+      matched_sub_id: 501,
+      shift_ms: 4000,
+      name: 'Sintel',
+      season: 0,
+      episode: 0,
+    });
     expect(parseVtt(r?.text ?? '')[0]?.start).toBe(14_000);
   });
 
@@ -87,6 +93,14 @@ describe('identifySpeech', () => {
     expect(r?.text).toContain('zeile 0');
   });
 
+  it('looks an episode up in its show', async () => {
+    const title = { ...MATCH.title, media_type: 'tv', season: 1, episode: 2 };
+    const { d, calls } = deps(routes({ ...MATCH, title }), ['de']);
+    const r = await identifySpeech(d, 'en', HEARD);
+    expect(r?.identified).toMatchObject({ season: 1, episode: 2, lang: 'de' });
+    expect(calls.some((c) => c.url.includes('/by-imdb/tt1727587/season/1/episode/2'))).toBe(true);
+  });
+
   it('falls back to the spoken file when the viewer language has none', async () => {
     const r0 = routes().map((x) =>
       /by-imdb/.test(String(x.match)) ? { ...x, body: movieBundle([]) } : x,
@@ -97,7 +111,7 @@ describe('identifySpeech', () => {
   });
 
   it('answers null on no match, with no other request', async () => {
-    const { d, calls } = deps(routes({ match: null, files: [], probes: 2, runner_up: 0 }));
+    const { d, calls } = deps(routes({ title: null, subtitles: [], candidates: [MATCH.title] }));
     expect(await identifySpeech(d, 'en', HEARD)).toBeNull();
     expect(calls).toHaveLength(1);
   });
@@ -136,7 +150,7 @@ describe('the session hands the engine its lookup', () => {
 
   it('a failed lookup is reported and answers null', async () => {
     const onError = vi.fn();
-    const { fetch } = stubFetch([EMPTY, { match: /subbot\/identify/, status: 500, body: {} }]);
+    const { fetch } = stubFetch([EMPTY, { match: /by-cues/, status: 500, body: {} }]);
     const client = new SubtitleDbClient({ fetch, retries: 0 });
     let hit: unknown = 'unset';
     const transcriber = vi.fn(async (req: TranscribeRequest) => {

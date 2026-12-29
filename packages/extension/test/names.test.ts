@@ -1,33 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTitle, parseEpisode, SITES, shorterTitles, siteFor } from '../src/sites.js';
+import { cleanTitle, isSite, parseEpisode, shorterTitles } from '../src/names.js';
 
-describe('siteFor', () => {
+describe('isSite', () => {
   it.each([
-    ['www.youtube.com', 'youtube'],
-    ['m.youtube.com', 'youtube'],
-    ['www.youtube-nocookie.com', 'youtube'],
-    ['www.netflix.com', 'netflix'],
-    ['www.primevideo.com', 'primevideo'],
-    ['www.amazon.co.uk', 'primevideo'],
-    ['www.amazon.de', 'primevideo'],
-    ['www.disneyplus.com', 'disneyplus'],
-    ['play.max.com', 'max'],
-    ['play.hbomax.com', 'max'],
-    ['mubi.com', 'mubi'],
-    ['vimeo.com', 'vimeo'],
-    ['player.vimeo.com', 'vimeo'],
-    ['www.dailymotion.com', 'dailymotion'],
-    ['app.getmetastream.com', 'metastream'],
-    ['www.vudu.com', 'fandango'],
-    ['athome.fandango.com', 'fandango'],
-  ])('%s is %s', (host, id) => {
-    expect(siteFor(host)?.id).toBe(id);
-  });
-
-  it('matches whole labels only', () => {
-    expect(siteFor('notnetflix.com')).toBeUndefined();
-    expect(siteFor('netflix.com.evil.example')).toBeUndefined();
-    expect(siteFor('example.org')).toBeUndefined();
+    ['Netflix', 'netflix', true],
+    ['Prime Video', 'primevideo', true],
+    ['Disney+', 'disneyplus', true],
+    ['video Dailymotion', 'dailymotion', true],
+    ['Fandango at Home', 'fandango', true],
+    ['Max', 'max', true],
+    ['Mad Max', 'max', false],
+    ['It', 'bits', false],
+    ['Up', 'upstream', false],
+    ['The Matrix', 'netflix', false],
+  ])('%s on %s: %s', (text, label, want) => {
+    expect(isSite(text, [label])).toBe(want);
   });
 });
 
@@ -51,20 +38,18 @@ describe('parseEpisode', () => {
 });
 
 describe('cleanTitle', () => {
-  const site = (id: string) => SITES.find((s) => s.id === id);
-
   it('takes the site off the tab title', () => {
-    expect(cleanTitle('The Matrix (1999) - YouTube', site('youtube'))).toEqual({
+    expect(cleanTitle('The Matrix (1999) - YouTube', ['youtube'])).toEqual({
       title: 'The Matrix',
       year: 1999,
     });
-    expect(cleanTitle('Big Buck Bunny on Vimeo', site('vimeo'))).toEqual({
+    expect(cleanTitle('Big Buck Bunny on Vimeo', ['vimeo'])).toEqual({
       title: 'Big Buck Bunny',
     });
-    expect(cleanTitle('Watch Perfect Days | MUBI', site('mubi'))).toEqual({
+    expect(cleanTitle('Watch Perfect Days | MUBI', ['mubi'])).toEqual({
       title: 'Perfect Days',
     });
-    expect(cleanTitle('Some clip - video Dailymotion', site('dailymotion'))).toEqual({
+    expect(cleanTitle('Some clip - video Dailymotion', ['dailymotion'])).toEqual({
       title: 'Some clip',
     });
   });

@@ -27,8 +27,13 @@ const targets = process.argv.slice(2).length ? process.argv.slice(2) : ['chrome'
 const pkg = (p) => join(root, 'packages', p);
 const ALIAS = {
   '@subtitledb/autosync/beside': pkg('autosync/src/beside.ts'),
+  '@subtitledb/autosync/server': pkg('autosync/src/server.ts'),
+  '@subtitledb/autosync': pkg('autosync/src/index.ts'),
+  '@subtitledb/core/speech': pkg('core/src/speech.ts'),
   '@subtitledb/core': pkg('core/src/index.ts'),
   '@subtitledb/subbot/worker': pkg('subbot/src/asr/worker.ts'),
+  '@subtitledb/subbot/listen': pkg('subbot/src/listen.ts'),
+  '@subtitledb/subbot/server': pkg('subbot/src/server.ts'),
   '@subtitledb/subbot': pkg('subbot/src/index.ts'),
 };
 
@@ -37,21 +42,42 @@ export function manifest(target) {
     manifest_version: 3,
     // From static/_locales, in the browser's language.
     name: '__MSG_appName__',
-    short_name: 'TSDB',
+    short_name: 'SubtitleDB',
     version,
     description: '__MSG_appDescription__',
     default_locale: 'en',
     homepage_url: 'https://api.thesubtitledb.org/docs/integrations',
     icons: { 16: 'icons/16.png', 32: 'icons/32.png', 48: 'icons/48.png', 128: 'icons/128.png' },
     action: {
-      default_title: 'TheSubtitleDB',
+      default_title: 'SubtitleDB',
       default_popup: 'popup.html',
       default_icon: { 16: 'icons/16.png', 32: 'icons/32.png' },
     },
     permissions: ['scripting', 'storage'],
-    // The pages the popup is opened on, and the API and the speech models. Nothing
-    // runs on a page until the popup is opened there.
+    // The pages with the videos, and the API and the speech models.
     host_permissions: ['<all_urls>'],
+    // The rest is put in by the popup, or by the background script once spot.js has seen a film.
+    content_scripts: [
+      // Keeps the sound a player is given, for when it is to be listened to. See src/tap.ts.
+      {
+        matches: ['http://*/*', 'https://*/*'],
+        js: ['tap.js'],
+        all_frames: true,
+        match_about_blank: true,
+        run_at: 'document_start',
+        world: 'MAIN',
+      },
+      // Looks for a film, and notes which playlists the page fetches.
+      {
+        matches: ['http://*/*', 'https://*/*'],
+        js: ['spot.js'],
+        all_frames: true,
+        match_about_blank: true,
+        run_at: 'document_start',
+      },
+    ],
+    background:
+      target === 'chrome' ? { service_worker: 'background.js' } : { scripts: ['background.js'] },
     // The frame SubBot's workers run in, which the content script puts in the page.
     web_accessible_resources: [{ resources: ['worker.html'], matches: ['<all_urls>'] }],
     // whisper.cpp is WebAssembly, shipped in the package.
@@ -60,9 +86,12 @@ export function manifest(target) {
     },
   };
   if (target === 'chrome') {
-    m.minimum_chrome_version = '116';
+    m.minimum_chrome_version = '122';
     // Sets the User-Agent on the extension's own requests to the API; see src/api.ts.
     m.permissions.push('declarativeNetRequestWithHostAccess');
+    // On a page that asks this of what it embeds, the frame starts no worker without it.
+    // Credentialless, as the posters come without a header of their own.
+    m.cross_origin_embedder_policy = { value: 'credentialless' };
   } else {
     m.browser_specific_settings = {
       gecko: {
@@ -79,7 +108,7 @@ async function bundle(target, out) {
   const common = {
     bundle: true,
     platform: 'browser',
-    target: target === 'chrome' ? 'chrome116' : 'firefox142',
+    target: target === 'chrome' ? 'chrome122' : 'firefox142',
     minify: true,
     legalComments: 'none',
     charset: 'utf8',
@@ -91,6 +120,9 @@ async function bundle(target, out) {
     ...common,
     format: 'iife',
     entryPoints: {
+      tap: join(here, 'src/tap.ts'),
+      spot: join(here, 'src/spot.ts'),
+      background: join(here, 'src/background.ts'),
       content: join(here, 'src/content.ts'),
       ai: join(here, 'src/ai.ts'),
       popup: join(here, 'src/popup.ts'),

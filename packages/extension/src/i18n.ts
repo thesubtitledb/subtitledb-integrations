@@ -68,6 +68,16 @@ export async function loadMessages(locale: string): Promise<void> {
   mine = current === 'en' ? en : await read(current).catch(() => en);
 }
 
+/** The messages in use, for a script that cannot read the files: the one in the page. */
+export function messages(): Messages {
+  return { ...en, ...mine };
+}
+
+export function useMessages(locale: string, m: Messages): void {
+  current = locale;
+  en = mine = m;
+}
+
 export function locale(): string {
   return current;
 }
@@ -80,16 +90,6 @@ export function isRtl(): boolean {
 export function t(key: string, ...subs: (string | number)[]): string {
   const m = mine[key] ?? en[key] ?? key;
   return m.replace(/\$(\d)/g, (_, n: string) => String(subs[Number(n) - 1] ?? ''));
-}
-
-/**
- * A message that counts something: `key.one`, `key.few` and so on by the language's
- * plural rules for `n`, else `key`. Never another language's plural form.
- */
-export function tn(key: string, n: number, ...subs: (string | number)[]): string {
-  const form = new Intl.PluralRules(bcp47(current)).select(n);
-  const k = `${key}.${form}`;
-  return form !== 'other' && mine[k] !== undefined ? t(k, ...subs) : t(key, ...subs);
 }
 
 /** A number in the interface language. */

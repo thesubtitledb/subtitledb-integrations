@@ -19,6 +19,7 @@ import {
   PcmDecoder,
   runs,
 } from './decode.js';
+import { FedSource } from './fed.js';
 import { RATE } from './resample.js';
 import { openBlob, openUrl, SegmentedSource, type Source } from './sources.js';
 
@@ -90,6 +91,10 @@ export class AudioRole {
     };
     if (spec.kind === 'blob') this.source = await openBlob(spec.blob, spec.sound);
     else if (spec.kind === 'url') this.source = await openUrl(spec.url, spec.sound, fetchFn);
+    else if (spec.kind === 'fed')
+      this.source = await new FedSource((spans) => this.post({ type: 'has', spans })).open(
+        spec.port,
+      );
     else if (spec.kind === 'hls')
       this.source = await new SegmentedSource('hls', fetchFn, spec.sound).openHls(spec.url);
     else this.source = await new SegmentedSource('dash', fetchFn, spec.sound).openDash(spec.url);

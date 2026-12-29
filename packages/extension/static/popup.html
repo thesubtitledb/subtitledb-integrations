@@ -4,18 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <meta name="color-scheme" content="dark light">
-<title>TheSubtitleDB</title>
+<title>SubtitleDB</title>
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
 <header class="nav">
-  <button class="back" id="backBtn" type="button" hidden>
-    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6"/></svg><span data-i18n="nav.back">Back</span>
+  <button class="back" id="backBtn" type="button" data-i18n-label="nav.back" hidden>
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6"/></svg>
   </button>
-  <span class="brand" id="brand">
-    <svg class="mark" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true"><rect x="1.4" y="1.4" width="25.2" height="25.2" rx="6.4" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="7" y="17.6" width="14" height="3.2" rx="1.6" fill="currentColor"/></svg>
-  </span>
-  <h1 class="nav-title" id="navTitle" data-i18n="title">Subtitles</h1>
+  <h1 class="nav-title" id="navTitle">SubtitleDB</h1>
+  <form class="field" id="search" autocomplete="off" hidden>
+    <button class="go" type="submit" id="go" data-i18n-label="search.go">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.6" cy="8.6" r="5.6"/><path d="m13 13 4 4"/></svg>
+    </button>
+    <input id="q" type="search" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest" data-i18n-ph="search.placeholder">
+    <input type="hidden" id="year">
+    <input type="hidden" id="season">
+    <input type="hidden" id="episode">
+  </form>
   <div class="nav-end" id="navEnd">
     <button class="pill icon" id="lookBtn" type="button" aria-expanded="false" aria-controls="look" data-i18n-label="style.open">Aa</button>
     <button class="pill icon" id="setBtn" type="button" aria-expanded="false" aria-controls="settings" data-i18n-label="settings.open">
@@ -25,9 +31,10 @@
 </header>
 
 <main id="main" aria-live="polite">
-  <section class="boot" id="boot">
-    <span class="spin" aria-hidden="true"></span><span data-i18n="boot">Looking for videos on this page</span>
-  </section>
+  <!-- biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a list of options is the ARIA combobox pattern. -->
+  <ul class="tile list sugg" id="suggest" role="listbox" hidden></ul>
+
+  <section class="boot" id="boot"><span class="spin" role="status" data-i18n-label="res.loading"></span></section>
 
   <section class="notice" id="notice" hidden>
     <h2 id="noticeTitle" data-i18n="notice.error.title">Something went wrong</h2>
@@ -55,11 +62,16 @@
       <button type="button" dir="ltr" data-shift="1000" data-i18n-title="now.later1">+1</button>
       <button class="link" type="button" id="nowReset" data-i18n="now.reset" hidden>Reset</button>
     </fieldset>
+    <div class="syncrow" id="syncRow" hidden>
+      <button class="pill" type="button" id="syncBtn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 8a6.3 6.3 0 0 0-11.4-1.8L3.5 7.5M3.5 3.8v3.7h3.7M4 12a6.3 6.3 0 0 0 11.4 1.8l1.1-1.3M16.5 16.2v-3.7h-3.7"/></svg><span id="syncLabel">Auto sync</span></button>
+      <span class="spin" id="syncSpin" aria-hidden="true" hidden></span>
+      <span id="syncText" role="status"></span>
+    </div>
     <div class="now2" id="add2">
       <label class="row"><span data-i18n="dual.add">Second language</span><select id="lang2"></select></label>
-      <label class="round file2" data-i18n-title="dual.file">
+      <label class="round file2" data-i18n-title="file.load">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5M3.5 13v2.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V13"/></svg>
-        <span class="sr" data-i18n="dual.file">Load a second file</span><input type="file" id="file2" accept=".srt,.vtt,.ass,.ssa,.txt">
+        <span class="sr" data-i18n="file.load">Open file</span><input type="file" id="file2" accept=".srt,.vtt,.ass,.ssa,.txt">
       </label>
     </div>
     <p class="now2-s" id="state2" role="status" hidden></p>
@@ -86,33 +98,26 @@
     </div>
   </section>
 
-  <section class="videos" id="videos" hidden>
-    <h2 class="caption" data-i18n="videos.title">Videos on this page</h2>
-    <div class="tile vlist" id="vlist" role="radiogroup"></div>
+  <div class="tile list vlist" id="vlist" role="radiogroup" hidden></div>
+
+  <section class="tools" id="tools" hidden>
+    <button class="btn ghost" type="button" id="findBtn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8.5v3M6.5 6v8M10 3.5v13M13.5 6v8M17 8.5v3"/></svg><span data-i18n="find.sound">Auto identify video</span></button>
+    <button class="btn ghost" type="button" id="aiStart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14v9H3zM6 9h4M12 9h2M6 11.5h2M10 11.5h4"/></svg><span data-i18n="ai.title">AI transcription</span></button>
+  </section>
+  <p class="ai-s" id="aiText" role="status" hidden></p>
+  <section class="tile ai" id="ai" hidden>
+    <div class="ai-h">
+      <h2 id="aiTitle">AI transcription</h2>
+      <button class="pill" type="button" id="aiStop" data-i18n="ai.stop">Stop</button>
+    </div>
+    <ul class="steps" id="aiSteps" aria-live="off"></ul>
   </section>
 
-  <form class="search" id="search" hidden autocomplete="off">
-    <div class="field">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.6" cy="8.6" r="5.6"/><path d="m13 13 4 4"/></svg>
-      <input id="q" type="search" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest" data-i18n-ph="search.placeholder">
-      <button class="go" type="submit" id="go" data-i18n="search.go">Search</button>
-    </div>
-    <input type="hidden" id="year">
-    <input type="hidden" id="season">
-    <input type="hidden" id="episode">
-    <!-- biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a list of options is the ARIA combobox pattern. -->
-    <ul class="tile list sugg" id="suggest" role="listbox" hidden></ul>
-    <p class="from" id="from"></p>
-  </form>
-
-  <section class="hero" id="hero" hidden>
-    <div class="hero-bg" id="heroBg" aria-hidden="true"></div>
-    <button class="pill glass" type="button" id="heroBack">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6"/></svg><span data-i18n="search.back">Search</span>
-    </button>
-    <div class="hero-row">
-      <span class="poster" id="heroPoster" aria-hidden="true"></span>
+  <section class="film" id="hero" hidden>
+    <span class="poster" id="heroPoster" aria-hidden="true"></span>
+    <div class="film-t">
       <div class="match" id="match"><b></b><small></small></div>
+      <label class="langpick"><span class="sr" data-i18n="res.lang">Subtitle language</span><select id="lang"></select></label>
     </div>
   </section>
 
@@ -127,36 +132,8 @@
       <label><input type="radio" name="slot" value="first" checked><span data-i18n="dual.first">First subtitle</span></label>
       <label><input type="radio" name="slot" value="second"><span data-i18n="dual.title">Second subtitle</span></label>
     </fieldset>
-    <div class="rhead">
-      <span class="caption" id="rcount"></span>
-      <label class="langpick"><span class="sr" data-i18n="res.lang">Subtitle language</span><select id="lang"></select></label>
-    </div>
     <ol class="tile list" id="list"></ol>
     <p class="rstate" id="rstate" hidden></p>
-  </section>
-
-  <section class="tile ai" id="ai" hidden>
-    <div class="ai-h">
-      <h2 data-i18n="ai.title">AI subtitles</h2>
-      <span class="badge" data-i18n="ai.badge">On this device</span>
-    </div>
-    <p class="ai-d" data-i18n="ai.desc"></p>
-    <div class="ai-opts" id="aiOpts">
-      <fieldset class="seg">
-        <legend class="sr" data-i18n="ai.quality">Quality</legend>
-        <label><input type="radio" name="q" value="fast"><span><span data-i18n="ai.fast">Fast</span><small>44 MB</small></span></label>
-        <label><input type="radio" name="q" value="balanced"><span><span data-i18n="ai.balanced">Balanced</span><small>134 MB</small></span></label>
-        <label><input type="radio" name="q" value="best"><span><span data-i18n="ai.best">Best</span><small>346 MB</small></span></label>
-      </fieldset>
-      <label class="row"><span data-i18n="ai.spoken">Spoken language</span><select id="spoken"></select></label>
-      <p class="ai-why" id="aiWhy" hidden></p>
-      <button class="btn wide" type="button" id="aiStart" data-i18n="ai.start">Start AI subtitles</button>
-    </div>
-    <div class="ai-run" id="aiRun" hidden>
-      <div class="meter" aria-hidden="true"><i id="aiBar"></i></div>
-      <p class="ai-s" id="aiText" role="status"></p>
-      <button class="btn ghost wide" type="button" id="aiStop" data-i18n="ai.stop">Stop</button>
-    </div>
   </section>
 </main>
 
@@ -215,25 +192,19 @@
     <fieldset class="row swatches" id="lkColors2"><legend data-i18n="style.color">Text colour</legend></fieldset>
     <label class="row"><span data-i18n="dual.blur">Blur until pointed at</span><input type="checkbox" class="switch" id="lkBlur"></label>
   </div>
-  <p class="note" data-i18n="dual.blurNote"></p>
   <button class="btn ghost wide" type="button" id="lkReset" data-i18n="style.reset">Reset</button>
 </section>
 
 <section class="page" id="settings" hidden>
-  <h2 class="caption" data-i18n="settings.appearance">Appearance</h2>
-  <div class="tile pad">
-    <div class="seg" role="radiogroup" data-i18n-label="settings.appearance">
-      <label><input type="radio" name="theme" value="dark"><span data-i18n="theme.dark">Dark</span></label>
-      <label><input type="radio" name="theme" value="light"><span data-i18n="theme.light">Light</span></label>
-      <label><input type="radio" name="theme" value="auto"><span data-i18n="theme.auto">Automatic</span></label>
-    </div>
-  </div>
-  <h2 class="caption" data-i18n="settings.language">Language</h2>
   <div class="tile list form">
-    <label class="row"><span data-i18n="settings.ui">Interface</span><select id="uiLang"></select></label>
-  </div>
-  <h2 class="caption" data-i18n="settings.subtitles">Subtitles</h2>
-  <div class="tile list form">
+    <label class="row"><span data-i18n="settings.appearance">Appearance</span>
+      <select id="theme">
+        <option value="dark" data-i18n="theme.dark">Dark</option>
+        <option value="light" data-i18n="theme.light">Light</option>
+        <option value="auto" data-i18n="theme.auto">Automatic</option>
+      </select>
+    </label>
+    <label class="row"><span data-i18n="settings.language">Language</span><select id="uiLang"></select></label>
     <label class="row"><span data-i18n="settings.hi">Hearing-impaired text</span>
       <select id="hiMode">
         <option value="show" data-i18n="hi.show">Show</option>
@@ -242,13 +213,17 @@
     </label>
     <label class="row"><span data-i18n="settings.bar">Control bar on the video</span><input type="checkbox" class="switch" id="barOn"></label>
   </div>
-  <p class="note" data-i18n="settings.barNote"></p>
+  <h2 class="caption" data-i18n="ai.title">AI transcription</h2>
+  <div class="tile list form">
+    <label class="row"><span data-i18n="ai.quality">Quality</span><select id="quality"></select></label>
+    <label class="row"><span data-i18n="ai.spoken">Spoken language</span><select id="spoken"></select></label>
+  </div>
 </section>
 
 <footer class="foot" id="foot">
   <label class="file" id="fileBtn" hidden>
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5M3.5 13v2.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V13"/></svg>
-    <span data-i18n="file.load">Load a subtitle file</span><input type="file" id="file" accept=".srt,.vtt,.ass,.ssa,.txt">
+    <span data-i18n="file.load">Open file</span><input type="file" id="file" accept=".srt,.vtt,.ass,.ssa,.txt">
   </label>
   <a id="site" href="https://thesubtitledb.org" target="_blank" rel="noopener">thesubtitledb.org</a>
 </footer>

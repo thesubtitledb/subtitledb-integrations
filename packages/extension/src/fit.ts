@@ -1,7 +1,7 @@
 /**
  * How well a subtitle file fits the video on the page, 0 to 100, from what the popup
  * can see without downloading it: the file's length against the video's, and its
- * release name against the video's file name or the site's own release tag. Pure.
+ * release name against the video's file name. Pure.
  */
 
 export interface FitVideo {
@@ -9,8 +9,6 @@ export interface FitVideo {
   duration: number;
   /** The video's file name, when it is a plain file. */
   file?: string;
-  /** The site the popup recognised, as sites.ts names it. */
-  site?: string;
 }
 
 export interface FitSub {
@@ -27,15 +25,6 @@ export interface Fit {
   /** Whole minutes the file runs past or short of the video, for 'longer' and 'shorter'. */
   minutes: number;
 }
-
-/** The tag a scene release carries for each streaming service. */
-const SITE_TAGS: Record<string, string[]> = {
-  Netflix: ['nf'],
-  'Prime Video': ['amzn'],
-  'Disney+': ['dsnp'],
-  Max: ['hmax', 'max'],
-  'Fandango at Home': ['vudu'],
-};
 
 const RES = ['2160p', '1080p', '720p', '576p', '480p'];
 const SOURCES: Record<string, string> = {
@@ -66,7 +55,6 @@ interface Traits {
   res?: string;
   source?: string;
   group?: string;
-  tags: string[];
 }
 
 function traits(name: string): Traits {
@@ -75,10 +63,7 @@ function traits(name: string): Traits {
   const source = w.map((x) => SOURCES[x]).find(Boolean);
   // The group closes a scene name: "...x264-GROUP".
   const group = /-([a-z0-9]+)$/i.exec(name.replace(/\.[a-z0-9]{2,4}$/i, ''))?.[1]?.toLowerCase();
-  const tags = Object.values(SITE_TAGS)
-    .flat()
-    .filter((t) => w.includes(t));
-  return { res, source, group, tags };
+  return { res, source, group };
 }
 
 /**
@@ -86,25 +71,20 @@ function traits(name: string): Traits {
  * and group, lower for each that differs, null when there is nothing to compare.
  */
 function releaseScore(release: string, video: FitVideo): number | null {
+  if (!video.file) return null;
   const r = traits(release);
-  if (video.file) {
-    const f = traits(video.file);
-    let points = 0;
-    let out = 0;
-    const weigh = (a: string | undefined, b: string | undefined, w: number) => {
-      if (!a || !b) return;
-      out += w;
-      if (a === b) points += w;
-    };
-    weigh(f.res, r.res, 1);
-    weigh(f.source, r.source, 2);
-    weigh(f.group, r.group, 3);
-    if (out) return Math.round((points / out) * 100);
-  }
-  const want = video.site ? SITE_TAGS[video.site] : undefined;
-  if (want && r.source)
-    return r.tags.some((t) => want.includes(t)) ? 100 : r.source === 'web' ? 70 : 40;
-  return null;
+  const f = traits(video.file);
+  let points = 0;
+  let out = 0;
+  const weigh = (a: string | undefined, b: string | undefined, w: number) => {
+    if (!a || !b) return;
+    out += w;
+    if (a === b) points += w;
+  };
+  weigh(f.res, r.res, 1);
+  weigh(f.source, r.source, 2);
+  weigh(f.group, r.group, 3);
+  return out ? Math.round((points / out) * 100) : null;
 }
 
 /**

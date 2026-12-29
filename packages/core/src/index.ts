@@ -95,6 +95,9 @@ export { decodeBytes, parseVtt, rescale, serialize, shift } from './transform.js
 export type {
   ApiErrorBody,
   BundleSubtitle,
+  CueMatch,
+  CueMatchResponse,
+  CueTitle,
   HealthResponse,
   LanguageCode,
   LookupBundle,

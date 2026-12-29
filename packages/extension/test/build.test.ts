@@ -11,8 +11,10 @@ describe('manifest', () => {
   it.each(['chrome', 'firefox'])('%s: MV3, opened on demand, wasm allowed, no remote code', (t) => {
     const m = manifest(t);
     expect(m.manifest_version).toBe(3);
-    expect(m.content_scripts).toBeUndefined();
-    expect(m.background).toBeUndefined();
+    // On every page only what keeps a player's sound and what looks for a film; the popup and
+    // the background put in the rest.
+    expect(m.content_scripts.map((c: { js: string[] }) => c.js)).toEqual([['tap.js'], ['spot.js']]);
+    expect(m.permissions).not.toContain('tabs');
     expect(m.content_security_policy.extension_pages).toBe(
       "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
     );
@@ -65,11 +67,12 @@ describe('zip', () => {
 });
 
 describe('unreadable', () => {
-  const v = (src: string) => ({ currentSrc: src, src }) as HTMLVideoElement;
-  it('lets SubBot try a file and refuses a stream it cannot read', () => {
+  const v = (src: string, more = {}) => ({ currentSrc: src, src, ...more }) as HTMLVideoElement;
+  it('lets SubBot try a file and a player, and refuses what is protected', () => {
     expect(unreadable(v('https://example.org/film.mp4'))).toBeNull();
-    expect(unreadable(v('blob:https://example.org/0b8e'))).toBe('ai.why.ownPlayer');
+    expect(unreadable(v('blob:https://example.org/0b8e'))).toBeNull();
+    expect(unreadable(v('blob:https://example.org/0b8e', { mediaKeys: {} }))).toBe('ai.err.sound');
     expect(unreadable(v(''))).toBe('ai.why.notStarted');
-    expect(unreadable(v('file:///x.mp4'))).toBe('ai.why.http');
+    expect(unreadable(v('file:///x.mp4'))).toBe('ai.err.sound');
   });
 });

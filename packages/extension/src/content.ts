@@ -10,8 +10,10 @@ import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
 import type { Cue } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
 import { together } from './cues.js';
+import { FILM, findVideos, INSIDE, isFilm, videosOf } from './film.js';
 import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
+import { t, useMessages } from './i18n.js';
 import { Overlay } from './overlay.js';
 import {
   DEFAULT_DUAL,
@@ -29,14 +31,32 @@ import {
   readStyle,
   type SecondRequest,
   type Settings,
+  type Setup,
   STYLE_LIMITS,
   type Style,
   type VideoInfo,
 } from './shared.js';
+import { streams, watchStreams } from './streams.js';
 
 export interface ContentApi {
   scan(): FrameScan;
+  /** The popup was opened on this video, or on one of another frame: the bar is offered here. */
+  setup(s: Setup | null): void;
+  /** There is a film here, and the popup was not opened. False when it is gone already. */
+  film(s: Omit<Setup, 'vid'>): boolean;
+  /** The playlists the page has fetched. */
+  streams(): string[];
+  /** The lines on this video, on its own clock. */
+  cues(vid: number): Cue[];
+  /** The lines on screen, put in time: they are its own clock from here on. */
+  retime(cues: Cue[]): void;
   load(req: LoadRequest): Promise<Loaded | null>;
+  /** What AI transcription has written so far is drawn. None: it goes. */
+  write(vid: number, cues: Cue[], language: string): void;
+  /** And now it becomes the subtitle. */
+  keep(vid: number, cues: Cue[], language: string): Promise<Loaded | null>;
+  /** The bar is wanted again on a video it was closed on. */
+  reopen(): void;
   offset(ms: number): Loaded | null;
   hide(hidden: boolean): Loaded | null;
   clear(): void;
@@ -62,6 +82,36 @@ declare global {
 
 if (!globalThis.__tsdb) globalThis.__tsdb = create();
 
+/** The bar is seen for this long when the popup is first opened on a page. */
+const BAR_PEEK_MS = 4000;
+
+/** Videos the bar was closed on, for as long as the tab is open. */
+const KEY_CLOSED = 'tsdb-bar-closed';
+
+function readClosed(): string[] {
+  try {
+    const got = JSON.parse(sessionStorage.getItem(KEY_CLOSED) ?? '[]');
+    return Array.isArray(got) ? got : [];
+  } catch {
+    return closedHere;
+  }
+}
+
+let closedHere: string[] = [];
+
+function saveClosed(keys: string[]): void {
+  closedHere = keys;
+  try {
+    sessionStorage.setItem(KEY_CLOSED, JSON.stringify(keys));
+  } catch {
+    // A page without storage: it is closed until the page is left.
+  }
+}
+
+/** The next one in the same player has another length or address. */
+const videoKey = (v: HTMLVideoElement) =>
+  `${location.pathname}${location.search} ${Math.round(v.duration) || 0}`;
+
 function create(): ContentApi {
   const ids = new WeakMap<HTMLVideoElement, number>();
   const byId = new Map<number, WeakRef<HTMLVideoElement>>();
@@ -75,6 +125,12 @@ function create(): ContentApi {
   /** The second subtitle as its file has it, to time again when the first one changes. */
   let second: SecondRequest | null = null;
   let timed: Cue[] = [];
+  let setup: Setup | null = null;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  /** What the video with the bar was playing when that was put on it. */
+  let film = { src: '', duration: 0, page: '' };
+
+  watchStreams();
 
   chrome.storage.sync
     .get([KEY_STYLE, KEY_SETTINGS, KEY_DUAL])
@@ -98,8 +154,12 @@ function create(): ContentApi {
       overlay?.setDual(dual);
     }
     if (changes[KEY_SETTINGS]) {
+      const was = settings.bar;
       settings = readSettings(changes[KEY_SETTINGS].newValue);
       overlay?.setRemoveHi(settings.hi === 'remove');
+      // Turned on again: also where it was closed.
+      if (settings.bar && !was) saveClosed([]);
+      refresh();
     }
   });
 
@@ -113,7 +173,110 @@ function create(): ContentApi {
     return id;
   };
 
+  /** The subtitle comes off. The bar stays, to find another. */
   const clear = () => {
+    const ai = globalThis.__tsdbAi;
+    if (ai?.status().phase.startsWith('sync')) ai.stop();
+    drop();
+    offer();
+  };
+
+  const barOn = (v: HTMLVideoElement) => settings.bar && !readClosed().includes(videoKey(v));
+
+  /**
+   * Another video is in the player: what was found, said or written for the one before goes,
+   * and the bar is offered afresh. An ad is too short for that. A subtitle, or a run that
+   * writes one, waits for the film to come back after it.
+   */
+  const turn = () => {
+    if (!overlay) return;
+    const { currentSrc: src, duration } = overlay.video;
+    // Not known yet: a player that feeds the video itself may say it is without an end at first.
+    if (!duration || !Number.isFinite(duration)) return;
+    const page = location.pathname + location.search;
+    const same = src === film.src || !film.duration || Math.abs(duration - film.duration) < 0.5;
+    if (same && (src === film.src || page === film.page || !film.duration)) {
+      film = { src, duration, page: src === film.src ? film.page : page };
+      return;
+    }
+    const ai = globalThis.__tsdbAi;
+    const now = ai?.status();
+    const writes = now && !now.find && /^(loading|listening|live|paused|complete)$/.test(now.phase);
+    if (loaded || writes) {
+      if (duration < FILM && page === film.page) return;
+      if (loaded && overlay.here()) {
+        film = { src, duration, page };
+        return;
+      }
+    }
+    ai?.stop();
+    drop();
+    offer();
+    overlay?.peek(BAR_PEEK_MS);
+  };
+
+  const refresh = () => {
+    turn();
+    if (!overlay) return;
+    overlay.setBar(barOn(overlay.video));
+    overlay.setStatus(
+      globalThis.__tsdbAi?.status() ?? { phase: 'idle' },
+      !unreadable(overlay.video),
+    );
+  };
+
+  const draw = (video: HTMLVideoElement, lines: Cue[], language: string) => {
+    const vid = idOf(video);
+    const go = (fn: (s: Setup) => unknown) => () => {
+      if (setup) fn({ ...setup, vid });
+      refresh();
+    };
+    const { currentSrc: src, duration } = video;
+    film = { src, duration: duration || 0, page: location.pathname + location.search };
+    overlay = new Overlay(video, lines, {
+      style,
+      dual,
+      language,
+      removeHi: settings.hi === 'remove',
+      bar: barOn(video),
+      actions: {
+        shift: (d) => offset((loaded?.offsetMs ?? 0) + d),
+        size: resize,
+        hide: () => hide(!loaded?.hidden),
+        remove: clear,
+        swap,
+        hideSecond: () => hideSecond(!loaded?.second?.hidden),
+        identify: go((s) => globalThis.__tsdbAi?.find({ ...s, spoken: '' })),
+        transcribe: go((s) => globalThis.__tsdbAi?.start(s)),
+        sync: go(() => {
+          const ai = globalThis.__tsdbAi;
+          if (ai?.status().phase === 'syncing') ai.stop();
+          else ai?.sync(vid);
+        }),
+        stop: go(() => globalThis.__tsdbAi?.finish()),
+        close() {
+          // Nothing goes on that there is no way to stop any more.
+          void globalThis.__tsdbAi?.finish();
+          saveClosed([...readClosed(), videoKey(video)]);
+          refresh();
+        },
+        // The player of a protected video may stop with an error when that is seeked from outside.
+        ...(video.mediaKeys ? {} : { repeat: () => overlay?.repeat() }),
+      },
+    });
+    refresh();
+    timer ??= setInterval(refresh, 500);
+  };
+
+  /** The bar by itself. */
+  const offer = () => {
+    const video = setup && byId.get(setup.vid)?.deref();
+    if (video?.isConnected && !overlay) draw(video, [], '');
+  };
+
+  const drop = () => {
+    clearInterval(timer);
+    timer = undefined;
     overlay?.destroy();
     overlay = null;
     loaded = null;
@@ -121,6 +284,32 @@ function create(): ContentApi {
     cues = [];
     timed = [];
   };
+
+  // Naming a film ends with it: what is heard next is another.
+  document.addEventListener(
+    'emptied',
+    (e) => {
+      const ai = globalThis.__tsdbAi;
+      if (e.target === overlay?.video && ai?.status().find) ai.stop();
+      refresh();
+    },
+    true,
+  );
+  // A page may also make a new element for the next film.
+  const played = (e: Event) => {
+    const was = overlay?.video ?? (setup && byId.get(setup.vid)?.deref());
+    // Where the one before is gone the next need not play yet.
+    const v = videosOf(e).find((x) => (!x.paused || !was?.isConnected) && isFilm(x));
+    if (!setup || !v) return refresh();
+    const busy = loaded || (globalThis.__tsdbAi?.status().phase ?? 'idle') !== 'idle';
+    if (v === was || (was?.isConnected && (busy || !was.paused))) return refresh();
+    globalThis.__tsdbAi?.stop();
+    drop();
+    setup = { ...setup, vid: idOf(v) };
+    offer();
+    overlay?.peek(BAR_PEEK_MS);
+  };
+  for (const e of ['loadedmetadata', 'playing', INSIDE]) document.addEventListener(e, played, true);
 
   const state = (): Loaded | null => (loaded && overlay?.here() ? { ...loaded } : null);
 
@@ -226,9 +415,66 @@ function create(): ContentApi {
         videos: info,
         hint: found.hint,
         strength: found.strength,
-        ...(found.site ? { site: found.site } : {}),
+        ...(found.also?.length ? { also: found.also } : {}),
         loaded: state(),
+        closed: Boolean(videos[0] && readClosed().includes(videoKey(videos[0].v))),
       };
+    },
+
+    setup(s) {
+      const first = !setup;
+      setup = s;
+      if (s) useMessages(s.locale, s.words);
+      // A subtitle keeps the bar it has. A run started from the bar goes on.
+      const v = overlay?.video;
+      if (loaded && (state() || (v?.isConnected && !(v.duration >= FILM)))) return;
+      const was = loaded ? null : overlay;
+      drop();
+      offer();
+      // What a run has written so far.
+      if (was && overlay?.video === was.video) overlay.setCues(was.cues, was.language);
+      if (first) overlay?.peek(BAR_PEEK_MS);
+    },
+
+    film(s) {
+      // The popup came first.
+      if (setup) return true;
+      const films = findVideos(document).filter(isFilm);
+      const v = films.find((f) => !f.paused) ?? films[0];
+      if (v) this.setup({ ...s, vid: idOf(v) });
+      return Boolean(v);
+    },
+
+    streams,
+
+    cues: (vid) => (loaded?.vid === vid ? cues : []),
+
+    retime(moved) {
+      if (!loaded || !overlay) return;
+      cues = moved;
+      loaded.count = moved.length;
+      overlay.setCues(moved);
+      offset(0);
+      if (second) void loadSecond(second);
+    },
+
+    write(vid, lines, language) {
+      const video = byId.get(vid)?.deref();
+      if (loaded || !video?.isConnected) return;
+      if (overlay?.video === video) return overlay.setCues(lines, language);
+      if (!lines.length) return;
+      drop();
+      draw(video, lines, language);
+    },
+
+    keep(vid, lines, language) {
+      return this.load({ vid, cues: lines, label: t('ai.title'), language, id: 0 });
+    },
+
+    reopen() {
+      saveClosed([]);
+      refresh();
+      overlay?.peek(BAR_PEEK_MS);
     },
 
     async load(req) {
@@ -236,7 +482,7 @@ function create(): ContentApi {
       if (!video?.isConnected) return null;
       globalThis.__tsdbAi?.stop();
       // An ad or the next video took its place.
-      if (!state()) clear();
+      if (!state()) drop();
       // Another file for the same video keeps the second subtitle, timed to the new one.
       // One found under another title is another film's, and goes.
       const same =
@@ -248,7 +494,7 @@ function create(): ContentApi {
         loaded?.vid === req.vid && second?.language !== req.language && same ? second : null;
       const was = kept && loaded?.second;
       const wasTimed = timed;
-      clear();
+      drop();
       cues = req.cues;
       loaded = {
         vid: req.vid,
@@ -261,26 +507,7 @@ function create(): ContentApi {
         ...(req.hint ? { hint: req.hint } : {}),
         second: null,
       };
-      overlay = new Overlay(video, req.cues, {
-        style,
-        dual,
-        language: req.language,
-        removeHi: settings.hi === 'remove',
-        bar: settings.bar ? req.bar : null,
-        rtl: req.rtl,
-        actions: {
-          shift: (d) => offset((loaded?.offsetMs ?? 0) + d),
-          size: resize,
-          hide: () => hide(!loaded?.hidden),
-          remove: clear,
-          swap,
-          hideSecond: () => hideSecond(!loaded?.second?.hidden),
-          // Netflix's player stops with an error when its video is seeked from outside.
-          ...(/(^|\.)netflix\.com$/.test(location.hostname)
-            ? {}
-            : { repeat: () => overlay?.repeat() }),
-        },
-      });
+      draw(video, req.cues, req.language);
       // It stays on screen as it was until it is compared with the new first one.
       if (was) {
         loaded.second = was;
@@ -332,15 +559,4 @@ function create(): ContentApi {
       return overlay?.barShown() ?? false;
     },
   };
-}
-
-/** Every <video> in the document, including inside open shadow roots. */
-function findVideos(root: Document | ShadowRoot): HTMLVideoElement[] {
-  const out = Array.from(root.querySelectorAll('video'));
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const sr = (n as Element).shadowRoot;
-    if (sr) out.push(...findVideos(sr));
-  }
-  return out;
 }

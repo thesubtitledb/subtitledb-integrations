@@ -4,6 +4,7 @@ import { decodeBytes } from './transform.js';
 import type {
   ApiErrorBody,
   BundleSubtitle,
+  CueMatchResponse,
   HealthResponse,
   LanguageCode,
   LookupBundle,
@@ -494,10 +495,18 @@ export class SubtitleDbClient {
   }
 
   /**
-   * Which corpus file holds these words, and how far to move it to sit on the video.
-   * SubBot's lookup: `lang` is the spoken language, `cues` the first lines it heard
-   * with their times. No key.
+   * Which film or episode these words are from, its files that hold them, and how far to
+   * move each to sit on the video. `lang` is the spoken language, `cues` 1 to 80 lines with
+   * their times. No key.
    */
+  byCues(
+    body: { lang: string; cues: SpeechCue[] },
+    opts: RequestOptions = {},
+  ): Promise<CueMatchResponse> {
+    return this.request<CueMatchResponse>(this.url('/v1/by-cues'), opts.signal, body);
+  }
+
+  /** The same by its older address, which names one file by its number. Use {@link byCues}. */
   identifySpeech(
     body: { lang: string; cues: SpeechCue[] },
     opts: RequestOptions = {},
