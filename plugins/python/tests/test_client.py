@@ -182,7 +182,7 @@ def test_a_download_from_somewhere_else_is_refused():
     # download_url comes back inside a JSON body. A body is not a reason to fetch
     # whatever host it names.
     c = client_with([])
-    with pytest.raises(SubtitleDbError, match="from https://example.invalid are refused"):
+    with pytest.raises(SubtitleDbError, match=r"from https://example.invalid are refused"):
         c.download("https://example.invalid/evil.srt")
 
 
