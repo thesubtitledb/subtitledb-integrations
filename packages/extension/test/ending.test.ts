@@ -108,7 +108,7 @@ const LINES = [
 ];
 
 it('tells how a run ended, and keeps its lines', async () => {
-  await import('../src/content.js');
+  (await import('../src/content.js')).start();
   await import('../src/ai.js');
   const page = globalThis.__tsdb;
   const ai = globalThis.__tsdbAi;

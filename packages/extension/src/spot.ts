@@ -1,13 +1,22 @@
 /**
  * The only script of ours that is on every page, beside tap.ts. It looks for a film for as long
- * as the page is open, and sees to it that the bar is on it. The rest comes in parts, so that the
- * bar is there at once: content.ts as soon as there is any video, which then only waits to be
- * shown where the film is, and ai.ts once it is. It notes the playlists the page fetches, reads
- * nothing else, and sends nothing anywhere.
+ * as the page is open, and sees to it that the bar is on it. The bar is in here too, asleep until
+ * there is any video, and what it says is read from this device: it must be there at once, and
+ * the background script may take a second to wake up. Only ai.ts comes from there, after it. This
+ * notes the playlists the page fetches, reads nothing else, and sends nothing anywhere.
  */
+import { VERSION } from './api.js';
+import { start } from './content.js';
 import { findVideos, INSIDE, mainFilm, videosOf } from './film.js';
 import { watchKeys } from './keys.js';
-import { ask, DEFAULT_SETTINGS, KEY_SETTINGS, readSettings } from './shared.js';
+import {
+  ask,
+  DEFAULT_SETTINGS,
+  KEY_READY,
+  KEY_SETTINGS,
+  type Ready,
+  readSettings,
+} from './shared.js';
 import { watchStreams } from './streams.js';
 
 /** Milliseconds between two looks. The events only make it sooner: none of them is sure to come. */
@@ -18,6 +27,8 @@ const NEW = 20_000;
 const AFTER = 5000;
 /** Milliseconds between two that go through all components of a page without a video of its own. */
 const DEEP = 3000;
+/** The same while the page is new. */
+const DEEP_OFTEN = 300;
 /** What plays by itself says within this how long it is, and is a clip more often than not. */
 const SOON = 1000;
 
@@ -53,20 +64,28 @@ function spot(): void {
     if (!wanted || document.hidden) return;
     const own = [...document.getElementsByTagName('video')];
     if (!own.length && performance.now() >= deep) {
-      deep = performance.now() + DEEP;
+      deep = performance.now() + (performance.now() < often ? DEEP_OFTEN : DEEP);
       inside = findVideos(document);
     }
     const all = [...own, ...inside];
     if (!all.length || performance.now() < asking) return;
     const api = globalThis.__tsdb;
-    if (!api?.ready()) return get('tsdb-near');
+    if (!api?.ready()) return get(prepare);
     const v = mainFilm(all);
-    if (v && !soon(v) && api.look(v) && !globalThis.__tsdbAi) get('tsdb-film');
+    if (v && !soon(v) && api.look(v) && !globalThis.__tsdbAi) get(() => ask('tsdb-film', {}));
   };
 
-  const get = (what: 'tsdb-near' | 'tsdb-film') => {
+  const prepare = async () => {
+    const kept = await chrome.storage.local.get(KEY_READY).then(
+      (got) => got[KEY_READY] as Ready | undefined,
+      () => undefined,
+    );
+    start().prepare(kept?.version === VERSION ? kept.setup : await ask('tsdb-near', {}));
+  };
+
+  const get = (what: () => Promise<unknown>) => {
     asking = performance.now() + AFTER;
-    ask(what, {}).then(
+    what().then(
       () => {
         asking = 0;
         look();

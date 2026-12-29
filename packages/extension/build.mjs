@@ -123,7 +123,7 @@ async function bundle(target, out) {
       tap: join(here, 'src/tap.ts'),
       spot: join(here, 'src/spot.ts'),
       background: join(here, 'src/background.ts'),
-      content: join(here, 'src/content.ts'),
+      content: join(here, 'src/page.ts'),
       ai: join(here, 'src/ai.ts'),
       popup: join(here, 'src/popup.ts'),
       'worker-host': join(here, 'src/worker-host.ts'),

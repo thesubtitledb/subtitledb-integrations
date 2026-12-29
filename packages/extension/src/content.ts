@@ -95,7 +95,11 @@ declare global {
 const YIELD = 'tsdb-yield';
 const alive = () => Boolean(chrome.runtime?.id);
 
-if (!globalThis.__tsdb) globalThis.__tsdb = create();
+/** One for each frame, whoever is first: spot.ts, or the popup. */
+export function start(): ContentApi {
+  globalThis.__tsdb ??= create();
+  return globalThis.__tsdb;
+}
 
 /** The bar is seen for this long when the popup is first opened on a page. */
 const BAR_PEEK_MS = 4000;

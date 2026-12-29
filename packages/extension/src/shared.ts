@@ -164,7 +164,8 @@ export interface LoadRequest {
 /** What the page's scripts ask the background script for, and what each comes back with. */
 export interface Asks {
   /** Puts the bar on the film in this frame: whether it is there. */
-  'tsdb-near': { ask: object; got: boolean };
+  /** What is under KEY_READY, made anew. */
+  'tsdb-near': { ask: object; got: Omit<Setup, 'vid'> };
   'tsdb-film': { ask: object; got: boolean };
   /** Has a speech model on this device for the next time, when a run ended before it was kept. */
   'tsdb-model': { ask: { model: string }; got: boolean };
@@ -376,5 +377,11 @@ export const MODEL_CACHE = 'tsdb-subbot';
 /** chrome.storage.sync keys. */
 export const KEY_STYLE = 'style';
 export const KEY_LANG = 'lang';
+/** On this device: what the bar needs to know, ready to be read by a page. */
+export const KEY_READY = 'ready';
+export interface Ready {
+  version: string;
+  setup: Omit<Setup, 'vid'>;
+}
 export const KEY_SETTINGS = 'settings';
 export const KEY_DUAL = 'dual';

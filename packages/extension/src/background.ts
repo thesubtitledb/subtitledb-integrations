@@ -5,15 +5,17 @@
  */
 import { localeLanguages } from '@subtitledb/core';
 import { MODEL_BYTES, MODELS, modelUrl } from '@subtitledb/subbot';
-import { tagRequests } from './api.js';
+import { tagRequests, VERSION } from './api.js';
 import { bestFile } from './files.js';
 import { loadMessages, locale, messages, pickLocale } from './i18n.js';
 import {
   type Asks,
   KEY_LANG,
+  KEY_READY,
   KEY_SETTINGS,
   MODEL_CACHE,
   NOW,
+  type Ready,
   readSettings,
   type Setup,
 } from './shared.js';
@@ -23,7 +25,7 @@ type From = { tab?: { id?: number }; frameId?: number };
 type Does = { [K in keyof Asks]: (m: Asks[K]['ask'], from: From) => Promise<Asks[K]['got']> };
 
 const does: Does = {
-  'tsdb-near': async (_, from) => near(place(from)),
+  'tsdb-near': makeReady,
   'tsdb-film': async (_, from) => put(place(from), 'ai.js'),
   'tsdb-model': ({ model }) => keepModel(model),
   async 'tsdb-has-model'({ model }) {
@@ -72,6 +74,13 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
   if (reason === 'install' || reason === 'update') void openPages(reason === 'install');
 });
 
+// The browser's language may be another after a start.
+for (const on of [chrome.runtime.onInstalled, chrome.runtime.onStartup])
+  on.addListener(() => void makeReady());
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && (changes[KEY_LANG] || changes[KEY_SETTINGS])) void makeReady();
+});
+
 // The model that both start with is here before it is first wanted. A browser that was not
 // online then has it after its next start.
 for (const on of [chrome.runtime.onInstalled, chrome.runtime.onStartup])
@@ -91,30 +100,21 @@ async function put(target: Place, file: string): Promise<boolean> {
   return true;
 }
 
-/** There is a video: the bar is made ready to be put on it. */
-async function near(target: Place): Promise<boolean> {
-  const [setup] = await Promise.all([setupNow(), put(target, 'content.js')]);
-  await chrome.scripting.executeScript({
-    ...NOW,
-    target,
-    func: (s: Omit<Setup, 'vid'>) => globalThis.__tsdb?.prepare(s),
-    args: [setup],
-  });
-  return true;
-}
-
-async function setupNow(): Promise<Omit<Setup, 'vid'>> {
+/** What the bar needs to know is kept where a page can read it without waiting for this script. */
+async function makeReady(): Promise<Omit<Setup, 'vid'>> {
   const saved = await chrome.storage.sync.get([KEY_LANG, KEY_SETTINGS]);
   const { ui, quality, spoken } = readSettings(saved[KEY_SETTINGS]);
   await loadMessages(ui || pickLocale(chrome.i18n.getUILanguage()));
   const lang = saved[KEY_LANG];
-  return {
+  const setup = {
     locale: locale(),
     words: messages(),
     languages: [typeof lang === 'string' ? lang : (localeLanguages()[0] ?? 'en')],
     quality,
     spoken,
   };
+  await chrome.storage.local.set({ [KEY_READY]: { version: VERSION, setup } satisfies Ready });
+  return setup;
 }
 
 async function picture(path: string): Promise<string> {

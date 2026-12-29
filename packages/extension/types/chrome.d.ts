@@ -58,6 +58,7 @@ declare namespace chrome {
       set(items: Record<string, unknown>): Promise<void>;
     }
     const sync: Area;
+    const local: Area;
     const onChanged: {
       addListener(
         cb: (changes: Record<string, { newValue?: unknown }>, area: string) => void,
