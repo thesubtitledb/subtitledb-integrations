@@ -233,20 +233,23 @@ test('the bar comes before the player loads anything, and what is pressed waits 
     .toMatch(/First line at 0:\d\d|Listening 0:\d\d/);
 });
 
-test('a subtitle picked before the player loads anything is there when it plays', async ({
-  context,
-}) => {
-  const page = await context.newPage();
-  await page.goto(`${ORIGIN}/player.html?long=700&lazy&still`);
-  await expect(page.locator('tsdb-subtitles')).toHaveCount(1, { timeout: 20_000 });
-  const popup = await openPopup(context, page.url());
-  await popup.locator('#file').setInputFiles(SRT);
-  await page.bringToFront();
-  await page.mouse.click(500, 200);
-  await expect.poll(() => page.evaluate(() => document.querySelector('video')?.duration)).toBe(700);
-  await page.waitForTimeout(1200);
-  expect(await showing(popup)).toBe('Hello from a file');
-});
+for (const how of ['', '&anew'])
+  test(`a subtitle picked before the player loads anything is there when it plays${how}`, async ({
+    context,
+  }) => {
+    const page = await context.newPage();
+    await page.goto(`${ORIGIN}/player.html?long=700&lazy&still${how}`);
+    await expect(page.locator('tsdb-subtitles')).toHaveCount(1, { timeout: 20_000 });
+    const popup = await openPopup(context, page.url());
+    await popup.locator('#file').setInputFiles(SRT);
+    await page.bringToFront();
+    await page.mouse.click(500, 200);
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('video')?.duration))
+      .toBe(700);
+    await page.waitForTimeout(1200);
+    expect(await showing(popup)).toBe('Hello from a file');
+  });
 
 test('the bar and what was pressed go to the video a player makes when it is played', async ({
   context,

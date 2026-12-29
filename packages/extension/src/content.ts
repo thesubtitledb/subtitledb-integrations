@@ -110,17 +110,34 @@ const SHORT_MS = 2500;
 const pageNow = () => location.pathname + location.search;
 
 /**
- * Videos the bar was closed on. It is not kept: a page that is loaded again has its bar again. A
- * length is not known before a player has loaded anything, and may change a little after.
+ * Videos the bar was closed on. It is not kept: a page that is loaded again has its bar again.
+ * A player may tell no length at first, or a wrong one, so the same source is the same video.
  */
-let closed: Array<{ page: string; duration: number }> = [];
+let closed: Array<{ page: string; duration: number; src: string; on: WeakRef<HTMLVideoElement> }> =
+  [];
+
+const lengthOf = (v: HTMLVideoElement) => (Number.isFinite(v.duration) ? v.duration : 0);
+
+const closing = (v: HTMLVideoElement) => ({
+  page: pageNow(),
+  duration: lengthOf(v),
+  src: v.currentSrc,
+  on: new WeakRef(v),
+});
 
 function isClosed(v: HTMLVideoElement): boolean {
-  const c = closed.find(
-    (x) => x.page === pageNow() && !(Math.abs(x.duration - (v.duration || x.duration)) >= 2),
-  );
-  if (c && !c.duration) c.duration = v.duration || Number.NaN;
-  return Boolean(c);
+  const now = closing(v);
+  const at = closed.findIndex((c) => {
+    if (c.page !== now.page) return false;
+    if (c.on.deref() === v && c.src === now.src) return true;
+    return !c.duration || !now.duration || Math.abs(c.duration - now.duration) < 2;
+  });
+  const c = closed[at];
+  if (!c) return false;
+  // What was not known when it was closed is filled in; the next film must not take its place.
+  if (!c.duration || (c.on.deref() === v && c.src === now.src))
+    closed[at] = { ...now, duration: now.duration || c.duration };
+  return true;
 }
 
 function create(): ContentApi {
@@ -299,7 +316,7 @@ function create(): ContentApi {
   };
 
   const close = (video: HTMLVideoElement) => {
-    closed.push({ page: pageNow(), duration: video.duration });
+    closed.push(closing(video));
     refresh();
   };
 
@@ -402,8 +419,15 @@ function create(): ContentApi {
   const move = (v: HTMLVideoElement) => {
     const ai = globalThis.__tsdbAi;
     const was = ai?.status();
-    // Something was pressed that waits for the film, and a player may make a new one of it.
-    const again = was?.phase === 'loading' && was.waits ? (was.find ? 'find' : 'start') : null;
+    // A player may make a new element of the film when it is first played: what was pressed
+    // or picked before goes with it.
+    const old = overlay?.video;
+    const anew = old && !old.isConnected && !old.played.length && film.page === pageNow();
+    const runs =
+      (was?.phase === 'loading' && was.waits) ||
+      (anew && /^(loading|listening|hearing)$/.test(was?.phase ?? ''));
+    const again = runs ? (was && 'find' in was && was.find ? 'find' : 'start') : null;
+    const kept = anew && loaded ? { ...loaded, cues, more: second } : null;
     ai?.stop();
     drop();
     chosen = false;
@@ -411,7 +435,17 @@ function create(): ContentApi {
     setup = { ...setup, vid: idOf(v) };
     offer();
     overlay?.peek(BAR_PEEK_MS);
-    if (again) ai?.[again]({ ...setup, ...(again === 'find' ? { spoken: '' } : {}) });
+    if (kept) void carry(kept, setup.vid);
+    else if (again) ai?.[again]({ ...setup, ...(again === 'find' ? { spoken: '' } : {}) });
+  };
+
+  const carry = async (kept: Loaded & { cues: Cue[]; more: SecondRequest | null }, vid: number) => {
+    const { label, language, id, hint } = kept;
+    const api = globalThis.__tsdb;
+    await api?.load({ vid, cues: kept.cues, label, language, id, ...(hint ? { hint } : {}) });
+    offset(kept.offsetMs);
+    hide(kept.hidden);
+    if (kept.more) await loadSecond({ ...kept.more, vid });
   };
 
   const look = (v: HTMLVideoElement): boolean => {
