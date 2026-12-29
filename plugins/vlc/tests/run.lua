@@ -459,6 +459,22 @@ test("a download is named so VLC picks it up on its own next time", function()
         "/media/Film.2023.en.srt")
 end)
 
+test("a language that is no code, and an odd id, never shape the path", function()
+  for _, language in ipairs({ "../../x", "en/../x", "english", "e", "e1", "en\n", "" }) do
+    local candidate = { id = 7, row = { format = "srt", language = language } }
+    equal(S.target_path("file:///media/Film.mkv", candidate, true, "/tmp"),
+          "/media/Film.und.srt", language)
+  end
+  local candidate = { id = 7, row = { format = "srt", language = "fil" } }
+  equal(S.target_path("file:///media/Film.mkv", candidate, true, "/tmp"), "/media/Film.fil.srt")
+  candidate.id = "../a/_kOV-7"
+  equal(S.target_path(nil, candidate, true, "/cfg"), "/cfg/subtitledb-a_kOV-7.srt")
+end)
+
+test("a message is never drawn as HTML", function()
+  equal(S.plain_text("3 subtitles for <b>Film</b> (2023)"), "3 subtitles for (b)Film(/b) (2023)")
+end)
+
 test("the stored format is kept, because it decides the parser", function()
   local candidate = { id = 7, row = { format = "ass", language = "fr" } }
   equal(S.target_path("file:///media/Film.mkv", candidate, true, "/tmp"),

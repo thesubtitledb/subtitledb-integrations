@@ -28,7 +28,7 @@
 SubtitleDb = {}
 local S = SubtitleDb
 
-S.VERSION = "0.3.6"
+S.VERSION = "0.3.7"
 S.API_BASE = "https://api.thesubtitledb.org"
 S.FORMATS = { srt = true, ass = true, ssa = true, sub = true, vtt = true }
 
@@ -967,8 +967,14 @@ function close_dlg()
   widgets = {}
 end
 
+--- Text as a label shows it. VLC draws one that looks like HTML as HTML, and a title's
+--- name or an error can come from the API.
+function S.plain_text(text)
+  return (string.gsub(tostring(text), "[<>]", { ["<"] = "(", [">"] = ")" }))
+end
+
 local function message(text)
-  if widgets.message then widgets.message:set_text(text) end
+  if widgets.message then widgets.message:set_text(S.plain_text(text)) end
 end
 
 --- The window, laid out the way a VLC user already knows it.
@@ -1159,7 +1165,10 @@ end
 function S.target_path(video_uri, candidate, save_next_to_video, tmp_dir)
   local format = string.lower(S.get(candidate.row, "format") or "srt")
   if not S.FORMATS[format] then format = "srt" end
-  local language = S.get(candidate.row, "language") or "und"
+  -- Both go into a path, so a code is two or three letters and an id has no separators.
+  local language = tostring(S.get(candidate.row, "language") or "")
+  if not string.match(language, "^%a%a%a?$") then language = "und" end
+  local id = string.gsub(tostring(candidate.id), "[^%w_%-]", "")
   if save_next_to_video and video_uri and string.sub(video_uri, 1, 7) == "file://" then
     local path = string.gsub(video_uri, "^file://", "")
     path = string.gsub(path, "%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
@@ -1177,7 +1186,7 @@ function S.target_path(video_uri, candidate, save_next_to_video, tmp_dir)
     local stem = string.match(path, "^(.*)%.[^%.]+$") or path
     return stem .. "." .. language .. "." .. format
   end
-  return tmp_dir .. "/subtitledb-" .. tostring(candidate.id) .. "." .. format
+  return tmp_dir .. "/subtitledb-" .. id .. "." .. format
 end
 
 function download_selected()
