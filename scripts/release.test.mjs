@@ -108,3 +108,18 @@ it('makes a draft that is there already anew', () => {
   expect(r.status, r.stderr).toBe(0);
   expect(did()).toEqual(['delete', 'create', 'edit']);
 });
+
+it('stops at a tag with no published release, also where that is a draft again', () => {
+  gh([], '');
+  writeFileSync(join(top, 'draft'), '');
+  writeFileSync(join(top, 'release/a-v1/SHA256SUMS'), '');
+  const git = (...args) =>
+    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', ...args], { cwd: top });
+  git('init', '--quiet');
+  git('commit', '--quiet', '--allow-empty', '--message', 'one');
+  expect(release(['plan']).stdout).toContain('new: a-v1');
+  git('tag', 'a-v1');
+  const r = release(['plan']);
+  expect(r.status).toBe(1);
+  expect(r.stdout).toContain('the tag a-v1 exists with no published release');
+});

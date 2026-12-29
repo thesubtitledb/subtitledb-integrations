@@ -151,8 +151,9 @@ plan() {
       echo "$tag is released"
       continue
     fi
-    if [ -z "${draft:-}" ] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-      echo "::error::the tag $tag exists with no release, so a release would not name the commit it was built from"
+    # A draft of ours has no tag yet. One with a tag was published once, and is not made anew.
+    if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+      echo "::error::the tag $tag exists with no published release, so a release would not name the commit it was built from"
       exit 1
     fi
     new+=("$tag")
