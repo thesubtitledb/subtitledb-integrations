@@ -144,7 +144,6 @@
   "step.model": "AI model",
   "step.words": "Words: $1",
   "step.search": "Searching SubtitleDB",
-  "step.check": "Checking the match",
   "sync.auto": "Auto sync",
   "sync.moved": "In sync now",
   "sync.already": "Already in sync",

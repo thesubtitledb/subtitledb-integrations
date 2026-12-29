@@ -1,6 +1,6 @@
 import { RATE } from '@subtitledb/subbot/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Ears, findBySound, type Progress } from '../src/find.js';
+import { type Ears, type FindOptions, findBySound, type Progress } from '../src/find.js';
 import type { Sound } from '../src/sound.js';
 
 /** One line every five seconds, of ten words nobody else says. */
@@ -46,21 +46,36 @@ const stamp = (s: number) => new Date(s * 1000).toISOString().slice(11, 23);
 const vtt = (text: (n: number) => string) =>
   `WEBVTT\n\n${Array.from({ length: 60 }, (_, n) => `${stamp(n * 5)} --> ${stamp(n * 5 + 4)}\n${text(n)}\n`).join('\n')}`;
 
-/** The API: one file, `match` once `after` lookups came to nothing. */
-function api({ after = 0, episode = 0, text = line }) {
-  const calls = { asked: 0 };
+interface Asked {
+  cues: { text: string }[];
+  min_hits?: number;
+}
+
+/** The API: one file, `match` once `after` lookups came to nothing or were not sure. */
+function api({ after = 0, episode = 0, text = line, before = 0, confidence = 0.95 }) {
+  const calls = { asked: 0, words: [] as number[], bodies: [] as Asked[] };
   const sub = {
     id: 7,
     language: 'en',
     format: 'vtt',
     download_url: 'https://api.thesubtitledb.org/get/7',
   };
-  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+  vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.includes('/by-cues')) {
-      if (calls.asked++ < after) return Response.json({ title: null, subtitles: [] });
+      const body = JSON.parse(String(init?.body)) as Asked;
+      calls.bodies.push(body);
+      calls.words.push(
+        body.cues
+          .map((c) => c.text)
+          .join(' ')
+          .split(' ').length,
+      );
+      const sure = calls.asked++ >= after;
+      if (!sure && !before) return Response.json({ title: null, subtitles: [] });
       return Response.json({
         title: { imdb: 'tt0000007', name: 'Seven', ...(episode && { season: 1, episode }) },
+        confidence: sure ? confidence : before,
         subtitles: [{ ...sub, shift_ms: 0 }],
       });
     }
@@ -75,60 +90,109 @@ function api({ after = 0, episode = 0, text = line }) {
   return calls;
 }
 
-const options = (over = {}) => ({
+const options = (over: Partial<FindOptions> = {}): FindOptions => ({
   spoken: '',
   languages: ['en'],
   signal: new AbortController().signal,
   onProgress: () => {},
+  onFound: async () => {},
+  onWrong: () => {},
   ...over,
 });
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('findBySound', () => {
-  it('names a film as soon as a lookup does, and hears no more of it', async () => {
+  it('names a film after a line or two, and hears no more of it', async () => {
     const calls = api({});
     const sound = film(600);
-    const got = await findBySound(sound, asr, options());
-    expect(got?.identified).toMatchObject({ imdb_id: 'tt0000007', name: 'Seven', lang: 'en' });
-    expect(calls.asked).toBe(1);
-    expect(sound.reads).toBeLessThan(6);
+    const onFound = vi.fn(async () => {});
+    expect(await findBySound(sound, asr, options({ onFound }))).toBe(true);
+    expect(onFound).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        identified: expect.objectContaining({ imdb_id: 'tt0000007', name: 'Seven', lang: 'en' }),
+      }),
+      false,
+    );
+    expect(calls).toMatchObject({ asked: 1, words: [10], bodies: [{ min_hits: 4 }] });
+    expect(sound.reads).toBeLessThan(4);
   });
 
-  it('asks again with more words, and gives up in the end', async () => {
-    const calls = api({ after: 99 });
-    expect(await findBySound(film(600), asr, options())).toBeNull();
-    expect(calls.asked).toBe(4);
+  it('asks again with more words while the answer is not sure, eight times at most', async () => {
+    let calls = api({ after: 2, before: 0.85 });
+    expect(await findBySound(film(600), asr, options())).toBe(true);
+    expect(calls.asked).toBe(3);
+
+    calls = api({ after: 99, before: 0.85 });
+    const sound = film(600);
+    expect(await findBySound(sound, asr, options())).toBe(false);
+    expect(calls.asked).toBe(8);
+    for (const [n, w] of calls.words.entries())
+      if (n) expect(w).toBeGreaterThanOrEqual((calls.words[n - 1] as number) + 6);
+    // It stops there, and does not hear ten minutes for nothing.
+    expect(sound.reads).toBeLessThan(15);
   });
 
-  it('takes an episode only when it goes on like its file', async () => {
-    api({ episode: 3 });
-    const got = await findBySound(film(600), asr, options());
-    expect(got?.identified).toMatchObject({ season: 1, episode: 3 });
+  it('takes no file that says other words at that moment, however sure the answer', async () => {
+    const calls = api({ text: (n) => `other things ${n} altogether`, confidence: 1 });
+    const onFound = vi.fn(async () => {});
+    expect(await findBySound(film(600), asr, options({ onFound }))).toBe(false);
+    expect(onFound).not.toHaveBeenCalled();
+    expect(calls.asked).toBe(8);
+  });
 
+  it('puts an episode on at once, and listens on until it is sure', async () => {
+    api({ episode: 3, confidence: 0.85 });
+    const sound = film(600);
+    const onFound = vi.fn(async () => expect(sound.reads).toBeLessThan(4));
+    const onWrong = vi.fn();
+    expect(await findBySound(sound, asr, options({ onFound, onWrong }))).toBe(true);
+    expect(onFound).toHaveBeenCalledExactlyOnceWith(expect.anything(), true);
+    expect(onWrong).not.toHaveBeenCalled();
+    expect(sound.reads).toBeGreaterThan(5);
+  });
+
+  it('takes an episode off again when it goes on in other words, and does not take it twice', async () => {
     // The same opening, then other words: another episode of the show.
     api({ episode: 3, text: (n) => (n < 6 ? line(n) : 'something else is said from here on') });
-    expect(await findBySound(film(600), asr, options())).toBeNull();
+    const onFound = vi.fn(async () => {});
+    const onWrong = vi.fn();
+    expect(await findBySound(film(600), asr, options({ onFound, onWrong }))).toBe(false);
+    expect(onFound).toHaveBeenCalledOnce();
+    expect(onWrong).toHaveBeenCalledOnce();
+  });
+
+  it('goes on after a lookup that failed, and says so when the last one did', async () => {
+    const calls = api({});
+    const good = globalThis.fetch;
+    let fails = 1;
+    vi.stubGlobal('fetch', async (...a: Parameters<typeof fetch>) =>
+      String(a[0]).includes('/by-cues') && fails-- > 0
+        ? Response.json({ error: 'bad_request', message: 'no' }, { status: 400 })
+        : good(...a),
+    );
+    expect(await findBySound(film(600), asr, options())).toBe(true);
+    expect(calls.asked).toBe(1);
+    fails = 99;
+    await expect(findBySound(film(600), asr, options())).rejects.toThrow();
   });
 
   it('tells what it is doing on the way', async () => {
-    api({ after: 1, episode: 3 });
+    api({ after: 1 });
     const told: Progress[] = [];
     await findBySound(film(600), asr, options({ onProgress: (p: Progress) => told.push(p) }));
     const doing = told.map((p) => p.doing);
     expect(doing.indexOf('hear')).toBeLessThan(doing.indexOf('ask'));
-    expect(doing.indexOf('ask')).toBeLessThan(doing.indexOf('check'));
     const last = told.at(-1) as Progress;
-    expect(last).toMatchObject({ asked: 2, tries: 4, language: 'en' });
-    expect(last.words).toBeGreaterThan(60);
+    expect(last).toMatchObject({ asked: 2, tries: 8, language: 'en', words: 20 });
     expect(last.said.at(-1)?.at).toBeGreaterThan(0);
     expect(last.said.at(-1)?.text).toMatch(/^wax\d+ /);
-    expect(last.heard).toBeGreaterThan(30);
+    expect(last.heard).toBeGreaterThan(5);
   });
 
   it('asks with what there is at the end of a short video', async () => {
     const calls = api({});
-    expect(await findBySound(film(14), asr, options())).not.toBeNull();
+    expect(await findBySound(film(4.5), asr, options())).toBe(true);
     expect(calls.asked).toBe(1);
   });
 
@@ -147,7 +211,7 @@ describe('findBySound', () => {
       told.push(p.heard);
       if (p.heard >= 60) ready();
     };
-    expect(await findBySound(film(600), slow, options({ onProgress }))).not.toBeNull();
+    expect(await findBySound(film(600), slow, options({ onProgress }))).toBe(true);
     expect(told[0]).toBeLessThan(20);
   });
 
@@ -155,7 +219,7 @@ describe('findBySound', () => {
     const calls = api({});
     const sound = film(4000);
     const read = (_: number, size: number) => film(4000).read(1800, size);
-    expect(await findBySound({ ...sound, read }, asr, options())).toBeNull();
+    expect(await findBySound({ ...sound, read }, asr, options())).toBe(false);
     expect(calls.asked).toBe(0);
   });
 

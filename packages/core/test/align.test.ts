@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agreement, lineUp } from '../src/align.js';
+import { agreement, lineUp, sharedWords } from '../src/align.js';
 import type { Cue } from '../src/transform.js';
 
 /** A film's lines: uneven gaps, as speech has. Seeded so a failure repeats. */
@@ -62,5 +62,26 @@ describe('agreement', () => {
   it('does not count other words', () => {
     const heard = [{ start_ms: 10_000, text: 'the city of Townsville sleeps at night' }];
     expect(agreement(file, heard).hits).toBe(0);
+  });
+});
+
+describe('sharedWords', () => {
+  const file = [
+    { start_ms: 10_000, text: 'A dangerous quest for a lone hunter.' },
+    { start_ms: 14_000, text: "I've been alone for as long as I can remember." },
+    { start_ms: 90_000, text: 'Later on, something else.' },
+  ];
+
+  it('is the share of the words heard that the file has in that order, some misheard', () => {
+    expect(
+      sharedWords(file, [{ start_ms: 10_500, text: 'a dangerous quest for a lone hunter' }]),
+    ).toBe(1);
+    const heard = [{ start_ms: 9_000, text: 'the dangerous guest for a loan hunter' }];
+    expect(sharedWords(file, heard)).toBeCloseTo(4 / 7);
+  });
+
+  it('does not count what the file says at another time', () => {
+    expect(sharedWords(file, [{ start_ms: 10_000, text: 'later on something else' }])).toBe(0);
+    expect(sharedWords(file, [])).toBe(0);
   });
 });

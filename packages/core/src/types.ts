@@ -355,6 +355,8 @@ export interface CueMatch {
 /** POST /v1/by-cues. `title` is null when nothing stood out. */
 export interface CueMatchResponse {
   title: CueTitle | null;
+  /** How sure the title is, 0 to 1. Absent on an API from before 2026-12-29. */
+  confidence?: number;
   /** Up to ten, the best first. */
   subtitles: CueMatch[];
   /** When several titles fit as well: up to five, the best first. */

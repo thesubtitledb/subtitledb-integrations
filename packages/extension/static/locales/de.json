@@ -144,7 +144,6 @@
   "step.model": "KI-Modell",
   "step.words": "Wörter: $1",
   "step.search": "Suche in SubtitleDB",
-  "step.check": "Treffer wird geprüft",
   "sync.auto": "Auto-Sync",
   "sync.moved": "Jetzt synchron",
   "sync.already": "Bereits synchron",

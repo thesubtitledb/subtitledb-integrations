@@ -144,7 +144,6 @@
   "step.model": "AI 모델",
   "step.words": "단어: $1",
   "step.search": "SubtitleDB 검색",
-  "step.check": "일치 여부 확인 중",
   "sync.auto": "자동 싱크",
   "sync.moved": "싱크 완료",
   "sync.already": "이미 맞음",

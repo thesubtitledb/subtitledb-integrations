@@ -63,7 +63,7 @@ describe('what is shown of a run', () => {
       more: 'Said last',
       said: true,
     });
-    expect(lineFor({ ...hearing, said: [], doing: 'check' }).more).toBe('Checking the match');
+    expect(lineFor({ ...hearing, said: [], doing: 'ask' }).more).toBe('Searching SubtitleDB');
   });
 
   it('the download while the opening is heard already', () => {

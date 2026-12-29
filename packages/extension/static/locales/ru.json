@@ -144,7 +144,6 @@
   "step.model": "Модель ИИ",
   "step.words": "Слова: $1",
   "step.search": "Поиск в SubtitleDB",
-  "step.check": "Проверка совпадения",
   "sync.auto": "Автосинхронизация",
   "sync.moved": "Синхронизировано",
   "sync.already": "Уже синхронно",

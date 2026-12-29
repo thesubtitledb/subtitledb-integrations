@@ -144,7 +144,6 @@
   "step.model": "نموذج الذكاء الاصطناعي",
   "step.words": "الكلمات: $1",
   "step.search": "البحث في SubtitleDB",
-  "step.check": "التحقق من النتيجة",
   "sync.auto": "مزامنة تلقائية",
   "sync.moved": "تمت المزامنة",
   "sync.already": "متزامنة بالفعل",

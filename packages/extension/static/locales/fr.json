@@ -144,7 +144,6 @@
   "step.model": "Modèle IA",
   "step.words": "Mots : $1",
   "step.search": "Recherche dans SubtitleDB",
-  "step.check": "Vérification du résultat",
   "sync.auto": "Synchro auto",
   "sync.moved": "Synchronisé",
   "sync.already": "Déjà synchronisé",

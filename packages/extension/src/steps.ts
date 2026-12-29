@@ -61,7 +61,6 @@ export function stepsFor(s: AiStatus): Step[] {
         {
           ...search,
           ...(s.doing === 'hear' ? {} : { state: 'now' }),
-          ...(s.doing === 'check' ? { label: t('step.check') } : {}),
           ...(s.asked ? { value: `${num(s.asked)} / ${num(s.tries)}` } : {}),
         },
       ];

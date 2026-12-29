@@ -2,21 +2,26 @@
  * Names a film by its first lines: SubBot's small model writes down what is said, and
  * SubtitleDB tells which of its files begins like that. The corpus is indexed by how films
  * begin, so it has to be the opening that is heard.
+ *
+ * It asks after a line or two, and again with more until the answer is sure enough. The
+ * subtitle of an episode is put on at once and taken off again when it goes on in other words:
+ * a show's episodes may open alike.
  */
-import { createClient, type IdentifiedText, type SpeechCue } from '@subtitledb/core';
+import { type CueTitle, createClient, type IdentifiedText, type SpeechCue } from '@subtitledb/core';
 import { identifySpeech } from '@subtitledb/core/speech';
 import type { AsrWorker } from '@subtitledb/subbot';
 import {
   type Cue,
   cutWindow,
-  goesOn,
-  IDENTIFY_WORDS,
+  EARLY,
   LIVE,
   linesFrom,
   optionsFor,
   orEnglish,
   RATE,
+  says,
   speechIn,
+  staysRight,
   toAsk,
   wordCount,
 } from '@subtitledb/subbot/server';
@@ -26,15 +31,15 @@ import type { Sound } from './sound.js';
 
 /** The most of a film that is listened to, in seconds. */
 export const OPENING = 600;
-/** The least words there is a point in asking with, at the end of a short video. */
-const FEW = 12;
-const WORDS = [...IDENTIFY_WORDS, 240];
+/** The first of what is said is written down in short parts, in seconds, for so long. */
+const PART = 5;
+const FIRST = 15;
 
 export interface Progress extends Written {
   heard: number;
   asked: number;
   tries: number;
-  doing: 'hear' | 'ask' | 'check';
+  doing: 'hear' | 'ask';
 }
 
 export interface FindOptions {
@@ -44,6 +49,10 @@ export interface FindOptions {
   languages: string[];
   signal: AbortSignal;
   onProgress(p: Progress): void;
+  /** Puts the subtitle on. For an episode it goes on being checked after. */
+  onFound(got: IdentifiedText, checking: boolean): Promise<void>;
+  /** It was another episode: takes it off. */
+  onWrong(): void;
 }
 
 export type Ears = Pick<
@@ -51,11 +60,12 @@ export type Ears = Pick<
   'listen' | 'transcribe' | 'ears' | 'early' | 'ready' | 'up' | 'hear'
 >;
 
+/** Whether it was named. */
 export async function findBySound(
   sound: Sound,
   asr: Ears,
-  { spoken, languages, signal, onProgress }: FindOptions,
-): Promise<IdentifiedText | null> {
+  { spoken, languages, signal, onProgress, onFound, onWrong }: FindOptions,
+): Promise<boolean> {
   const client = createClient({ client: CLIENT });
   const cues: Cue[] = [];
   const tongues = new Map<string, number>();
@@ -63,7 +73,9 @@ export async function findBySound(
   const wrong = new Set<string>();
   let lang = spoken;
   let questions = 0;
-  let likely: { got: IdentifiedText; asked: SpeechCue[] } | null = null;
+  let askedWith = 0;
+  let failed: unknown = null;
+  let shown: { got: IdentifiedText; asked: SpeechCue[] } | null = null;
   let to = 0;
 
   const language = () => lang || [...tongues].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
@@ -74,35 +86,68 @@ export async function findBySound(
       said: lastSaid(cues),
       language: language(),
       asked: questions,
-      tries: WORDS.length,
+      tries: EARLY.tries,
       doing,
     });
 
-  /** The film, once it is sure. A show's episodes open alike: those have to go on alike too. */
-  const known = async (need: number | undefined): Promise<IdentifiedText | null> => {
+  const deps = {
+    client,
+    languages,
+    signal,
+    budget: () => true,
+    early: {
+      hits: EARLY.hits,
+      sure: (t: CueTitle, confidence: number) =>
+        confidence >= (t.episode ? EARLY.episode : EARLY.film),
+    },
+  };
+
+  /** Asks when there is something new to ask with. True once nothing is left to do. */
+  const known = async (): Promise<boolean> => {
+    if (shown) {
+      const right = staysRight(shown.got.reference ?? [], shown.asked, cues);
+      if (right !== false) return right === true;
+      wrong.add(keyOf(shown.got));
+      shown = null;
+      onWrong();
+      signal.throwIfAborted();
+      tell('hear');
+    }
     const said = language();
-    if (!likely && said && need !== undefined && wordCount(cues) >= need) {
-      questions++;
-      tell('ask');
-      const asked = toAsk(cues);
-      const deps = { client, languages, signal, budget: () => true };
-      const got = await identifySpeech(deps, said, asked);
-      if (got && !wrong.has(keyOf(got))) likely = { got, asked };
-      tell(likely ? 'check' : 'hear');
+    const words = wordCount(cues);
+    if (!said || questions >= EARLY.tries || words < askedWith + EARLY.words) return false;
+    questions++;
+    askedWith = words;
+    tell('ask');
+    const asked = toAsk(cues);
+    let got: IdentifiedText | null = null;
+    try {
+      got = await identifySpeech(deps, said, asked);
+      failed = null;
+    } catch (err) {
+      // It asks again with more words, unless this was the last time.
+      signal.throwIfAborted();
+      failed = err;
     }
-    if (!likely) return null;
-    const { got, asked } = likely;
-    if (!got.identified.season && !got.identified.episode) return got;
-    const right = goesOn(got.reference ?? [], asked, cues);
-    if (right === false) {
-      wrong.add(keyOf(got));
-      likely = null;
+    if (!got || wrong.has(keyOf(got)) || !says(got.reference ?? [], cues)) {
+      tell('hear');
+      return false;
     }
-    return right ? got : null;
+    const checking = Boolean(got.identified.season || got.identified.episode);
+    await onFound(got, checking);
+    if (!checking) return true;
+    shown = { got, asked };
+    return false;
+  };
+
+  /** Short parts until enough was said to name most films, then longer ones: those are heard better. */
+  const size = (at: number) => {
+    const first = cues[0]?.start;
+    return first === undefined || at < first + FIRST ? PART : LIVE.size;
   };
 
   // It is fetched while the one before is written down.
-  let next = sound.read(0, LIVE.size);
+  let next = sound.read(0, PART);
   for (let at = 0; at < OPENING; ) {
     const heard = await next;
     signal.throwIfAborted();
@@ -115,11 +160,11 @@ export async function findBySound(
     const w = cutWindow(heard.pcm, heard.at, end, spans, { last: heard.last });
     // Never the same stretch twice.
     at = Math.max(w.t1, heard.at + 1);
-    next = heard.last || at >= OPENING ? Promise.resolve(null) : sound.read(at, LIVE.size);
+    next = heard.last || at >= OPENING ? Promise.resolve(null) : sound.read(at, size(at));
     next.catch(() => {});
     if (w.heard) {
       to = w.heard.at;
-      tell(likely ? 'check' : 'hear');
+      tell('hear');
       const how = optionsFor(w.heard, lang || 'auto');
       if (!asr.up) {
         // The half of the model that listens comes first, and English is written before the last
@@ -143,14 +188,16 @@ export async function findBySound(
       }
     }
     to = at;
-    tell(likely ? 'check' : 'hear');
-    if (!likely && questions >= WORDS.length) return null;
-    const got = await known(WORDS[questions]);
+    tell('hear');
+    const done = await known();
     signal.throwIfAborted();
-    if (got) return got;
-    if (heard.last) break;
+    if (done) return true;
+    if (heard.last || (!shown && questions >= EARLY.tries)) break;
   }
-  return known(FEW);
+  // Nothing spoke against it as far as could be heard.
+  if (shown) return true;
+  if (failed) throw failed;
+  return false;
 }
 
 const keyOf = ({ identified: i }: IdentifiedText) => `${i.imdb_id}:${i.season}:${i.episode}`;

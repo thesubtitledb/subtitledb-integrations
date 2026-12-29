@@ -88,11 +88,13 @@ const AGREE_MS = 5000;
 /** One word per character where a script has no spaces. */
 const WORDS = /[฀-໿က-႟ក-៿぀-ヿ㐀-鿿]|[\p{L}\p{N}]+/gu;
 
+const wordsOf = (text: string): string[] => text.toLowerCase().match(WORDS) ?? [];
+
 function grams(cues: readonly SpeechCue[]): Array<[string, number]> {
   const ws: string[] = [];
   const at: number[] = [];
   for (const c of cues) {
-    for (const w of c.text.toLowerCase().match(WORDS) ?? []) {
+    for (const w of wordsOf(c.text)) {
       ws.push(w);
       at.push(c.start_ms);
     }
@@ -105,12 +107,13 @@ function grams(cues: readonly SpeechCue[]): Array<[string, number]> {
 
 /**
  * How much of what was heard a subtitle file also says at that moment: the distinct
- * word trigrams of `heard`, and how many of them `file` holds within 5 s. `file` is
- * already shifted onto the video.
+ * word trigrams of `heard`, and how many of them `file` holds within `within` ms (5 s).
+ * `file` is already shifted onto the video.
  */
 export function agreement(
   file: readonly SpeechCue[],
   heard: readonly SpeechCue[],
+  within = AGREE_MS,
 ): { hits: number; total: number } {
   const at = new Map<string, number[]>();
   for (const [g, ms] of grams(file)) {
@@ -123,7 +126,42 @@ export function agreement(
   for (const [g, ms] of grams(heard)) {
     if (seen.has(g)) continue;
     seen.add(g);
-    if (at.get(g)?.some((t) => Math.abs(t - ms) <= AGREE_MS)) hits++;
+    if (at.get(g)?.some((t) => Math.abs(t - ms) <= within)) hits++;
   }
   return { hits, total: seen.size };
+}
+
+/** Words compared at most, and how far beside the lines heard the file is read. */
+const SHARE_WORDS = 120;
+const SHARE_MS = 2500;
+
+/**
+ * The share of the first words heard that a file also says, in their order, over the same
+ * stretch of the video. `file` is already shifted onto it. A few words in a row turn up in
+ * many files; most of the words do not.
+ */
+export function sharedWords(file: readonly SpeechCue[], heard: readonly SpeechCue[]): number {
+  const said: string[] = [];
+  let to = 0;
+  for (const c of heard) {
+    if (said.length >= SHARE_WORDS) break;
+    said.push(...wordsOf(c.text));
+    to = c.start_ms;
+  }
+  said.length = Math.min(said.length, SHARE_WORDS);
+  if (!said.length) return 0;
+  const from = heard[0]?.start_ms ?? 0;
+  const row = new Array<number>(said.length + 1).fill(0);
+  for (const c of file) {
+    if (c.start_ms < from - SHARE_MS || c.start_ms > to + SHARE_MS) continue;
+    for (const w of wordsOf(c.text)) {
+      let before = 0;
+      for (let i = 1; i <= said.length; i++) {
+        const was = row[i] as number;
+        row[i] = w === said[i - 1] ? before + 1 : Math.max(was, row[i - 1] as number);
+        before = was;
+      }
+    }
+  }
+  return (row[said.length] as number) / said.length;
 }

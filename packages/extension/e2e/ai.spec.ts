@@ -73,8 +73,18 @@ test('SubBot writes subtitles for a video on the page', async ({ open, context }
 test('a film with no title is named by its sound', async ({ open, context }) => {
   const json = (body: object) => ({ headers: { 'access-control-allow-origin': '*' }, json: body });
   let asked = 0;
+  let srt = '';
+  // The file says what was heard, or it would not be taken.
+  const at = (ms: number) => new Date(ms).toISOString().slice(11, 23).replace('.', ',');
+  await context.route(/\/get\/3871796\b/, (r) =>
+    r.fulfill({ headers: { 'access-control-allow-origin': '*' }, body: srt }),
+  );
   await context.route(/\/v1\/by-cues\b/, async (r) => {
-    asked += (r.request().postDataJSON() as { cues: unknown[] }).cues.length;
+    const { cues } = r.request().postDataJSON() as { cues: { start_ms: number; text: string }[] };
+    asked += cues.length;
+    srt = cues
+      .map((c, i) => `${i + 1}\n${at(c.start_ms)} --> ${at(c.start_ms + 2000)}\n${c.text}\n`)
+      .join('\n');
     const file = {
       language: 'en',
       format: 'srt',
@@ -84,7 +94,7 @@ test('a film with no title is named by its sound', async ({ open, context }) => 
       download_url: 'https://api.thesubtitledb.org/get/3871796',
     };
     const title = { imdb: 'tt1727587', media_type: 'movie', name: 'Sintel', year: 2010 };
-    await r.fulfill(json({ title, subtitles: [file] }));
+    await r.fulfill(json({ title, confidence: 0.95, subtitles: [file] }));
   });
   const { page, popup } = await open('/player.html');
   await expect(popup.locator('#rstate')).toHaveText('No match', { timeout: 20_000 });

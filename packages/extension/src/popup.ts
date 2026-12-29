@@ -306,6 +306,7 @@ function render(): void {
     // Named while this was closed.
     if (withAi.ai.title && loaded) fillFound(withAi.ai.title);
     renderAi({ phase: 'idle' });
+    if (withAi.ai.checking) pollAi(true);
   } else {
     renderAi(withAi?.ai ?? { phase: 'idle' });
     if (withAi?.ai) pollAi();
@@ -1289,7 +1290,8 @@ async function stopAi(): Promise<void> {
   await onScreen();
 }
 
-function pollAi(): void {
+/** `named`: the film was named and is shown so, while its later lines are being checked. */
+function pollAi(named = false): void {
   stopAiPoll();
   aiTimer = setInterval(async () => {
     if (!target) return;
@@ -1300,9 +1302,16 @@ function pollAi(): void {
     ).catch(() => []);
     if (!aiTimer) return;
     const s = res?.result ?? { phase: 'idle' as const };
-    if (/^(idle|error|complete|identified|unknown|synced)$/.test(s.phase)) stopAiPoll();
-    if (s.phase === 'identified') return found(s.title);
-    if (/^(synced|complete|idle)$/.test(s.phase)) await onScreen();
+    if (s.phase === 'identified') {
+      if (!s.checking) stopAiPoll();
+      if (named) return;
+      named = true;
+      return found(s.title);
+    }
+    if (/^(idle|error|complete|unknown|synced)$/.test(s.phase)) stopAiPoll();
+    // It was another episode, and is off again.
+    if (named || /^(synced|complete|idle)$/.test(s.phase)) await onScreen();
+    named = false;
     renderAi(s);
   }, 600);
 }

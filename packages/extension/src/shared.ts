@@ -84,8 +84,7 @@ type AiPhase =
       /** Lookups made, of how many at most. */
       asked: number;
       tries: number;
-      /** `check`: a match was found, and its later lines are being compared. */
-      doing: 'hear' | 'ask' | 'check';
+      doing: 'hear' | 'ask';
       /** The model is still on its way: bytes in, of how many. */
       model?: { loaded: number; total: number } | null;
       waits?: Waits;
@@ -93,7 +92,8 @@ type AiPhase =
   /** The subtitle on screen is being put in time with the sound, and how that ended. */
   | { phase: 'syncing'; waits?: Waits }
   | { phase: 'synced'; ok: boolean; message: string }
-  | { phase: 'identified'; title: FoundTitle | null }
+  /** `checking`: it is on, and its later lines are still being compared. */
+  | { phase: 'identified'; title: FoundTitle | null; checking?: boolean }
   /** `late`: the start of the film was not there to be heard. */
   | { phase: 'unknown'; late?: boolean }
   | { phase: 'error'; message: string };

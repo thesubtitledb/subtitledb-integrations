@@ -144,7 +144,6 @@
   "step.model": "Модель ШІ",
   "step.words": "Слова: $1",
   "step.search": "Пошук у SubtitleDB",
-  "step.check": "Перевірка збігу",
   "sync.auto": "Автосинхронізація",
   "sync.moved": "Синхронізовано",
   "sync.already": "Уже синхронно",

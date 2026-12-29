@@ -144,7 +144,6 @@
   "step.model": "Yapay zekâ modeli",
   "step.words": "Kelime: $1",
   "step.search": "SubtitleDB'de arama",
-  "step.check": "Eşleşme denetleniyor",
   "sync.auto": "Otomatik senkron",
   "sync.moved": "Artık senkron",
   "sync.already": "Zaten senkron",

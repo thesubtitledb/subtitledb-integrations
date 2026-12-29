@@ -144,7 +144,6 @@
   "step.model": "AIモデル",
   "step.words": "単語数: $1",
   "step.search": "SubtitleDBを検索",
-  "step.check": "一致を確認中",
   "sync.auto": "自動同期",
   "sync.moved": "同期しました",
   "sync.already": "すでに同期済み",

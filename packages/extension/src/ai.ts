@@ -23,7 +23,7 @@ import {
   CONVERTIBLE,
   type Cue,
   createSession,
-  type IdentifiedText,
+  type Identified,
   localeLanguages,
   parseVtt,
   type SubtitleSession,
@@ -54,6 +54,7 @@ import {
   type AiStatus,
   type FindStart,
   type FoundTitle,
+  type LoadRequest,
   lastSaid,
   type Waits,
 } from './shared.js';
@@ -134,7 +135,9 @@ function create(): AiApi {
   };
 
   const find = async (req: FindStart, video: HTMLVideoElement) => {
-    const mine = ++run;
+    let mine = ++run;
+    /** What it put on, while that is still being checked. */
+    let on: Cue[] | null = null;
     const live = (s: AiStatus) => {
       if (mine === run) set({ ...s, find: true });
     };
@@ -184,51 +187,43 @@ function create(): AiApi {
       const { feed } = await sourceOf(video, bridge(), ac.signal);
       sound = await open(video, bridge(feed));
       ac.signal.throwIfAborted();
-      const got = await findBySound(sound, asr, {
+      const named = await findBySound(sound, asr, {
         spoken: req.spoken,
         languages: req.languages,
         signal: ac.signal,
-        onProgress: (p) =>
-          live({ phase: 'hearing', ...p, limit, model: coming, heard: Math.min(p.heard, limit) }),
+        onProgress(p) {
+          if (!on)
+            live({ phase: 'hearing', ...p, limit, model: coming, heard: Math.min(p.heard, limit) });
+        },
+        async onFound({ text, identified }, checking) {
+          ac.signal.throwIfAborted();
+          on = sortCues(parseVtt(text));
+          // Loading it stops whatever runs here, but for this.
+          job = null;
+          const put = globalThis.__tsdb?.load(asLoad(on, identified, req.vid));
+          mine = run;
+          job = mineNow;
+          await put;
+          live({ phase: 'identified', title: titleOf(identified), checking });
+        },
+        onWrong() {
+          // Taken off already, or another one is on: there is nothing more to do here.
+          if (globalThis.__tsdb?.cues(req.vid) !== on) return ac.abort();
+          on = null;
+          globalThis.__tsdb?.clear();
+        },
       });
       if (mine !== run) return;
       const [first] = sound.has() ?? [];
-      if (got) await putOn(got, req, true);
-      else live({ phase: 'unknown', late: Boolean(first && first[0] > LATE) });
+      if (!named) live({ phase: 'unknown', late: Boolean(first && first[0] > LATE) });
+      else if (status.phase === 'identified') live({ ...status, checking: false });
     } catch (err) {
-      live({ phase: 'error', message: explain(err) });
+      // What is on stays, when it cannot be checked any further.
+      if (on && status.phase === 'identified') live({ ...status, checking: false });
+      else live({ phase: 'error', message: explain(err) });
     } finally {
       mineNow.stop();
     }
-  };
-
-  /** Puts the subtitle of a film that was recognised on the video, as if it was picked. */
-  const putOn = async (
-    { text, identified: i }: IdentifiedText,
-    req: { vid: number },
-    byFind: boolean,
-  ) => {
-    const inShow = Boolean(i.season || i.episode);
-    const at = inShow ? { season: i.season, episode: i.episode } : {};
-    const name = i.name ?? '';
-    const title: FoundTitle = {
-      name,
-      hint: {
-        ...(name ? { title: name } : {}),
-        ...at,
-        [inShow ? 'seriesImdbId' : 'imdbId']: i.imdb_id,
-      },
-    };
-    // This stops whatever ran here, so what came of it is said after.
-    await globalThis.__tsdb?.load({
-      vid: req.vid,
-      cues: sortCues(parseVtt(text)),
-      label: [name || i.imdb_id, inShow ? `S${i.season} E${i.episode}` : ''].join(' ').trim(),
-      language: i.lang,
-      id: i.sub_id,
-      hint: title.hint,
-    });
-    set({ phase: 'identified', title, find: byFind });
   };
 
   /** With what the player was given: the same engine, and never a place that is not there yet. */
@@ -482,6 +477,32 @@ function create(): AiApi {
         return { ...status, waits: job?.waits?.() ?? null };
       return { ...status };
     },
+  };
+}
+
+function titleOf(i: Identified): FoundTitle {
+  const inShow = Boolean(i.season || i.episode);
+  const name = i.name ?? '';
+  return {
+    name,
+    hint: {
+      ...(name ? { title: name } : {}),
+      ...(inShow ? { season: i.season, episode: i.episode } : {}),
+      [inShow ? 'seriesImdbId' : 'imdbId']: i.imdb_id,
+    },
+  };
+}
+
+/** The subtitle of a film that was recognised, as if it was picked. */
+function asLoad(cues: Cue[], i: Identified, vid: number): LoadRequest {
+  const at = i.season || i.episode ? `S${i.season} E${i.episode}` : '';
+  return {
+    vid,
+    cues,
+    label: [i.name || i.imdb_id, at].join(' ').trim(),
+    language: i.lang,
+    id: i.sub_id,
+    hint: titleOf(i).hint,
   };
 }
 

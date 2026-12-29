@@ -144,7 +144,6 @@
   "step.model": "AI 模型",
   "step.words": "字詞：$1",
   "step.search": "搜尋 SubtitleDB",
-  "step.check": "正在核對結果",
   "sync.auto": "自動同步",
   "sync.moved": "已同步",
   "sync.already": "本來就同步",

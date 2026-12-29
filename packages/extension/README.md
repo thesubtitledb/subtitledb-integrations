@@ -53,8 +53,12 @@ length, on the same page address. A file picked while an ad plays is for the fil
 once) writes down what is said on the device, and `/v1/by-cues` tells which film
 begins like that. Only the written lines are sent, never the sound. The file is then
 put on the video, in time, in the viewer's language when there is one. The corpus is
-indexed by how films begin, so it listens from the start, for ten minutes at most. An episode
-is taken only once its later lines fit too, as a show's episodes open alike.
+indexed by how films begin, so it listens from the start, for ten minutes at most. It asks after
+a line or two and again with more words, eight times at most, until the API is confident enough
+and the file says at least half of what was heard at that moment. An episode is put on at once
+too, but as a show's episodes may open alike it goes on listening, and takes the subtitle off
+again when the later lines are others. The limits and what they were measured on are in
+[match.ts](../subbot/src/match.ts).
 
 The player is never touched to be listened to: no jump, no other speed, no silence. The sound is
 read from the file, or from the playlist the page has fetched. For a player that feeds the video
