@@ -10,10 +10,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dirOf, withSlash } from '../src/base.js';
 
 /** Re-import so the module-level capture of document.currentScript runs again. */
-async function reload(currentScript: { src?: string } | null) {
+async function reload(currentScript: { src?: string; tagName?: string } | null) {
   vi.resetModules();
   const host = globalThis as Record<string, unknown>;
-  host.document = currentScript === null ? undefined : { currentScript };
+  host.document =
+    currentScript === null ? undefined : { currentScript: { tagName: 'SCRIPT', ...currentScript } };
   const mod = await import('../src/base.js');
   host.document = undefined;
   return mod;
@@ -63,6 +64,11 @@ describe('basePath', () => {
   it('falls back to the script element, which is all a classic script has', async () => {
     const { basePath } = await reload({ src: 'https://cdn.test/v/1.0.0/subtitle-helper.js' });
     expect(basePath()).toBe('https://cdn.test/v/1.0.0/');
+  });
+
+  it('takes nothing from another element the page has under that name', async () => {
+    const { basePath } = await reload({ tagName: 'IMG', src: 'https://elsewhere.test/a.png' });
+    expect(basePath()).toBe('https://cdn.example.test/v/0.0.0-test/');
   });
 
   it('prefers the module URL over the script element', async () => {
