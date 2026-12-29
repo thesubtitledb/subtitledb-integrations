@@ -574,7 +574,7 @@ export class SubtitleDbClient {
       const host = hostOf(url);
       throw new SubtitleDbError({
         message: url
-          ? `download_url is ${host ? `on ${host}, not the API's hosts` : 'not a URL'}`
+          ? `download_url is ${host ? `on ${new URL(url).protocol}//${host}, not the API's hosts` : 'not a URL'}`
           : 'download_url is empty',
         code: 'bad_request',
         url,

@@ -71,7 +71,7 @@ SubtitleDB.attach(player, {
 | `sync`            | `false`                         | Put a subtitle that is off in time with the film by itself. See [auto sync](docs/documentation.md#auto-sync)                                   |
 | `cacheTtlMs`      | `300000`                        | How long a lookup is reused, in milliseconds                                                                                                   |
 | `maxRequests`     | `12`                            | Most network calls for the life of the attach                                                                                                  |
-| `apiBase`         | `https://api.thesubtitledb.org` | The API to call                                                                                                                                |
+| `apiBase`         | `https://api.thesubtitledb.org` | The API to call. With your own address, files must come from the same host, or from thesubtitledb.org's                                        |
 | `clientName`      | none                            | Sent as `client` on lookups, so we can tell your site apart                                                                                    |
 | `fetch`           | `window.fetch`                  | Your own fetch                                                                                                                                 |
 | `debug_key`       | none                            | Script tag only. Reports this video to the [playback debugger](docs/cdn.md#playback-debugger)                                                  |

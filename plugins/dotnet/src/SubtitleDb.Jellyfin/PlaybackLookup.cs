@@ -177,7 +177,14 @@ namespace SubtitleDb.Jellyfin
             _gate.Open(id);
             try
             {
-                var lookup = Begin(_library.GetItemById(id));
+                var item = _library.GetItemById(id);
+                if (item == null)
+                {
+                    // Nothing Jellyfin knows: the gate has nothing to hold, and would keep a lock for it.
+                    return;
+                }
+
+                var lookup = Begin(item);
                 if (lookup != null)
                 {
                     await Task.WhenAny(lookup, Task.Delay(Budget, cancellationToken)).ConfigureAwait(false);

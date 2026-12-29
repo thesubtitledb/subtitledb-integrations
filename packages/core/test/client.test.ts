@@ -227,7 +227,9 @@ describe('SubtitleDbClient', () => {
 
   it('refuses a download_url off the API hosts before fetching it', async () => {
     const cases: [string, RegExp][] = [
-      ['https://evil.example/get/5', /on evil.example/],
+      ['https://evil.example/get/5', /on https:\/\/evil\.example,/],
+      // The right host, and only http wrong.
+      ['http://api.thesubtitledb.org/get/5', /on http:\/\/api\.thesubtitledb\.org,/],
       ['https://thesubtitledb.org.evil.example/get/5', /thesubtitledb.org.evil.example/],
       ['', /empty/],
       ['not a url', /not a URL/],
