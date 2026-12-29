@@ -520,6 +520,8 @@ const sub = bundle.subtitles.items[0];
 const { text, format } = await sdb.fetchSubtitleText(sub); // as stored, not converted
 ```
 
+The text is what somebody uploaded: convert it with `toVtt`, or treat it as untrusted text.
+
 Always use `download_url` as given. The file host can change.
 
 `toVtt(text, format)` converts srt, ass and ssa. Others throw `ConvertError`.

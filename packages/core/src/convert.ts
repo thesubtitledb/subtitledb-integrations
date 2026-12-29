@@ -11,6 +11,8 @@
  * properly should keep taking the ASS and never call this.
  */
 
+import { SubtitleDbError } from './errors.js';
+
 /** Formats this module can turn into WebVTT. */
 export const CONVERTIBLE = new Set(['srt', 'vtt', 'ass', 'ssa']);
 
@@ -322,6 +324,19 @@ export function plainFile(text: string, format: string): string {
     .split('\n')
     .map((l) => (/dialogue/i.test(l) ? plainMarkup(l) : l))
     .join('\n');
+}
+
+/**
+ * Refuses a format that is neither srt, vtt, ass or ssa nor one the page listed itself: what
+ * such a file holds is not known.
+ */
+export function checkFormat(format: string, listed: readonly string[] = []): void {
+  const f = format.toLowerCase();
+  if (CONVERTIBLE.has(f) || listed.some((l) => l.toLowerCase() === f)) return;
+  throw new SubtitleDbError({
+    message: `the subtitle is in the format "${format}", not srt, vtt, ass or ssa`,
+    code: 'download_failed',
+  });
 }
 
 /** Convert one subtitle to WebVTT. A WebVTT file keeps its styles, notes and settings. */

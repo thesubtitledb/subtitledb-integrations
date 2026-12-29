@@ -164,7 +164,7 @@ await sdb.byTitle('the matrix');
 await sdb.byReleasename('The.Matrix.1999.1080p.BluRay.x264-AMIABLE');
 await sdb.byInfohash('0123456789abcdef0123456789abcdef01234567');
 await sdb.bySubid(1775434752); // the title a subtitle belongs to
-await sdb.fetchSubtitleText(subtitle); // { text, format }, as stored
+await sdb.fetchSubtitleText(subtitle); // { text, format }, as stored: convert it, or treat it as untrusted text
 sdb.downloadUrl(subtitle); // the address fetchSubtitleText reads
 await sdb.health();
 sdb.posterUrl('/abc.jpg', 'w780');

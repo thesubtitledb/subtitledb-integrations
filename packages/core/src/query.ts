@@ -12,7 +12,7 @@
  * it runs and tests under Node with no browser globals.
  */
 import type { ClientOptions, SubtitleDbClient } from './client.js';
-import { CONVERTIBLE, plainFile, toVtt } from './convert.js';
+import { CONVERTIBLE, checkFormat, plainFile, toVtt } from './convert.js';
 import { SubtitleDbError } from './errors.js';
 import { isResolvable, type MediaHint } from './identify.js';
 import { type Candidate, candidateLabel, type MatchTier, PAGE, trackLanguage } from './match.js';
@@ -113,6 +113,7 @@ async function loadOne(
   label: string,
   convert: QueryConvert,
 ): Promise<LoadedQuery> {
+  checkFormat(sub.format);
   const got = await fetchText();
   const wantsTransform =
     convert.offsetMs !== undefined || convert.fps !== undefined || convert.cues === true;

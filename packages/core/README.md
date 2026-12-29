@@ -50,6 +50,8 @@ const { title, subtitles } = await client.byImdb('tt0133093', { lang: 'en' });
 const { text } = await client.fetchSubtitleText(subtitles.items[0]);
 ```
 
+`fetchSubtitleText()` gives the file as stored: convert it with `toVtt()`, or treat it as untrusted text.
+
 ## Free, and search with a key
 
 Everything above is free, needs no key and has no rate limits. Text search, `client.search()`, needs a free key from [your account](https://thesubtitledb.org/account/keys); that is all a key does.

@@ -214,6 +214,30 @@ describe('failure handling', () => {
     expect(onError).toHaveBeenCalled();
   });
 
+  it('refuses a format nobody listed before it asks for the file', async () => {
+    const onError = vi.fn();
+    const { s, calls } = session([BY_IMDB, DOWNLOAD], { onError });
+    const { candidates } = await s.resolve({ imdbId: 'tt0133093' });
+    const [pick] = candidates;
+    if (!pick) throw new Error('expected a candidate');
+    const as = (format: string) => s.load({ ...pick, subtitle: { ...pick.subtitle, format } });
+
+    expect(await as('smi')).toBeNull();
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'download_failed' }));
+    expect(calls).toHaveLength(1);
+    expect((await as('SRT'))?.text).toContain('hi');
+  });
+
+  it('gives a format the page listed as it is stored', async () => {
+    const sub = bundleSubtitle({ format: 'sub' });
+    const { s } = session([{ ...BY_IMDB, body: movieBundle([sub]) }, DOWNLOAD], {
+      formats: ['vtt', 'sub'],
+      convertTo: 'vtt',
+    });
+    const [pick] = (await s.resolve({ imdbId: 'tt0133093' })).candidates;
+    expect(pick && (await s.load(pick))).toMatchObject({ format: 'sub' });
+  });
+
   it('spends nothing on an unusable hint', async () => {
     const { s, calls } = session([BY_IMDB]);
     const r = await s.resolve({});

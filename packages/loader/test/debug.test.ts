@@ -139,7 +139,9 @@ describe('the debug option', () => {
     const handle = attach(video(), { debug_key: KEY });
     handle.destroy();
     await handle.ready;
-    await settle();
+    // The loader's own import of the debugger has to be over. The next test drops the modules,
+    // and an import that ends after that loads the debugger once more, which that test counts.
+    await (await import('../src/chunks.js')).chunk('debug');
     await settle();
     const d = chunk;
     expect(d.calls).toHaveLength(0);

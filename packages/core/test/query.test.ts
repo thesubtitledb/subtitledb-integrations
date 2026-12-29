@@ -62,6 +62,18 @@ describe('query', () => {
     expect(loaded).toMatchObject({ format, text: file.replace('&lt;', '‹') });
   });
 
+  it('refuses a format it did not ask for, and asks for no file', async () => {
+    const { fetch, calls } = stubFetch(routes());
+    const [first] = (await query({ hint: { imdbId: 'tt0133093' }, fetch })).results;
+    if (!first) throw new Error('expected a result');
+    first.subtitle.format = 'smi';
+    await expect(first.load()).rejects.toMatchObject({
+      name: 'SubtitleDbError',
+      code: 'download_failed',
+    });
+    expect(calls.some((c) => DOWNLOAD.test(c.url))).toBe(false);
+  });
+
   it('converts and shifts on load when asked, returning WebVTT and cues', async () => {
     const { fetch } = stubFetch(routes());
     const res = await query({
