@@ -70,8 +70,8 @@ test.beforeAll(async () => {
   });
   // The corpus lookup answers no match unless a test says otherwise, so the runs
   // below transcribe the whole minute whatever the live index holds.
-  await context.route(/\/v1\/subbot\/identify\b/, (r) =>
-    r.fulfill({ headers: CORS, json: { match: null, files: [], probes: 0, runner_up: 0 } }),
+  await context.route(/\/v1\/by-cues\b/, (r) =>
+    r.fulfill({ headers: CORS, json: { title: null, subtitles: [] } }),
   );
   page = await context.newPage();
   await page.goto(`${PAGE}/subbot.html?cdn=${encodeURIComponent(CDN)}`);
@@ -363,23 +363,15 @@ test('identify: the first lines find a corpus file, which replaces the transcrip
     format: 'srt',
     download_url: 'https://api.thesubtitledb.org/get/501',
   };
-  await page.route(/\/v1\/subbot\/identify\b/, (r) => {
+  await page.route(/\/v1\/by-cues\b/, (r) => {
     asked.push(r.request().postDataJSON());
     return r.fulfill({
       headers: CORS,
       json: {
-        match: {
-          sub_id: 501,
-          imdb_id: 'tt1727587',
-          season: 0,
-          episode: 0,
-          lang: 'en',
-          shift_ms: 1500,
-          hits: 12,
-        },
-        files: [],
-        probes: 20,
-        runner_up: 0,
+        title: { imdb: 'tt1727587', name: 'Sintel', media_type: 'movie' },
+        subtitles: [
+          { language: 'en', format: 'srt', download_url: file.download_url, shift_ms: 1500 },
+        ],
       },
     });
   });
