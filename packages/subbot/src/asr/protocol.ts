@@ -83,8 +83,11 @@ export type SourceSpec = (
   | { kind: 'url'; url: string }
   | { kind: 'hls'; url: string }
   | { kind: 'dash'; url: string }
-  /** What a player gives its MediaSource, as `Piece`s that come over this port. */
-  | { kind: 'fed'; port: MessagePort }
+  /**
+   * What a player gives its MediaSource, as `Piece`s that come over this port. `live`: it is a
+   * broadcast, of which only what is still to be heard is kept.
+   */
+  | { kind: 'fed'; port: MessagePort; live?: boolean }
 ) & {
   /** Only some of it is wanted: a host that can only send all of a film is an error. */
   parts?: boolean;
