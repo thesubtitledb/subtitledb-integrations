@@ -114,14 +114,16 @@ function create(): AiApi {
   };
 
   /** What is written so far is the subtitle now, also where it could not go on. */
-  const finish = async (last: AiStatus = { phase: 'complete' }) => {
+  const finish = async (last: AiStatus = { phase: 'idle' }) => {
     const vid = writes;
     const language = tongue;
     const all = lines;
     stop();
     if (vid === null || !all.length) return;
+    // It stops whatever ran, so what came of it is said after.
+    const kept = globalThis.__tsdb?.keep(vid, all, language);
     const mine = run;
-    await globalThis.__tsdb?.keep(vid, all, language);
+    await kept;
     if (mine === run) set(last);
   };
 
@@ -330,6 +332,7 @@ function create(): AiApi {
     // An ad in the film's own element, or the film anew in another quality.
     const length = video.duration;
     const src = sourceNow(video);
+    const { title } = document;
     const turned = () => {
       if (mine !== run || sourceNow(video) === src) return;
       video.removeEventListener('loadstart', turned);
@@ -342,7 +345,8 @@ function create(): AiApi {
       const back = () => {
         if (!(Math.abs(video.duration - length) < 0.5)) return;
         job?.stop();
-        void write(req, video, had);
+        // Another episode may be as long.
+        void write(req, video, document.title === title ? had : []);
       };
       video.addEventListener('durationchange', back);
       job = { stop: () => video.removeEventListener('durationchange', back) };
@@ -410,7 +414,7 @@ function create(): AiApi {
           if (status.phase !== 'error') fail(null);
           return;
         }
-        if (lines.length) return void finish();
+        if (lines.length) return void finish({ phase: 'complete' });
         // It heard all of it: that should not look as if it never ran.
         stop();
         set({ phase: 'error', message: 'ai.none' });

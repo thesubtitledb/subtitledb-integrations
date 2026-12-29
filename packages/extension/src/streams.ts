@@ -5,18 +5,21 @@
 declare global {
   /** Kept by spot.ts, which is there before the page: what comes later is told of 250 files only. */
   var __tsdbStreams: { url: string; at: number }[] | undefined;
-  /** When a video was last given something else to play. */
-  var __tsdbTurned: number | undefined;
+  /** When the videos of the page were given something else to play. */
+  var __tsdbTurned: number[] | undefined;
 }
 
 export function watchStreams(): void {
   if (globalThis.__tsdbStreams) return;
   const seen: { url: string; at: number }[] = [];
+  const turned: number[] = [];
   globalThis.__tsdbStreams = seen;
+  globalThis.__tsdbTurned = turned;
   document.addEventListener(
     'loadstart',
     () => {
-      globalThis.__tsdbTurned = performance.now();
+      turned.push(performance.now());
+      if (turned.length > 50) turned.shift();
     },
     true,
   );
@@ -38,13 +41,16 @@ export function watchStreams(): void {
 const BEFORE = 10_000;
 
 /**
- * The last few, the oldest first: a film's main playlist comes before those it names. Those of
- * the film before this one come last, as an episode may be as long as the next.
+ * The last few, with what was read for the video that is on first: an episode may be as long as
+ * the one before it. Of one video the oldest comes first, as its main playlist does before those
+ * that names. An ad has a turn too, and mostly no playlist.
  */
 export const streams = (): string[] => {
-  const since = (globalThis.__tsdbTurned ?? 0) - BEFORE;
-  const all = globalThis.__tsdbStreams ?? [];
-  const now = all.filter((x) => x.at >= since).slice(-8);
-  const old = all.filter((x) => x.at < since).slice(-8);
-  return [...now, ...old].slice(0, 8).map((x) => x.url);
+  const turns = globalThis.__tsdbTurned ?? [];
+  const turn = (at: number) => turns.filter((t) => t - BEFORE <= at).length;
+  return (globalThis.__tsdbStreams ?? [])
+    .map(({ url, at }) => ({ url, at, turn: turn(at) }))
+    .sort((a, b) => b.turn - a.turn || a.at - b.at)
+    .slice(0, 8)
+    .map((x) => x.url);
 };

@@ -28,7 +28,7 @@ export class TsDemuxer {
   private streamType = 0;
   private pes: Pes | null = null;
   private tail: Uint8Array | null = null;
-  /** The start of a frame whose rest comes in the next packet, and its time. */
+  /** The start of a frame whose rest comes in the next packet, and the time it has or would have. */
   private cut: { data: Uint8Array; ts: number } | null = null;
 
   /** Feed one segment (or any run of packets). Returns the audio frames it completed. */
@@ -243,7 +243,8 @@ export class TsDemuxer {
       ts += step;
       p += frameLen;
     }
-    if (p < data.length) this.cut = { data: data.slice(p), ts };
+    // Also with nothing over: the next packet may come without a time.
+    this.cut = { data: data.slice(p), ts };
   }
 
   private mpegAudio(data: Uint8Array, pts: number, out: EncodedChunk[]): void {

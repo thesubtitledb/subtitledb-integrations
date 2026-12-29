@@ -637,6 +637,7 @@ export class Subbot {
     this.duration = 0;
     this.language = null;
     this.tongues = [];
+    this.clear.clear();
     this.sounds = { live: [], quality: [] };
     this.asked = 0;
     this.pending = null;
@@ -914,8 +915,8 @@ export class Subbot {
     };
     const sound =
       had?.sound ?? this.hear(worker, had?.read ?? audio.read(w.t0, w.t1, unwanted.signal));
-    // A part that the player never loads: the viewer is past it.
-    const never = () => Boolean(audio.has) && now() > w.t1;
+    // A part that the player never loads: the viewer has gone past it since.
+    const never = () => Boolean(audio.has) && was <= w.t1 && now() > w.t1;
     if (!(await still(sound, never))) {
       unwanted.abort();
       return this.cutNext(tier, worker);

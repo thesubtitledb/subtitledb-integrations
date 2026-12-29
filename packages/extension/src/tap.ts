@@ -11,7 +11,7 @@ import { INSIDE } from './film.js';
 const MOST = 32e6;
 const OPENING = 10e6;
 /** A start of more bytes than this has some of the film in it. */
-const SMALL = 64e3;
+const SMALL = 8e3;
 
 type Data = Extract<Piece, { data: ArrayBuffer }>;
 interface Film {
@@ -147,7 +147,7 @@ quiet(() => {
   wrap(URL, 'revokeObjectURL', (_, [url]) => {
     const o = made.get(String(url))?.deref();
     // A player lets go of the address as soon as it plays.
-    if (o && (!(o instanceof Blob) || /^(video|audio)\//.test(o.type)))
+    if (o && (!(o instanceof Blob) || /^($|video|audio)/.test(o.type)))
       made.set(String(url), new WeakRef(o));
     else made.delete(String(url));
   });

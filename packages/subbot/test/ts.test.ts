@@ -74,6 +74,27 @@ describe('mpeg-ts', () => {
     }
   });
 
+  it('goes on from the frames before where a packet has no time', () => {
+    const file = media('sintel.ts');
+    // Every second packet of the audio loses its time.
+    let n = 0;
+    const bare = cutUp(file, 1000);
+    for (let p = 0; p < bare.length; p += 188) {
+      const at =
+        bare
+          .subarray(p, p + 60)
+          .join()
+          .split('0,0,1,192')[0]
+          ?.split(',').length ?? 0;
+      if ((bare[p + 1] ?? 0) & 64 && bare[p + at + 2] === 192 && n++ % 2) bare[p + at + 6] = 0;
+    }
+    expect(n).toBeGreaterThan(10);
+    const d = new TsDemuxer();
+    const got = d.push(bare).concat(d.end());
+    for (let i = 1; i < got.length; i++)
+      expect((got[i]?.ts ?? 0) - (got[i - 1]?.ts ?? 0)).toBeCloseTo(1024 / 44100, 2);
+  });
+
   it('finds the ADTS audio stream and splits it into timed frames', () => {
     const d = new TsDemuxer();
     const chunks = d.push(media('sintel.ts')).concat(d.end());

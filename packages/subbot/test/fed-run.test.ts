@@ -6,6 +6,16 @@ import { dropWarm } from '../src/warm.js';
 import { pass, steppedClock } from './clock.js';
 import { fakeMedia, fakeSpawn } from './fake-workers.js';
 
+const CONFIG = {
+  when: 'always',
+  engine: 'subbot',
+  model: 'auto',
+  quality: 'fast',
+  task: 'transcribe',
+  device: 'auto',
+  language: 'en',
+} as const;
+
 /** A run over what a player was given: a read waits for as long as a part of it is not there. */
 describe('a run over what the player has', () => {
   steppedClock();
@@ -17,6 +27,47 @@ describe('a run over what the player has', () => {
     vi.unstubAllGlobals();
     dropWarm();
   });
+
+  it.each([
+    [8, 0],
+    [8, 100],
+    [2, 100],
+  ])(
+    'ends on %i cores with all of it there, begun at %i s',
+    async (cores, start) => {
+      vi.stubGlobal('navigator', { hardwareConcurrency: cores, deviceMemory: 8 });
+      const truth = Array.from({ length: 149 }, (_, i) => ({
+        t0: i * 2 + 0.5,
+        t1: i * 2 + 1.9,
+        text: `line ${i}`,
+      }));
+      const msPerSec = { 'tiny-q8_0': 50, 'base-q8_0': 400, parakeet: 400 };
+      const { spawn, log } = fakeSpawn({ truth, duration: 300, msPerSec, loaded: () => 300 });
+      const media = fakeMedia(start, 300);
+      const from = performance.now();
+      let lines = 0;
+      let over = false;
+      const draw = (cues: unknown[]) => {
+        lines = cues.length;
+      };
+      const config = { ...CONFIG, quality: 'balanced' } as const;
+      new Subbot({ media, config }, { workerUrl: 'x', wasmUrl: 'y', spawn, draw })
+        .run()
+        .then(() => {
+          over = true;
+        });
+      for (let i = 0; i < 800 && !over && log.reads.length < 1000; i++) {
+        Object.assign(media, {
+          currentTime: Math.min(300, start + (performance.now() - from) / 1000),
+        });
+        await pass(250);
+      }
+      expect(over).toBe(true);
+      expect(lines).toBe(truth.length);
+      expect(log.reads.length).toBeLessThan(100);
+    },
+    30_000,
+  );
 
   it.each<[string, number, (to: number) => Span[]]>([
     ['begins just before the viewer', 100, (to) => [[99.5, to]]],
@@ -60,19 +111,10 @@ describe('a run over what the player has', () => {
     };
     const media = fakeMedia(start, 300);
     let last = 0;
-    const config = {
-      when: 'always',
-      engine: 'subbot',
-      model: 'auto',
-      quality: 'fast',
-      task: 'transcribe',
-      device: 'auto',
-      language: 'en',
-    } as const;
     const draw = (cues: Array<{ start: number }>) => {
       last = cues.at(-1)?.start ?? 0;
     };
-    new Subbot({ media, config }, { workerUrl: 'x', wasmUrl: 'y', spawn: fed, draw })
+    new Subbot({ media, config: CONFIG }, { workerUrl: 'x', wasmUrl: 'y', spawn: fed, draw })
       .run()
       .catch(() => {});
     for (let i = 0; i < 200; i++) {
