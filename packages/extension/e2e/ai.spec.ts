@@ -375,8 +375,9 @@ test('how far it is, in the menu, and closing that takes the subtitle too', asyn
   await barButton(page, 'AI transcription');
   await expect.poll(() => barButtons(page), { timeout: 60_000 }).toContain('Details');
   await barButton(page, 'Details');
-  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/(AI|Small) model \| \d+%/);
-  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/First line after \| \d+\.\d s/);
+  // Its names and what stands beside them.
+  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/Small model.*\| \d+%/);
+  await expect.poll(() => said(page)).toMatch(/First line after.*\| \d+\.\d s/);
   // It stays while the mouse rests on it, which the menu by itself does not.
   await page.waitForTimeout(4000);
   expect(await said(page)).toContain('First line after');
