@@ -237,6 +237,8 @@ export class Subbot {
   private language: string | null = null;
   /** The middle of each window that gave lines, and the language it was heard in. */
   private tongues: Array<[number, string]> = [];
+  /** What a window was clearly in, while none is known. */
+  private readonly clear = new Set<string>();
   /** What the windows of a tier sound like, and how many times more than what they are in. */
   private sounds: Record<Tier, Array<{ span: Span; lang: string; odds: number; few: boolean }>> = {
     live: [],
@@ -1049,7 +1051,7 @@ export class Subbot {
       let r = await worker.transcribe(heard.pcm, heard.at, t1, opts, job.drop.signal);
       if (told === 'auto' && !this.stopped) {
         const en = { ...opts, language: 'en' };
-        r = await orEnglish(r, () =>
+        r = await orEnglish(r, this.clear, () =>
           worker.transcribe(heard.pcm, heard.at, t1, en, job.drop.signal),
         );
       }

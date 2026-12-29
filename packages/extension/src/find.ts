@@ -58,6 +58,7 @@ export async function findBySound(
   const client = createClient({ client: CLIENT });
   const cues: Cue[] = [];
   const tongues = new Map<string, number>();
+  const clear = new Set<string>();
   const wrong = new Set<string>();
   let lang = spoken;
   let questions = 0;
@@ -128,7 +129,9 @@ export async function findBySound(
       const { pcm, at: from } = w.heard;
       const write = (o: typeof how) => asr.transcribe(pcm, from, w.t1, o);
       const first = await write(how);
-      const r = lang ? first : await orEnglish(first, () => write({ ...how, language: 'en' }));
+      const r = lang
+        ? first
+        : await orEnglish(first, clear, () => write({ ...how, language: 'en' }));
       signal.throwIfAborted();
       const lines = linesFrom(r, w.heard, w.t1, 'live').cues;
       cues.push(...lines);

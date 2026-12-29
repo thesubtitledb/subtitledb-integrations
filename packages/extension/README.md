@@ -62,11 +62,13 @@ itself, `tap.js` keeps the sound the player hands its MediaSource (32 MB of a fi
 the page's memory), and SubBot's worker reads that. There it hears as far ahead as the player has
 loaded, and more as it plays, so a film is named once its first lines are loaded, and not at all
 when it was started far into it. A page that was open before the extension was installed has to be
-loaded again. A protected video cannot be heard.
+loaded again. A protected video cannot be heard. The playlists are noted from the moment the page
+opens, as a browser lists only its first 250 files, and those read for the film that is on are
+tried first.
 
 While it runs, the popup lists the steps: the model and its download, how far it has listened,
-the words so far with the last line, and the lookups. On the video there is a small line at the
-top, with more and Stop when the pointer moves. Closing the bar stops what runs.
+the words so far with the lines it heard and when, and the lookups. On the video there is a small
+line at the top with the last words, with more and Stop when the pointer moves. Closing the bar stops what runs.
 
 "Auto sync" puts the subtitle on screen in time with the sound, with the engine of the CDN
 loader: [auto sync](../autosync/README.md) hears where somebody speaks in a few short
@@ -76,7 +78,11 @@ as it is.
 
 "AI transcription" runs SubBot, the same code as the site and the CDN loader, inside the
 extension, and writes what is said: it does not look for a file, as the other button does that.
-Stopped or done, its lines stay on the video as a subtitle like any other. The model and the
+The lines are drawn by the extension, not by the
+player, which may turn off a text track it does not know. After an ad in the same player, or when
+the film comes again in another quality, it goes on, and what was written before stays. Stopped,
+done or failed, its lines stay on the video as a subtitle like any other. When nobody speaks in
+the whole film it says so. The model and the
 spoken language are in Settings.
 
 ## Install
@@ -95,8 +101,9 @@ From a release (`extension-v*` on the releases page):
 
 ## How it works
 
-`tap.js` and `spot.js` are on every page. The first runs in the page's own world and does nothing
-but keep the sound a player loads. The second waits until there is a film, and then has
+`tap.js` and `spot.js` are on every page. The first runs in the page's own world: it keeps the
+sound a player loads, and tells of a video inside a component, whose events do not leave it. The
+second notes the playlists the page fetches, waits until there is a film, and then has
 `background.js` inject `content.js` and `ai.js` into that frame. The popup injects them into
 every frame of the tab, and calls them through `scripting.executeScript`. Nothing is sent
 anywhere before the viewer asks for something, and no website is named in the code.
