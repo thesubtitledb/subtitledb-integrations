@@ -210,6 +210,9 @@ function stripAssOverrides(s: string): string {
     .replace(/\\h/g, ' ');
 }
 
+/** Far above the ten or so any file has. */
+const MAX_COLUMNS = 64;
+
 const ASS_TIME = /^(\d{1,3}):(\d{1,2}):(\d{1,2})[.,](\d{1,3})$/;
 
 /**
@@ -221,7 +224,7 @@ const ASS_TIME = /^(\d{1,3}):(\d{1,2}):(\d{1,2})[.,](\d{1,3})$/;
  */
 export function assToVtt(input: string): string {
   const lines = normaliseNewlines(input).split('\n');
-  let fields: string[] | null = null;
+  let fields: { count: number; start: number; end: number; text: number } | null = null;
   let inEvents = false;
   const cues: { start: string; end: string; text: string }[] = [];
 
@@ -235,31 +238,34 @@ export function assToVtt(input: string): string {
     if (!inEvents) continue;
 
     if (/^Format\s*:/i.test(line)) {
-      fields = line
+      const names = line
         .slice(line.indexOf(':') + 1)
         .split(',')
         .map((f) => f.trim().toLowerCase());
+      // Looked up here and not at every event, of which a file has thousands.
+      const [start, end, text] = ['start', 'end', 'text'].map((f) => names.indexOf(f)) as [
+        number,
+        number,
+        number,
+      ];
+      const usable = names.length <= MAX_COLUMNS && start >= 0 && end >= 0 && text >= 0;
+      fields = usable ? { count: names.length, start, end, text } : null;
       continue;
     }
     if (!/^Dialogue\s*:/i.test(line) || !fields) continue;
 
-    const iStart = fields.indexOf('start');
-    const iEnd = fields.indexOf('end');
-    const iText = fields.indexOf('text');
-    if (iStart < 0 || iEnd < 0 || iText < 0) continue;
-
     // Text is last by definition and may itself contain commas, so split only as far
     // as the field count and keep the remainder whole.
     const values = line.slice(line.indexOf(':') + 1).split(',');
-    const head = values.slice(0, fields.length - 1).map((v) => v.trim());
-    const tail = values.slice(fields.length - 1).join(',');
+    const head = values.slice(0, fields.count - 1).map((v) => v.trim());
+    const tail = values.slice(fields.count - 1).join(',');
     const row = [...head, tail];
 
-    const a = ASS_TIME.exec((row[iStart] ?? '').trim());
-    const b = ASS_TIME.exec((row[iEnd] ?? '').trim());
+    const a = ASS_TIME.exec((row[fields.start] ?? '').trim());
+    const b = ASS_TIME.exec((row[fields.end] ?? '').trim());
     if (!a || !b) continue;
 
-    const text = stripAssOverrides(row[iText] ?? '').trim();
+    const text = stripAssOverrides(row[fields.text] ?? '').trim();
     if (!text) continue;
 
     cues.push({

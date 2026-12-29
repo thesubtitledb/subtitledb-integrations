@@ -147,6 +147,14 @@ describe('ass to vtt', () => {
     expect(assToVtt(ASS)).not.toContain('not dialogue');
   });
 
+  it('refuses more columns than any file has, as each event would be compared with all of them', () => {
+    const wide = [...Array(62).fill('x'), 'Start', 'End', 'Text'];
+    const event = [...Array(62).fill('0'), '0:00:01.00', '0:00:02.00', 'Hi'];
+    const file = (n: number) => `[Events]\nFormat: ${wide.slice(n)}\nDialogue: ${event.slice(n)}\n`;
+    expect(() => assToVtt(file(0))).toThrow(ConvertError);
+    expect(assToVtt(file(1))).toContain('Hi');
+  });
+
   it('throws on a file with no dialogue', () => {
     expect(() => assToVtt('[Script Info]\nTitle: empty\n')).toThrow(ConvertError);
   });
