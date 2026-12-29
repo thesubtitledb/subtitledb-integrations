@@ -9,7 +9,6 @@ const LEAST = 320;
 export function isFilm(v: HTMLVideoElement): boolean {
   return (
     v.duration >= FILM &&
-    Number.isFinite(v.duration) &&
     v.getBoundingClientRect().width >= Math.max(LEAST, Math.min(400, innerWidth * 0.4))
   );
 }
