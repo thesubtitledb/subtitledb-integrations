@@ -247,7 +247,7 @@ namespace SubtitleDb.Core
         {
             if (!IsOurs(url))
             {
-                throw new SubtitleDbException("refusing to download from " + url);
+                throw HostRefused(url);
             }
 
             byte[] bytes;
@@ -284,6 +284,12 @@ namespace SubtitleDb.Core
             return bytes;
         }
 
+        private SubtitleDbException HostRefused(string url)
+        {
+            var host = Uri.TryCreate(url, UriKind.Absolute, out var target) ? target.Scheme + "://" + target.Authority : url;
+            return new SubtitleDbException("the API address is " + ApiBase + ", so downloads from " + host + " are refused");
+        }
+
         private async Task<byte[]> FetchAsync(Uri next, CancellationToken cancellationToken)
         {
             var http = _downloads ?? NoRedirects.Value;
@@ -306,7 +312,7 @@ namespace SubtitleDb.Core
                             next = new Uri(next, location.OriginalString);
                             if (!IsOurs(next.AbsoluteUri))
                             {
-                                throw new SubtitleDbException("download redirected off our hosts");
+                                throw HostRefused(next.AbsoluteUri);
                             }
 
                             continue;

@@ -33,6 +33,7 @@ from subtitledb import (
     TIER_IMDB,
     Client,
     Hint,
+    HostRefused,
     Options,
     SubtitleDbError,
     candidate_label,
@@ -150,8 +151,11 @@ def throttle(err):
     Bazarr's pool counts a TooManyRequests or a ServiceUnavailable, and after five in
     two minutes stops asking for an hour or for twenty minutes, so a library scan
     does not keep asking an API that is limiting it or down. The client has already
-    retried by then. Anything else is about one title or one subtitle.
+    retried by then. Anything else is about one title or one subtitle, and a mirror whose
+    files are on another host is a setting to change, which the log says.
     """
+    if isinstance(err, HostRefused):
+        return None
     if err.status == 429:
         return TooManyRequests(str(err))
     if err.status is None or err.status >= 500:

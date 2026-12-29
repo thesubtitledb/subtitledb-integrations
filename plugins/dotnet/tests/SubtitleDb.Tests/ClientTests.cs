@@ -294,7 +294,7 @@ namespace SubtitleDb.Tests
             var err = await Assert.ThrowsAsync<SubtitleDbException>(
                 () => Client(handler).DownloadAsync("https://api.example.test/get/1", CancellationToken.None));
 
-            Assert.Contains("off our hosts", err.Message, StringComparison.Ordinal);
+            Assert.Contains("so downloads from https://evil.com are refused", err.Message, StringComparison.Ordinal);
             Assert.Equal(new[] { "https://api.example.test/get/1?client=subtitledb-plugin" }, handler.Calls);
         }
 

@@ -182,7 +182,7 @@ def test_a_download_from_somewhere_else_is_refused():
     # download_url comes back inside a JSON body. A body is not a reason to fetch
     # whatever host it names.
     c = client_with([])
-    with pytest.raises(SubtitleDbError, match="refusing"):
+    with pytest.raises(SubtitleDbError, match="from https://example.invalid are refused"):
         c.download("https://example.invalid/evil.srt")
 
 
@@ -312,9 +312,9 @@ def test_a_redirect_off_our_hosts_is_refused_before_it_is_followed(serve):
                      "/get/1?client=python": (302, {"Location": evil}, b""),
                      "/v1/by-imdb/1?client=python": (302, {"Location": evil}, b"")})
     c = local_client(ours)
-    with pytest.raises(SubtitleDbError, match="redirected off our hosts"):
+    with pytest.raises(SubtitleDbError, match="from http://localhost:%d are refused" % elsewhere):
         c.download("http://127.0.0.1:%d/get/1" % ours)
-    with pytest.raises(SubtitleDbError, match="redirected off our hosts"):
+    with pytest.raises(SubtitleDbError, match="from http://localhost:%d are refused" % elsewhere):
         c.by_imdb("tt1")
     assert asked_elsewhere == []
     # The control: urllib left to itself does go there, so the test can see a request.
@@ -338,6 +338,24 @@ def test_a_download_the_host_refuses_is_a_subtitledb_error(serve):
     with pytest.raises(SubtitleDbError, match="HTTP 410") as caught:
         local_client(port).download("http://127.0.0.1:%d/get/3" % port)
     assert caught.value.status == 410
+
+
+def test_a_body_that_breaks_off_is_a_subtitledb_error():
+    # 900 of the 1750 bytes it says it has, then the connection closes.
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def answer():
+            for _ in range(2):
+                conn, _addr = server.accept()
+                with conn:
+                    conn.recv(65536)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1750\r\n\r\n" + b"a" * 900)
+
+        threading.Thread(target=answer, daemon=True).start()
+        port = server.getsockname()[1]
+        with pytest.raises(SubtitleDbError, match=r"900 bytes read, 850 more expected"):
+            local_client(port).download("http://127.0.0.1:%d/get/1" % port)
+        with pytest.raises(SubtitleDbError, match="cannot reach"):
+            local_client(port).by_imdb("tt1")
 
 
 def test_a_download_from_a_dead_host_is_a_subtitledb_error():

@@ -460,7 +460,8 @@ test("a download is named so VLC picks it up on its own next time", function()
 end)
 
 test("a language that is no code, and an odd id, never shape the path", function()
-  for _, language in ipairs({ "../../x", "en/../x", "english", "e", "e1", "en\n", "" }) do
+  for _, language in ipairs({ "../../x", "en/../x", "english", "e", "e1", "en\n", "",
+                               "x\\..\\..\\folder\\evil.bat\0", "en\0", "..", "c:", "e:n" }) do
     local candidate = { id = 7, row = { format = "srt", language = language } }
     equal(S.target_path("file:///media/Film.mkv", candidate, true, "/tmp"),
           "/media/Film.und.srt", language)
@@ -469,6 +470,10 @@ test("a language that is no code, and an odd id, never shape the path", function
   equal(S.target_path("file:///media/Film.mkv", candidate, true, "/tmp"), "/media/Film.fil.srt")
   candidate.id = "../a/_kOV-7"
   equal(S.target_path(nil, candidate, true, "/cfg"), "/cfg/subtitledb-a_kOV-7.srt")
+  candidate.id = "x\\..\\..\\c:evil.bat\0"
+  equal(S.target_path(nil, candidate, true, "/cfg"), "/cfg/subtitledb-xcevilbat.srt")
+  candidate.row.format = "bat\0"
+  equal(S.target_path("file:///C:/m/Film.mkv", candidate, true, "/cfg"), "C:\\m\\Film.fil.srt")
 end)
 
 test("a message is never drawn as HTML", function()
@@ -824,7 +829,7 @@ window_test("an address off the API's hosts is not asked at all", function()
   local before = #state.asked
   download_selected()
   equal(#state.asked, before, "the address was fetched")
-  equal(state.message(), "Not a SubtitleDB address: https://evil.example/5.srt")
+  equal(state.message(), "The API address is https://api.thesubtitledb.org, so downloads from evil.example are refused")
 end)
 
 window_test("the window opens on the languages in the settings", function()

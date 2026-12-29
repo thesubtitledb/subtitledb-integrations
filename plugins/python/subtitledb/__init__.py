@@ -12,7 +12,7 @@ a Bazarr install without touching either one's dependency tree.
         print(candidate_label(c), c.subtitle["download_url"])
 """
 
-from .client import DEFAULT_API_BASE, VERSION, Client, SubtitleDbError
+from .client import DEFAULT_API_BASE, VERSION, Client, HostRefused, SubtitleDbError
 from .find import (
     PER_LANGUAGE,
     TIER_IMDB,
@@ -49,6 +49,7 @@ __all__ = [
     "Candidate",
     "Client",
     "Hint",
+    "HostRefused",
     "Options",
     "Ranked",
     "Result",

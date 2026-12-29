@@ -52,6 +52,19 @@ class SubtitleDbError(Exception):
         return self.status in (400, 404)
 
 
+class HostRefused(SubtitleDbError):
+    """A download on a host that is not the API's. The API itself is up."""
+
+    def __init__(self, url: str, api_base: str) -> None:
+        try:
+            to = urllib.parse.urlsplit(url)
+            host = "%s://%s" % (to.scheme, to.netloc.rpartition("@")[2]) if to.netloc else url
+        except ValueError:
+            host = url
+        super().__init__(
+            "the API address is %s, so downloads from %s are refused" % (api_base, host))
+
+
 #: A connection that failed, timed out or broke off mid-body, and a body that does not
 #: decompress. OSError covers URLError, timeouts and resets; HTTPError is caught first.
 _BROKEN = (OSError, http.client.HTTPException, EOFError, zlib.error)
@@ -70,7 +83,7 @@ class _OurHostsOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not _ours(newurl, self.api_base):
             fp.close()
-            raise SubtitleDbError("redirected off our hosts")
+            raise HostRefused(newurl, self.api_base)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -215,7 +228,7 @@ class Client:
         Every failure is a SubtitleDbError, the one exception callers catch.
         """
         if not _ours(url, self.api_base):
-            raise SubtitleDbError("refusing to download from %s" % url)
+            raise HostRefused(url, self.api_base)
         self._go_on()
         try:
             with self._open(self.with_client(url), "*/*") as res:
@@ -244,6 +257,10 @@ class Client:
 def _read(res) -> bytes:
     """The body, up to MAX_BODY."""
     raw = res.read(MAX_BODY + 1)
+    # read(n) gives a body that broke off as if it were whole.
+    missing = getattr(res, "length", None) or 0
+    if len(raw) <= MAX_BODY and missing > 0:
+        raise http.client.IncompleteRead(raw, missing)
     if len(raw) <= MAX_BODY and res.headers.get("Content-Encoding") == "gzip":
         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as packed:
             raw = packed.read(MAX_BODY + 1)

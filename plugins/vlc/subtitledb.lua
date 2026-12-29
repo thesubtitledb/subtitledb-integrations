@@ -1206,7 +1206,8 @@ function download_selected()
   local url = S.get(candidate.row, "download_url")
   if not url then message("That subtitle has no file") return end
   if not S.ours(url) then
-    message("Not a SubtitleDB address: " .. url)
+    message("The API address is " .. S.API_BASE .. ", so downloads from "
+            .. (S.host(url) or url) .. " are refused")
     return
   end
 
