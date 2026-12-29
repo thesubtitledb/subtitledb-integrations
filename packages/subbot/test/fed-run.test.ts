@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WorkerLike } from '../src/index.js';
+import type { Span } from '../src/schedule.js';
+import { Subbot } from '../src/subbot.js';
+import { dropWarm } from '../src/warm.js';
+import { pass, steppedClock } from './clock.js';
+import { fakeMedia, fakeSpawn } from './fake-workers.js';
+
+/** A run over what a player was given: a read waits for as long as a part of it is not there. */
+describe('a run over what the player has', () => {
+  steppedClock();
+  beforeEach(() => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
+    vi.stubGlobal('WebAssembly', { promising: () => {} });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    dropWarm();
+  });
+
+  it.each<[string, number, (to: number) => Span[]]>([
+    ['begins just before the viewer', 100, (to) => [[99.5, to]]],
+    ['begins well before the viewer', 100, (to) => [[90, to]]],
+    ['begins later than the film', 0, (to) => [[1.4, to]]],
+    [
+      'has a hole',
+      0,
+      (to) =>
+        to > 42
+          ? [
+              [0, 40],
+              [42, to],
+            ]
+          : [[0, Math.min(to, 40)]],
+    ],
+  ])('writes on where it %s', async (_, start, spansTo) => {
+    const truth = [];
+    for (let t = 0.5; t < 298; t += 2) truth.push({ t0: t, t1: t + 1.4, text: `line at ${t}` });
+    const { spawn } = fakeSpawn({ truth, duration: 300 });
+    const from = performance.now();
+    const at = () => Math.min(300, start + (performance.now() - from) / 1000);
+    const fed = (): WorkerLike => {
+      const w = spawn();
+      const post = w.postMessage.bind(w);
+      let audio = false;
+      w.postMessage = (m, transfer) => {
+        const d = m as { type: string; role?: string; t0: number; t1: number };
+        if (d.type === 'init') audio = d.role === 'audio';
+        if (!audio || d.type !== 'read') return post(m, transfer);
+        const tell = () => {
+          const spans = spansTo(Math.min(300, at() + 30));
+          w.onmessage?.({ data: { type: 'has', spans } } as MessageEvent);
+          const there = spans.some(([a, b]) => a <= d.t0 + 0.75 && b >= Math.min(d.t1, 299));
+          if (there) post(m, transfer);
+          else setTimeout(tell, 200);
+        };
+        setTimeout(tell, 0);
+      };
+      return w;
+    };
+    const media = fakeMedia(start, 300);
+    let last = 0;
+    const config = {
+      when: 'always',
+      engine: 'subbot',
+      model: 'auto',
+      quality: 'fast',
+      task: 'transcribe',
+      device: 'auto',
+      language: 'en',
+    } as const;
+    const draw = (cues: Array<{ start: number }>) => {
+      last = cues.at(-1)?.start ?? 0;
+    };
+    new Subbot({ media, config }, { workerUrl: 'x', wasmUrl: 'y', spawn: fed, draw })
+      .run()
+      .catch(() => {});
+    for (let i = 0; i < 200; i++) {
+      Object.assign(media, { currentTime: at() });
+      await pass(500);
+    }
+    expect(last).toBeGreaterThan(at() - 4);
+  });
+});

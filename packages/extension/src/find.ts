@@ -14,6 +14,7 @@ import {
   LIVE,
   linesFrom,
   optionsFor,
+  orEnglish,
   RATE,
   toAsk,
   wordCount,
@@ -124,7 +125,10 @@ export async function findBySound(
         asr.hear(w.heard.pcm, w.heard.at, how.audioCtx);
         await (!lang || lang === 'en' ? asr.early : asr.ready);
       }
-      const r = await asr.transcribe(w.heard.pcm, w.heard.at, w.t1, how);
+      const { pcm, at: from } = w.heard;
+      const write = (o: typeof how) => asr.transcribe(pcm, from, w.t1, o);
+      const first = await write(how);
+      const r = lang ? first : await orEnglish(first, () => write({ ...how, language: 'en' }));
       signal.throwIfAborted();
       const lines = linesFrom(r, w.heard, w.t1, 'live').cues;
       cues.push(...lines);

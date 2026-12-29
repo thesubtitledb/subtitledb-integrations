@@ -86,7 +86,7 @@ export function manifest(target) {
     },
   };
   if (target === 'chrome') {
-    m.minimum_chrome_version = '116';
+    m.minimum_chrome_version = '122';
     // Sets the User-Agent on the extension's own requests to the API; see src/api.ts.
     m.permissions.push('declarativeNetRequestWithHostAccess');
     // On a page that asks this of what it embeds, the frame starts no worker without it.
@@ -108,7 +108,7 @@ async function bundle(target, out) {
   const common = {
     bundle: true,
     platform: 'browser',
-    target: target === 'chrome' ? 'chrome116' : 'firefox142',
+    target: target === 'chrome' ? 'chrome122' : 'firefox142',
     minify: true,
     legalComments: 'none',
     charset: 'utf8',

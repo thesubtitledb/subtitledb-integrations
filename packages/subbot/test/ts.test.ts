@@ -2,7 +2,78 @@ import { describe, expect, it } from 'vitest';
 import { TsDemuxer } from '../src/audio/ts.js';
 import { media } from './fixtures.js';
 
+/** Its audio again, in packets of so many bytes wherever a frame begins or ends. */
+function cutUp(file: Uint8Array, size: number): Uint8Array {
+  const d = new TsDemuxer();
+  const frames = d.push(file).concat(d.end());
+  const starts: Array<[at: number, ts: number]> = [];
+  const all: number[] = [];
+  for (const { data, ts } of frames) {
+    const n = data.length + 7;
+    starts.push([all.length, ts]);
+    all.push(0xff, 0xf1, 0x50, 0x80 | (n >> 11), (n >> 3) & 255, ((n & 7) << 5) | 31, 0xfc);
+    all.push(...data);
+  }
+  const packets: number[] = [];
+  let audio = 0;
+  for (let p = 0; p + 188 <= file.length; p += 188) {
+    const pid = (((file[p + 1] ?? 0) & 31) << 8) | (file[p + 2] ?? 0);
+    // The two tables, which name the audio's number.
+    if (packets.length < 376 && (pid === 0 || pid === 0x1000))
+      packets.push(...file.subarray(p, p + 188));
+    if (
+      (file[p + 1] ?? 0) & 64 &&
+      file
+        .subarray(p, p + 60)
+        .join()
+        .includes('0,0,1,192')
+    )
+      audio ||= pid;
+  }
+  for (let at = 0; at < all.length; at += size) {
+    // The time of the first frame that begins in it. None does in some.
+    const first = starts.find(([a]) => a >= at && a < at + size);
+    const t = Math.round((first?.[1] ?? 0) * 90000);
+    const time = [
+      0x21 | ((t / 2 ** 29) & 14),
+      (t >> 22) & 255,
+      1 | ((t >> 14) & 254),
+      (t >> 7) & 255,
+    ];
+    const pts = first ? [0x80, 5, ...time, 1 | ((t << 1) & 254)] : [0, 0];
+    const head = [0, 0, 1, 192, 0, 0, 0x80, ...pts];
+    const pes = [...head, ...all.slice(at, at + size)];
+    for (let i = 0; i < pes.length; i += 184) {
+      const part = pes.slice(i, i + 184);
+      const room = 184 - part.length;
+      const pad = room ? [room - 1, ...(room > 1 ? [0, ...Array(room - 2).fill(255)] : [])] : [];
+      packets.push(
+        0x47,
+        (i ? 0 : 64) | (audio >> 8),
+        audio & 255,
+        room ? 0x30 : 0x10,
+        ...pad,
+        ...part,
+      );
+    }
+  }
+  return Uint8Array.from(packets);
+}
+
 describe('mpeg-ts', () => {
+  it('puts a frame together that begins in one packet and ends in the next', () => {
+    const file = media('sintel.ts');
+    const whole = new TsDemuxer();
+    const want = whole.push(file).concat(whole.end());
+    for (const size of [150, 352, 1000]) {
+      const d = new TsDemuxer();
+      const got = d.push(cutUp(file, size)).concat(d.end());
+      expect(got.length).toBe(want.length);
+      expect(got.every((c, i) => Math.abs(c.ts - (want[i]?.ts ?? 0)) < 0.002)).toBe(true);
+      expect(got.map((c) => c.data.length)).toEqual(want.map((c) => c.data.length));
+    }
+  });
+
   it('finds the ADTS audio stream and splits it into timed frames', () => {
     const d = new TsDemuxer();
     const chunks = d.push(media('sintel.ts')).concat(d.end());

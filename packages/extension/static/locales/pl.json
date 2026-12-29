@@ -151,5 +151,6 @@
   "sync.unsure": "Nie udało się zsynchronizować",
   "bar.close": "Zamknij dla tego wideo",
   "ai.err": "Nie udało się. Spróbuj ponownie.",
+  "ai.none": "Nie znaleziono mowy",
   "ai.err.sound": "Nie można odczytać dźwięku"
 }

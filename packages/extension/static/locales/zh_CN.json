@@ -151,5 +151,6 @@
   "sync.unsure": "无法同步",
   "bar.close": "对此视频关闭",
   "ai.err": "未成功，请重试。",
+  "ai.none": "没有人声",
   "ai.err.sound": "无法读取声音"
 }

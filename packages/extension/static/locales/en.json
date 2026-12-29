@@ -151,5 +151,6 @@
   "sync.unsure": "Could not sync",
   "bar.close": "Close for this video",
   "ai.err": "Did not work. Try again.",
+  "ai.none": "No speech found",
   "ai.err.sound": "Cannot read the sound"
 }

@@ -1,6 +1,6 @@
 # SubtitleDB browser extension
 
-Subtitles from TheSubtitleDB on any video in Chrome 116+ and Firefox 142+, and AI
+Subtitles from TheSubtitleDB on any video in Chrome 122+ and Firefox 142+, and AI
 subtitles made on the device by SubBot when there are none.
 
 Open it on a page with a video. It finds the video, including one in an iframe or a

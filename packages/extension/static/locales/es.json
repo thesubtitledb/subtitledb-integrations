@@ -151,5 +151,6 @@
   "sync.unsure": "No se pudo sincronizar",
   "bar.close": "Cerrar en este vídeo",
   "ai.err": "No funcionó. Inténtalo de nuevo.",
+  "ai.none": "No se oye hablar a nadie",
   "ai.err.sound": "No se puede leer el sonido"
 }

@@ -151,5 +151,6 @@
   "sync.unsure": "Sinhronizacija nije uspela",
   "bar.close": "Zatvori za ovaj video",
   "ai.err": "Nije uspelo. Pokušajte ponovo.",
+  "ai.none": "Nema govora",
   "ai.err.sound": "Zvuk se ne može pročitati"
 }

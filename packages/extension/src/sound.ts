@@ -36,7 +36,9 @@ export function next(
 ): { at: number; size: number } | 'wait' | null {
   const on = spans.find(([a, b]) => a <= at + NEAR && b > at);
   const left = on ? on[1] - at : 0;
-  if (on && (left >= size || on[1] >= duration - NEAR)) return { at: Math.max(at, on[0]), size };
+  // The sound may end a little before the video, and a read past it is not answered.
+  if (on && (left >= size || on[1] >= duration - NEAR))
+    return { at: Math.max(at, on[0]), size: Math.min(size, left) };
   const grows = ([a, b]: readonly [number, number]) => playhead >= a - NEAR && playhead <= b + NEAR;
   const here = on ?? spans.find(([, b]) => Math.abs(b - at) <= NEAR);
   if (!spans.length || (here && grows(here))) return 'wait';

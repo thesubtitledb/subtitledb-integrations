@@ -151,5 +151,6 @@
   "sync.unsure": "Sincronizare nereușită",
   "bar.close": "Închide pentru acest videoclip",
   "ai.err": "Nu a mers. Încearcă din nou.",
+  "ai.none": "Nu s-a găsit vorbire",
   "ai.err.sound": "Sunetul nu poate fi citit"
 }

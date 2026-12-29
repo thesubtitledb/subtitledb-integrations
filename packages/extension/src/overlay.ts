@@ -305,11 +305,11 @@ export class Overlay {
   private offsetMs: number;
   private hidden: boolean;
   private removeHi: boolean;
-  private language: string;
+  language: string;
 
   constructor(
     readonly video: HTMLVideoElement,
-    private cues: Cue[],
+    public cues: Cue[],
     o: OverlayOptions,
   ) {
     this.style = o.style;
@@ -603,7 +603,7 @@ export class Overlay {
     const news =
       s.phase === 'identified'
         ? s.title?.name
-        : s.phase === 'synced'
+        : s.phase === 'synced' || s.phase === 'error'
           ? t(s.message)
           : s.phase === 'complete' && t('ai.done');
     write(this.news, (performance.now() < this.newsUntil && news) || '');

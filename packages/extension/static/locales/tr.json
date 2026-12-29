@@ -151,5 +151,6 @@
   "sync.unsure": "Senkronlanamadı",
   "bar.close": "Bu video için kapat",
   "ai.err": "Olmadı. Yeniden deneyin.",
+  "ai.none": "Konuşma bulunamadı",
   "ai.err.sound": "Ses okunamıyor"
 }

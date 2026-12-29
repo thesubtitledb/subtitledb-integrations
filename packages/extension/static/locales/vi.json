@@ -151,5 +151,6 @@
   "sync.unsure": "Không đồng bộ được",
   "bar.close": "Đóng cho video này",
   "ai.err": "Không thành công. Hãy thử lại.",
+  "ai.none": "Không có lời nói",
   "ai.err.sound": "Không đọc được âm thanh"
 }

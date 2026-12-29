@@ -105,6 +105,16 @@ describe('FedSource', () => {
     expect(has).toHaveBeenCalledTimes(2);
   });
 
+  it('goes on in another kind of file', async () => {
+    const s = new FedSource();
+    const add = (data: Uint8Array, offset: number, fresh: boolean) =>
+      s.add({ buffer: 0, data: data.slice().buffer as ArrayBuffer, offset, fresh });
+    await add(media('hls-opus/init.mp4'), 0, true);
+    await add(media('hls-opus/seg000.m4s'), 0, false);
+    await add(media('sintel-opus.webm'), 1000, true);
+    expect((await s.chunks(1002, 1010)).length).toBeGreaterThan(100);
+  });
+
   it('finds the sound beside a picture', async () => {
     const parts = ['init.mp4', 'seg000.m4s', 'seg001.m4s'].map((p) => media(`hls-fmp4/${p}`));
     const s = await fed(cut(concat(parts), 9000).map((u) => piece(u)));

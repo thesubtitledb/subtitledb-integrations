@@ -169,6 +169,16 @@ export const trust = (lang: string, odds: number): number =>
  * Measured on 50 talks and films in 25 languages: where it was right it was 13 times or more,
  * and where it was wrong up to 10.
  */
-export const FOREIGN = 10;
+const FOREIGN = 10;
+
+/** `r`, or the same window written in English: what it is taken for from a few words is often wrong. */
+export async function orEnglish<T extends { lang: string; likely?: [string, number] }>(
+  r: T,
+  again: () => Promise<T>,
+): Promise<T> {
+  if (r.lang === 'en') return r;
+  const as = await again();
+  return !as.likely || trust(...as.likely) < FOREIGN ? as : r;
+}
 
 export const together = (odds: number[]): number => odds.reduce((n, x) => n * x, 1);

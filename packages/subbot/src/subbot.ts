@@ -69,13 +69,13 @@ import { running, takeWarm, warmUp } from './warm.js';
 import {
   cutWindow,
   divides,
-  FOREIGN,
   halves,
   lengthOf,
   linesFrom,
   OTHER,
   oddsOf,
   optionsFor,
+  orEnglish,
   type Stretch,
   speechIn,
   together,
@@ -844,6 +844,9 @@ export class Subbot {
       // one got lost in further on.
       tier === 'live' && this.hasLead() ? [...this.left, ...after] : [],
     );
+    // What a player was given may begin just before the viewer, and is all there is to read.
+    const from = this.audio?.has?.find(([a, b]) => a <= t && b > t)?.[0];
+    if (w && from !== undefined && w.t0 < from && t < w.t1) w.t0 = from;
     return w && { ...w, afford };
   }
 
@@ -909,7 +912,12 @@ export class Subbot {
     };
     const sound =
       had?.sound ?? this.hear(worker, had?.read ?? audio.read(w.t0, w.t1, unwanted.signal));
-    if (!(await still(sound))) return this.cutNext(tier, worker);
+    // A part that the player never loads: the viewer is past it.
+    const never = () => Boolean(audio.has) && now() > w.t1;
+    if (!(await still(sound, never))) {
+      unwanted.abort();
+      return this.cutNext(tier, worker);
+    }
     const { t0, pcm: got, duration, spans: said } = await sound;
     // The lengths in a playlist can add up to less than there is.
     if (this.duration) this.duration = Math.max(this.duration, duration);
@@ -1039,11 +1047,11 @@ export class Subbot {
       // Beside another one it takes longer than it would alone.
       const two = this.turns && tier === 'live' && this.pool.some((w) => w.up);
       let r = await worker.transcribe(heard.pcm, heard.at, t1, opts, job.drop.signal);
-      if (told === 'auto' && r.lang !== 'en' && !this.stopped) {
-        // What it takes a few words for is often wrong. Asked for English it tells how sure it is.
+      if (told === 'auto' && !this.stopped) {
         const en = { ...opts, language: 'en' };
-        const as = await worker.transcribe(heard.pcm, heard.at, t1, en, job.drop.signal);
-        if (as.likely && trust(...as.likely) < FOREIGN) r = as;
+        r = await orEnglish(r, () =>
+          worker.transcribe(heard.pcm, heard.at, t1, en, job.drop.signal),
+        );
       }
       if (tier === this.front && !two) {
         const rate = r.ms / len / (tier === 'live' ? 1 : this.times());

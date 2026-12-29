@@ -135,8 +135,14 @@ class Feed {
       this.rest = new Uint8Array(0);
     }
     const all = this.rest.length ? concat([this.rest, data]) : data;
-    const done = await (this.parser as Parser).eat(all, offset);
-    this.rest = all.slice(done);
+    this.rest = new Uint8Array(0);
+    try {
+      this.rest = all.slice(await (this.parser as Parser).eat(all, offset));
+    } catch (e) {
+      // It goes on from the next start.
+      this.lost = true;
+      throw e;
+    }
   }
 }
 

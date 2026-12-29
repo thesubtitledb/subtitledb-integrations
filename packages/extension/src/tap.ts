@@ -10,6 +10,8 @@ import { INSIDE } from './film.js';
 /** The most bytes kept of a film, and how many of them are its beginning. */
 const MOST = 32e6;
 const OPENING = 10e6;
+/** A start of more bytes than this has some of the film in it. */
+const SMALL = 64e3;
 
 type Data = Extract<Piece, { data: ArrayBuffer }>;
 interface Film {
@@ -65,7 +67,11 @@ function keep(film: Film, part: Data): void {
   for (let i = 0; film.size > MOST && i < film.parts.length - 1; ) {
     const p = film.parts[i] as Data;
     before += p.data.byteLength;
-    if (before <= OPENING || isHead(p.data)) {
+    const head = isHead(p.data);
+    // Some players begin every piece with one, and then the last will do.
+    const more =
+      head && film.parts.some((x, k) => k > i && x.buffer === p.buffer && isHead(x.data));
+    if (before <= OPENING || (head && !(more && p.data.byteLength > SMALL))) {
       i++;
       continue;
     }
@@ -89,7 +95,8 @@ function wrap<T extends object, K extends keyof T>(
       quiet(() => after(this, args, out));
       return out;
     },
-  }[name as string];
+  }[name as string] as (...a: unknown[]) => unknown;
+  Object.defineProperty(now, 'length', { value: was.length, configurable: true });
   on[name] = now as T[K];
 }
 
@@ -122,10 +129,11 @@ quiet(() => {
       { once: true, capture: true },
     );
   });
-  wrap(SourceBuffer.prototype, 'abort', (sb) => {
-    const b = buffers.get(sb);
-    if (b) b.fresh = true;
-  });
+  for (const name of ['abort', 'changeType'] as const)
+    wrap(SourceBuffer.prototype, name, (sb) => {
+      const b = buffers.get(sb);
+      if (b) b.fresh = true;
+    });
   wrap(MediaSource.prototype, 'endOfStream', (ms, [error]) => {
     if (error) return;
     const film = filmOf(ms);
@@ -139,7 +147,8 @@ quiet(() => {
   wrap(URL, 'revokeObjectURL', (_, [url]) => {
     const o = made.get(String(url))?.deref();
     // A player lets go of the address as soon as it plays.
-    if (o) made.set(String(url), new WeakRef(o));
+    if (o && (!(o instanceof Blob) || /^(video|audio)\//.test(o.type)))
+      made.set(String(url), new WeakRef(o));
     else made.delete(String(url));
   });
 });

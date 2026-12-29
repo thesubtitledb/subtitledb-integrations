@@ -151,5 +151,6 @@
   "sync.unsure": "Synchro impossible",
   "bar.close": "Fermer pour cette vidéo",
   "ai.err": "Échec. Réessayez.",
+  "ai.none": "Aucune parole trouvée",
   "ai.err.sound": "Impossible de lire le son"
 }

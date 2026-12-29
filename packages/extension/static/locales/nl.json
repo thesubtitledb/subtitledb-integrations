@@ -151,5 +151,6 @@
   "sync.unsure": "Synchroniseren mislukt",
   "bar.close": "Sluiten voor deze video",
   "ai.err": "Niet gelukt. Probeer opnieuw.",
+  "ai.none": "Geen spraak gevonden",
   "ai.err.sound": "Kan het geluid niet lezen"
 }

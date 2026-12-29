@@ -29,6 +29,6 @@ describe('next, where only what the player was given is there', () => {
   });
 
   it('takes what is left at the end of the film', () => {
-    expect(next([[0, 899.5]], 890, 15, 2, 900)).toEqual({ at: 890, size: 15 });
+    expect(next([[0, 899.5]], 890, 15, 2, 900)).toEqual({ at: 890, size: 9.5 });
   });
 });

@@ -151,5 +151,6 @@
   "sync.unsure": "Gagal menyinkronkan",
   "bar.close": "Tutup untuk video ini",
   "ai.err": "Tidak berhasil. Coba lagi.",
+  "ai.none": "Tidak ada ucapan",
   "ai.err.sound": "Suara tidak bisa dibaca"
 }

@@ -6,10 +6,13 @@
  * next segment. The output is codec config and frames with presentation times from
  * the PTS, which is what the decoder wants.
  */
+import { concat } from './bytes.js';
 import { AAC_RATES, type AudioCodec, aacConfig, type EncodedChunk } from './codec.js';
 
 /** The 33 bits a time has, in seconds: it starts at zero again after a day. */
 export const TURN = 2 ** 33 / 90000;
+/** Seconds. A packet that is further on does not hold the rest of a frame. */
+const NEXT = 0.5;
 
 interface Pes {
   pts: number | null;
@@ -25,6 +28,8 @@ export class TsDemuxer {
   private streamType = 0;
   private pes: Pes | null = null;
   private tail: Uint8Array | null = null;
+  /** The start of a frame whose rest comes in the next packet, and its time. */
+  private cut: { data: Uint8Array; ts: number } | null = null;
 
   /** Feed one segment (or any run of packets). Returns the audio frames it completed. */
   push(bytes: Uint8Array): EncodedChunk[] {
@@ -185,14 +190,22 @@ export class TsDemuxer {
       o += part.length;
     }
     const pts = (pes.pts ?? 0) / 90000;
-    if (this.streamType === 0x0f) this.adts(data, pts, out);
+    if (this.streamType === 0x0f) this.adts(data, pes.pts === null ? null : pts, out);
     else if (this.streamType === 0x03 || this.streamType === 0x04) this.mpegAudio(data, pts, out);
     else this.ac3(data, pts, out, this.streamType === 0x87);
   }
 
-  private adts(data: Uint8Array, pts: number, out: EncodedChunk[]): void {
+  /** A frame may begin in one packet and end in the next, whose time is that of its own first. */
+  private adts(body: Uint8Array, pts: number | null, out: EncodedChunk[]): void {
+    const { cut } = this;
+    this.cut = null;
+    const goesOn = cut && (pts === null || Math.abs(pts - cut.ts) < NEXT);
+    const data = goesOn ? concat([cut.data, body]) : body;
+    const own = goesOn ? cut.data.length : 0;
     let p = 0;
     let n = 0;
+    let ts = goesOn ? cut.ts : (pts ?? 0);
+    let step = 0;
     while (p + 7 <= data.length) {
       if (data[p] !== 0xff || ((data[p + 1] ?? 0) & 0xf6) !== 0xf0) {
         p++;
@@ -205,8 +218,14 @@ export class TsDemuxer {
       const frameLen =
         (((data[p + 3] ?? 0) & 3) << 11) | ((data[p + 4] ?? 0) << 3) | ((data[p + 5] ?? 0) >> 5);
       const head = protectionAbsent ? 7 : 9;
-      if (frameLen < head || p + frameLen > data.length) break;
+      if (frameLen < head) {
+        p++;
+        continue;
+      }
       const sampleRate = AAC_RATES[freqIndex] ?? 48000;
+      step = 1024 / sampleRate;
+      if (p >= own && pts !== null) ts = pts + n++ * step;
+      if (p + frameLen > data.length) break;
       if (!this.codec) {
         this.codec = {
           kind: 'aac',
@@ -217,13 +236,14 @@ export class TsDemuxer {
         };
       }
       out.push({
-        ts: pts + (n * 1024) / sampleRate,
-        dur: 1024 / sampleRate,
+        ts,
+        dur: step,
         data: data.subarray(p + head, p + frameLen),
       });
-      n++;
+      ts += step;
       p += frameLen;
     }
+    if (p < data.length) this.cut = { data: data.slice(p), ts };
   }
 
   private mpegAudio(data: Uint8Array, pts: number, out: EncodedChunk[]): void {

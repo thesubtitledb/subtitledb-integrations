@@ -191,7 +191,8 @@ function create(): ContentApi {
   const turn = () => {
     if (!overlay) return;
     const { currentSrc: src, duration } = overlay.video;
-    if (!duration) return;
+    // Not known yet: a player that feeds the video itself may say it is without an end at first.
+    if (!duration || !Number.isFinite(duration)) return;
     const page = location.pathname + location.search;
     const same = src === film.src || !film.duration || Math.abs(duration - film.duration) < 0.5;
     if (same && (src === film.src || page === film.page || !film.duration)) {
@@ -296,9 +297,10 @@ function create(): ContentApi {
   );
   // A page may also make a new element for the next film.
   const played = (e: Event) => {
-    const v = videosOf(e).find((x) => !x.paused && isFilm(x));
+    const was = overlay?.video ?? (setup && byId.get(setup.vid)?.deref());
+    // Where the one before is gone the next need not play yet.
+    const v = videosOf(e).find((x) => (!x.paused || !was?.isConnected) && isFilm(x));
     if (!setup || !v) return refresh();
-    const was = overlay?.video ?? byId.get(setup.vid)?.deref();
     const busy = loaded || (globalThis.__tsdbAi?.status().phase ?? 'idle') !== 'idle';
     if (v === was || (was?.isConnected && (busy || !was.paused))) return refresh();
     globalThis.__tsdbAi?.stop();
@@ -307,7 +309,7 @@ function create(): ContentApi {
     offer();
     overlay?.peek(BAR_PEEK_MS);
   };
-  for (const e of ['playing', INSIDE]) document.addEventListener(e, played, true);
+  for (const e of ['loadedmetadata', 'playing', INSIDE]) document.addEventListener(e, played, true);
 
   const state = (): Loaded | null => (loaded && overlay?.here() ? { ...loaded } : null);
 
@@ -426,8 +428,11 @@ function create(): ContentApi {
       // A subtitle keeps the bar it has. A run started from the bar goes on.
       const v = overlay?.video;
       if (loaded && (state() || (v?.isConnected && !(v.duration >= FILM)))) return;
+      const was = loaded ? null : overlay;
       drop();
       offer();
+      // What a run has written so far.
+      if (was && overlay?.video === was.video) overlay.setCues(was.cues, was.language);
       if (first) overlay?.peek(BAR_PEEK_MS);
     },
 

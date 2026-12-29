@@ -280,3 +280,44 @@ test('auto sync listens where there is no file to fetch', async ({ open }) => {
   await expect.poll(() => barButtons(page)).toContain('Auto sync');
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
 });
+
+test('says so when nobody speaks in a film', async ({ open, context }) => {
+  await context.route(/sintel-excerpt\.webm/, (r) =>
+    r.continue({ url: `${ORIGIN}/media/silence.webm` }),
+  );
+  const { popup } = await open('/plain.html');
+  await popup.locator('#aiStart').click();
+  await expect(popup.locator('#aiText')).toHaveText('No speech found', { timeout: 40_000 });
+  await expect(popup.locator('#aiStart')).toBeVisible();
+});
+
+test('goes on after an ad in the same player', async ({ context }) => {
+  await context.route(/\/v1\/by-cues\b/, (r) =>
+    r.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { title: null, subtitles: [] },
+    }),
+  );
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700`);
+  await page.mouse.move(200, 200);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
+  const popup = await openPopup(context, page.url());
+  await popup.locator('#setBtn').click();
+  await popup.locator('#quality').selectOption('fast');
+  await popup.locator('#backBtn').click();
+  await popup.locator('#aiStart').click();
+  await page.bringToFront();
+  const said = popup.locator('.said p');
+  await expect.poll(() => said.count(), { timeout: 200_000 }).toBeGreaterThan(1);
+
+  const put = (s: number) =>
+    page.evaluate((n) => (globalThis as unknown as { next(s: number): void }).next(n), s);
+  await put(70);
+  await expect(popup.locator('#aiSteps')).toContainText('Paused');
+  await put(700);
+  await expect(popup.locator('#aiSteps')).not.toContainText('Paused', { timeout: 20_000 });
+  // What was written before it is still there.
+  await expect.poll(() => said.count(), { timeout: 60_000 }).toBeGreaterThan(1);
+  await expect(popup.locator('#aiStop')).toBeVisible();
+});

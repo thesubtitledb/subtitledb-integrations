@@ -113,14 +113,16 @@ function create(): AiApi {
     if (status.phase !== 'idle') set({ phase: 'idle' });
   };
 
-  const finish = async () => {
+  /** What is written so far is the subtitle now, also where it could not go on. */
+  const finish = async (last: AiStatus = { phase: 'complete' }) => {
     const vid = writes;
     const language = tongue;
     const all = lines;
     stop();
     if (vid === null || !all.length) return;
+    const mine = run;
     await globalThis.__tsdb?.keep(vid, all, language);
-    set({ phase: 'complete' });
+    if (mine === run) set(last);
   };
 
   const find = async (req: FindStart, video: HTMLVideoElement) => {
@@ -309,22 +311,55 @@ function create(): AiApi {
   };
 
   /** SubBot, as the site and the CDN loader run it. */
-  const write = async (req: AiStart, video: HTMLVideoElement) => {
+  const write = async (req: AiStart, video: HTMLVideoElement, before: Cue[] = []) => {
     const mine = ++run;
     const live = (s: AiStatus) => {
       if (mine === run) set(s);
+    };
+    const fail = (err: unknown) => {
+      if (mine !== run) return;
+      const message = explain(err);
+      if (lines.length) void finish({ phase: 'error', message });
+      else set({ phase: 'error', message });
     };
     const models = MODELS[req.quality];
     const total = MODEL_BYTES[models.live] ?? 0;
     live({ phase: 'loading', step: 'engine', loaded: 0, total, quality: req.quality });
 
     const ac = new AbortController();
-    job = { stop: () => ac.abort() };
+    // An ad in the film's own element, or the film anew in another quality.
+    const length = video.duration;
+    const src = sourceNow(video);
+    const turned = () => {
+      if (mine !== run || sourceNow(video) === src) return;
+      video.removeEventListener('loadstart', turned);
+      const had = lines;
+      ac.abort();
+      session?.dispose();
+      session = null;
+      run++;
+      set({ phase: 'paused' });
+      const back = () => {
+        if (!(Math.abs(video.duration - length) < 0.5)) return;
+        job?.stop();
+        void write(req, video, had);
+      };
+      video.addEventListener('durationchange', back);
+      job = { stop: () => video.removeEventListener('durationchange', back) };
+    };
+    video.addEventListener('loadstart', turned);
+    job = {
+      stop() {
+        ac.abort();
+        video.removeEventListener('loadstart', turned);
+      },
+    };
+
     let from: From;
     try {
       from = await sourceOf(video, bridge(), ac.signal);
     } catch (err) {
-      return live({ phase: 'error', message: explain(err) });
+      return fail(err);
     }
     if (mine !== run) return;
 
@@ -343,7 +378,8 @@ function create(): AiApi {
         identify: false,
         quality: req.quality as TranscribeQuality,
         language: req.spoken || 'auto',
-        onState: (s: SubbotState) => live(fromState(s, req.quality)),
+        onState: (s: SubbotState) =>
+          s.state === 'error' ? fail(s.error) : live(fromState(s, req.quality)),
       },
       transcriber: (t) =>
         runTranscription(t, {
@@ -352,28 +388,34 @@ function create(): AiApi {
           spawn: bridge(from.feed),
           draw(cues) {
             if (mine !== run) return;
-            lines = cues.map((c) => ({
+            const now = cues.map((c) => ({
               start: Math.round(c.start * 1000),
               end: Math.round(c.end * 1000),
               text: c.text,
             }));
+            // Those from before an ad stay until they are written again.
+            const old = before.filter((b) => !now.some((c) => c.start < b.end && c.end > b.start));
+            lines = old.length ? sortCues([...old, ...now]) : now;
             globalThis.__tsdb?.write(req.vid, lines, tongue);
           },
           cacheName: CACHE,
         }),
-      onError: (err) => live({ phase: 'error', message: explain(err) }),
+      onError: fail,
     });
     session
       .load(syntheticCandidate(req.spoken || 'auto'), { media: video })
       .then((got) => {
         if (mine !== run) return;
         if (!got) {
-          if (status.phase !== 'error') live({ phase: 'error', message: 'ai.err' });
+          if (status.phase !== 'error') fail(null);
           return;
         }
-        void finish();
+        if (lines.length) return void finish();
+        // It heard all of it: that should not look as if it never ran.
+        stop();
+        set({ phase: 'error', message: 'ai.none' });
       })
-      .catch((err) => live({ phase: 'error', message: explain(err) }));
+      .catch(fail);
   };
 
   return {
@@ -506,6 +548,8 @@ function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
       return { phase: 'error', message: explain(s.error) };
   }
 }
+
+const sourceNow = (v: HTMLVideoElement) => v.currentSrc || v.src;
 
 /** A message key. What exactly went wrong is for the console. */
 function explain(err: unknown): string {

@@ -151,5 +151,6 @@
   "sync.unsure": "Sincronizzazione non riuscita",
   "bar.close": "Chiudi per questo video",
   "ai.err": "Non ha funzionato. Riprova.",
+  "ai.none": "Nessun parlato trovato",
   "ai.err.sound": "Impossibile leggere il suono"
 }
