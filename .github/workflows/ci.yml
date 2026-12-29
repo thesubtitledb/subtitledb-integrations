@@ -116,7 +116,7 @@ jobs:
       # It is not only the interpreter: its build carries pip, and it puts itself on
       # PATH as `python`. A distro python has neither. Ubuntu installs `python3` with
       # no `python`, and ships pip and ensurepip as separate packages. So the fallback
-      # bootstraps pip from pypa rather than assuming one.
+      # takes Ubuntu's pip rather than assuming one.
       - name: Interpreter and tools
         run: |
           set -eu
@@ -132,15 +132,14 @@ jobs:
           python -VV
           if ! python -m pip --version >/dev/null 2>&1; then
             python -m ensurepip --user >/dev/null 2>&1 || {
-              # Fetched with the interpreter itself, so this needs no curl either.
-              python -c "import urllib.request,sys;sys.stdout.buffer.write(urllib.request.urlopen('https://bootstrap.pypa.io/get-pip.py').read())" > "$RUNNER_TEMP/get-pip.py"
-              python "$RUNNER_TEMP/get-pip.py" --user --break-system-packages
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq --no-install-recommends python3-pip
             }
           fi
           # A distro python is externally managed (PEP 668) and pip refuses to write
           # into it without the flag; older pips do not know the flag at all.
-          python -m pip install --user --break-system-packages ruff pytest \
-            || python -m pip install --user ruff pytest
+          python -m pip install --user --break-system-packages --require-hashes -r plugins/python/requirements-dev.txt \
+            || python -m pip install --user --require-hashes -r plugins/python/requirements-dev.txt
           printf '%s\n' "$(python -c 'import site; print(site.USER_BASE)')/bin" >> "$GITHUB_PATH"
 
       - name: Lint
@@ -270,6 +269,11 @@ jobs:
   # below publishes these very files, so what is released is what was built here.
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      digest: ${{ steps.files.outputs.digest }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -295,6 +299,11 @@ jobs:
 
       - name: Build the release files
         run: scripts/release.sh build
+
+      # An artifact goes by its name, and any job of the run can put another one there. The
+      # release job compares what it gets with this.
+      - id: files
+        run: echo "digest=$(scripts/release.sh digest)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -326,6 +335,11 @@ jobs:
         with:
           name: release
           path: release
+
+      - name: The files are those the build job made
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: scripts/release.sh check
 
       - name: Which versions have no release yet
         id: plan

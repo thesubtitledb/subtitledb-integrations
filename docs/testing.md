@@ -34,10 +34,12 @@ from the Python ones and checked in) and `python3 build.py` in `plugins/kodi`.
 
 The `build` job runs `scripts/release.sh build`, which builds every file a release
 publishes into `release/<tag>/` with its `SHA256SUMS`, and keeps them as the run's
-`release` artifact. On main the `release` job publishes each tag that does not exist
+`release` artifact. `scripts/release.test.mjs`, part of `npm test`, covers what the script takes
+from outside the commit. On main the `release` job checks that it got those very files and publishes each tag that does not exist
 yet: see [Releases](../README.md#releases).
 
-Runtimes: Node 24; `ffmpeg` for the server package; Python 3.9 or newer with `pytest` and `ruff`; the .NET 8 SDK;
+Runtimes: Node 24; `ffmpeg` for the server package; Python 3.9 or newer with
+`pytest` and `ruff` (`pip install --require-hashes -r plugins/python/requirements-dev.txt`); the .NET 8 SDK;
 `curl`, `make` and a C compiler for `get-lua.sh`, which builds Lua 5.4 into
 `plugins/vlc/tests/.lua`. The hosts harness needs containers and runs only on GitHub.
 Its `api` job, `python3 plugins/hosts/baseline.py`, needs only network: it asks the live

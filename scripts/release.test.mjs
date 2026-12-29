@@ -1,0 +1,97 @@
+/** What release.sh takes from outside this commit, with a stand-in for gh. */
+import { spawnSync } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+// A process for each step, which is slow on Windows.
+vi.setConfig({ testTimeout: 60_000 });
+
+let top;
+let signed;
+
+/** The manifest of the newest release is `of`'s. */
+function gh(tags, of) {
+  writeFileSync(join(top, 'manifest'), JSON.stringify([{ versions: [{ version: of }] }]));
+  writeFileSync(
+    join(top, 'bin/gh'),
+    `#!/usr/bin/env bash
+case "$1 $2" in
+  'release list') printf '%s\\n' ${tags.join(' ')} ;;
+  'release download') while [ "$1" != --output ]; do shift; done; cp manifest "$2" ;;
+  'attestation verify') echo "$*" > asked; exit ${signed ? 0 : 1} ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+}
+
+const release = (args, env = {}) =>
+  spawnSync('bash', ['scripts/release.sh', ...args], {
+    cwd: top,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: join(top, 'bin') + delimiter + process.env.PATH,
+      GITHUB_REPOSITORY: 'o/r',
+      ...env,
+    },
+  });
+
+beforeEach(() => {
+  top = mkdtempSync(join(tmpdir(), 'release-'));
+  signed = true;
+  for (const d of ['bin', 'scripts', 'release/a-v1']) mkdirSync(join(top, d), { recursive: true });
+  cpSync(join(import.meta.dirname, 'release.sh'), join(top, 'scripts/release.sh'));
+  writeFileSync(join(top, 'release/a-v1/file'), 'built');
+});
+afterEach(() => rmSync(top, { recursive: true, force: true }));
+
+it('takes the earlier Jellyfin versions from the newest release that ci.yml built on main', () => {
+  gh(['jellyfin-v0.5.9', 'jellyfin-v0.5.10', 'jellyfin-v99-x', 'emby-v1.0.0'], '0.5.10');
+  const r = release(['earlier', 'out.json']);
+  expect(r.status, r.stderr).toBe(0);
+  expect(JSON.parse(readFileSync(join(top, 'out.json'), 'utf8'))[0].versions[0].version).toBe(
+    '0.5.10',
+  );
+  expect(readFileSync(join(top, 'asked'), 'utf8').trim()).toBe(
+    'attestation verify out.json --repo o/r --signer-workflow o/r/.github/workflows/ci.yml ' +
+      '--source-ref refs/heads/main --deny-self-hosted-runners',
+  );
+});
+
+it('takes no manifest that is not signed, or that is of another version', () => {
+  signed = false;
+  gh(['jellyfin-v0.5.9'], '0.5.9');
+  expect(release(['earlier', 'out.json']).status).not.toBe(0);
+  signed = true;
+  gh(['jellyfin-v0.5.9'], '0.5.8');
+  expect(release(['earlier', 'out.json']).stderr).toContain('holds the manifest of 0.5.8');
+});
+
+it('has no earlier versions before the first release', () => {
+  gh(['emby-v1.0.0'], '0.5.9');
+  expect(release(['earlier', 'out.json']).status).toBe(0);
+  expect(existsSync(join(top, 'out.json'))).toBe(false);
+});
+
+it('publishes the files the build job made, and no others', () => {
+  const DIGEST = release(['digest']).stdout.trim();
+  expect(DIGEST).toMatch(/^[0-9a-f]{64}$/);
+  expect(release(['check'], { DIGEST }).status).toBe(0);
+  writeFileSync(join(top, 'release/a-v1/more'), '');
+  expect(release(['check'], { DIGEST }).status).toBe(1);
+  rmSync(join(top, 'release/a-v1/more'));
+  writeFileSync(join(top, 'release/a-v1/file'), 'other');
+  expect(release(['check'], { DIGEST }).status).toBe(1);
+  expect(release(['check'], { DIGEST: '' }).status).not.toBe(0);
+});
