@@ -354,6 +354,26 @@ test('dark by default; theme and interface language are saved', async ({ open })
   await expect(again.locator('#go')).toHaveAttribute('aria-label', 'Search');
 });
 
+test('diagnostics and help with translations are on, and what is picked is kept', async ({
+  open,
+}) => {
+  const { page, popup } = await open('/two.html');
+  await popup.locator('#setBtn').click();
+  await expect(popup.locator('#diagnostics')).toBeChecked();
+  await expect(popup.locator('#helpTranslate')).toBeChecked();
+  await expect(popup.locator('#helpNote')).toBeHidden();
+  await popup.locator('#helpWhy').click();
+  await expect(popup.locator('#helpNote')).toContainText('This uses your GPU');
+  await expect(popup.locator('#helpTranslate')).toBeChecked();
+  await popup.locator('#diagnostics').uncheck();
+  await popup.locator('#helpTranslate').uncheck();
+
+  const again = await openPopup(popup.context(), page.url());
+  await again.locator('#setBtn').click();
+  await expect(again.locator('#diagnostics')).not.toBeChecked();
+  await expect(again.locator('#helpTranslate')).not.toBeChecked();
+});
+
 test('a video in another origin’s iframe', async ({ open }) => {
   const { page, popup } = await open('/iframe.html');
   // The top page names the film; the player frame only says "Video player".

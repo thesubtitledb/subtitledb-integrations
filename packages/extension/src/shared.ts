@@ -374,6 +374,9 @@ export interface Settings {
   /** For AI transcription: the model, and the language spoken, or '' to detect it. */
   quality: AiStart['quality'];
   spoken: string;
+  /** Kept for later: nothing reads these two yet. */
+  diagnostics: boolean;
+  helpTranslate: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -383,6 +386,8 @@ export const DEFAULT_SETTINGS: Settings = {
   bar: true,
   quality: 'balanced',
   spoken: '',
+  diagnostics: true,
+  helpTranslate: true,
 };
 
 export function readSettings(raw: unknown): Settings {
@@ -394,6 +399,8 @@ export function readSettings(raw: unknown): Settings {
     bar: r.bar !== false,
     quality: r.quality === 'fast' || r.quality === 'best' ? r.quality : 'balanced',
     spoken: typeof r.spoken === 'string' && /^[a-z]{0,3}$/.test(r.spoken) ? r.spoken : '',
+    diagnostics: r.diagnostics !== false,
+    helpTranslate: r.helpTranslate !== false,
   };
 }
 

@@ -239,6 +239,15 @@
     <label class="row"><span data-i18n="ai.quality">Quality</span><select id="quality"></select></label>
     <label class="row"><span data-i18n="ai.spoken">Spoken language</span><select id="spoken"></select></label>
   </div>
+  <div class="tile list form share">
+    <label class="row"><span data-i18n="settings.diagnostics">Send diagnostics information</span><input type="checkbox" class="switch" id="diagnostics"></label>
+    <div class="row">
+      <span><label for="helpTranslate" data-i18n="settings.help">Help TSDB translate missing languages</label>
+        <button class="why" type="button" id="helpWhy" aria-expanded="false" aria-controls="helpNote" data-i18n-label="settings.more">?</button></span>
+      <input type="checkbox" class="switch" id="helpTranslate">
+    </div>
+    <p class="note" id="helpNote" data-i18n="settings.helpWhy" hidden></p>
+  </div>
 </section>
 
 <footer class="foot" id="foot">

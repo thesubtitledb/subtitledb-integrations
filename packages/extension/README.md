@@ -111,6 +111,9 @@ done or failed, its lines stay on the video as a subtitle like any other. When n
 the whole film it says so. The model and the
 spoken language are in Settings.
 
+Settings also keeps two choices for later, both on: `diagnostics` and `helpTranslate`. Nothing reads
+them yet: no diagnostics are sent, and nothing is translated for others.
+
 "AI translation" puts the lines on screen into another language on the device, from a subtitle or from
 what AI transcription writes. It starts when a language is picked, and "Stop" brings back the original.
 Where there is a subtitle of the film in that language, it asks whether to use that. The engine is

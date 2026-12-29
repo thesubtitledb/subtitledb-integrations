@@ -1514,6 +1514,8 @@ function renderSettings(): void {
   input('barOn').checked = settings.bar && !frames.some((f) => f.closed);
   $<HTMLSelectElement>('quality').value = settings.quality;
   $<HTMLSelectElement>('spoken').value = settings.spoken;
+  input('diagnostics').checked = settings.diagnostics;
+  input('helpTranslate').checked = settings.helpTranslate;
 }
 
 /** Each interface language named in itself, as a language menu does. */
@@ -1707,6 +1709,13 @@ function wireStatic(): void {
     if (!bar || !frames.some((f) => f.closed)) return;
     for (const f of frames) f.closed = false;
     void run('all', () => globalThis.__tsdb?.reopen(), []).catch(() => {});
+  };
+  for (const id of ['diagnostics', 'helpTranslate'] as const)
+    input(id).onchange = () => saveSettings({ [id]: input(id).checked });
+  $('helpWhy').onclick = () => {
+    const note = $('helpNote');
+    note.hidden = !note.hidden;
+    $('helpWhy').setAttribute('aria-expanded', String(!note.hidden));
   };
 
   // AI.
