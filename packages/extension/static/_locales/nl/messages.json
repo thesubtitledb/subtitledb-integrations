@@ -1,6 +1,6 @@
 {
   "appName": { "message": "SubtitleDB - Voeg ondertitels toe aan elke video" },
   "appDescription": {
-    "message": "Ondertitels van TheSubtitleDB bij elke video die je kijkt, en AI-ondertitels gemaakt op je apparaat als die er niet zijn."
+    "message": "Ondertitels van TheSubtitleDB bij elke video die je kijkt, en AI-ondertitels gemaakt op je apparaat (offline)!"
   }
 }

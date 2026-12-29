@@ -324,6 +324,25 @@ main.picking > :not(#suggest) {
   font-size: 12px;
   margin: 6px 16px;
 }
+.share {
+  margin-top: 14px;
+}
+.share .note {
+  margin: 0 12px 10px;
+}
+.why {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-inline-start: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fill-2);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
 
 /* ---- buttons */
 .btn {
@@ -841,6 +860,20 @@ input[type="range"]::-moz-range-thumb {
 .tools svg {
   flex: none;
 }
+.tools .busy svg {
+  display: none;
+}
+.tools .busy::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--fill-2);
+  border-top-color: var(--tint);
+  animation: spin 0.8s linear infinite;
+}
 /* What the search came to is no news while the film is being named another way. */
 .ai:not([hidden]) ~ .results > .rstate {
   display: none;
@@ -891,11 +924,34 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* ---- results */
-.langpick select {
-  color: var(--tint);
-  max-width: 100%;
+.field .langpick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  cursor: pointer;
+}
+.field .langpick:focus-within {
+  box-shadow: 0 0 0 2px var(--tint);
+}
+.field .langpick svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.field .langpick select {
+  color: var(--ink);
+  background: none;
+  max-width: 78px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
   text-align: start;
-  font-size: 14px;
+  cursor: pointer;
 }
 .res {
   all: unset;
@@ -1041,6 +1097,15 @@ input[type="range"]::-moz-range-thumb {
 /* ---- AI subtitles */
 .ai {
   padding: 10px 12px;
+  --dim: var(--ink-2);
+  --line: var(--fill-2);
+  --mark: var(--ink);
+}
+.ai-h {
+  margin-top: 8px;
+}
+.ai .prog:not([hidden]) {
+  margin-top: 8px;
 }
 .ai-h {
   display: flex;
@@ -1048,92 +1113,9 @@ input[type="range"]::-moz-range-thumb {
   justify-content: space-between;
   gap: 8px;
 }
-.ai-h h2 {
-  font-size: 14px;
-}
-.steps {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  font-size: 13px;
-}
-.steps li {
-  display: grid;
-  grid-template-columns: 16px 1fr auto;
-  align-items: center;
-  column-gap: 8px;
-  padding: 4px 0;
-}
-.steps li > :nth-child(n + 4) {
-  grid-column: 2 / -1;
-}
-.steps b {
-  font-weight: 500;
-}
-.steps .val,
-.steps small {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
-}
-.steps .said {
-  max-height: 96px;
-  margin: 6px 0 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  font-size: 12px;
-  line-height: 1.4;
-}
-.said p {
-  display: flex;
-  gap: 8px;
-  margin: 0;
-  color: var(--ink-2);
-}
-.said p:last-child {
-  color: var(--ink);
-}
-.said time {
-  flex: none;
-  min-width: 30px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-}
-.steps li[data-state="wait"] b {
-  color: var(--ink-2);
-}
-.steps .mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 2px solid var(--fill-2);
-}
-.steps li[data-state="now"] .mark {
-  border-top-color: var(--tint);
-  animation: spin 0.8s linear infinite;
-}
-.steps li[data-state="done"] .mark {
-  width: 6px;
-  height: 11px;
-  margin: -3px 0 0 4px;
-  border-radius: 0;
-  border: solid var(--green);
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-.meter {
-  height: 4px;
-  margin-top: 6px;
-  border-radius: 2px;
-  background: var(--fill-2);
-  overflow: hidden;
-}
-.meter i {
-  display: block;
-  height: 100%;
-  width: 0;
-  background: var(--tint);
-  transition: width 0.3s;
+.ai-t {
+  margin: 0 0 4px;
+  font-weight: 600;
 }
 .ai-s {
   margin: 6px 0 0;
@@ -1141,6 +1123,29 @@ input[type="range"]::-moz-range-thumb {
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   color: var(--ink-2);
+}
+.ai-s.found {
+  color: var(--ink);
+}
+.ai-s.found::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 10px;
+  margin-inline-end: 8px;
+  border: solid var(--green);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.ai-s.none {
+  color: var(--ink);
+  cursor: pointer;
+}
+.ai-s.none::before {
+  content: "\2715";
+  margin-inline-end: 6px;
+  font-weight: 700;
+  color: var(--red);
 }
 .ai-s.bad {
   color: var(--red);
@@ -1218,19 +1223,19 @@ input[type="range"]::-moz-range-thumb {
 /* ---- footer */
 .foot {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 16px 14px;
-  border-top: 0.5px solid var(--sep);
+  justify-content: center;
+  padding: 2px 16px 14px;
+}
+.foot[hidden] {
+  display: none;
 }
 .file {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--tint);
+  position: relative;
   cursor: pointer;
-  font-weight: 500;
+}
+.file:focus-within {
+  outline: 2px solid var(--tint);
+  outline-offset: 2px;
 }
 .file input {
   position: absolute;
@@ -1239,9 +1244,18 @@ input[type="range"]::-moz-range-thumb {
   opacity: 0;
 }
 .foot a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   color: var(--ink-2);
   text-decoration: none;
   font-size: 12px;
+}
+.foot a svg {
+  width: 43px;
+  height: 18px;
+  fill: initial;
+  stroke: none;
 }
 .foot a:hover {
   color: var(--ink);
@@ -1255,4 +1269,64 @@ input[type="range"]::-moz-range-thumb {
     /* biome-ignore lint/complexity/noImportantStyles: reduced motion wins over every rule. */
     transition: none !important;
   }
+}
+
+#lookBtn .dots {
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+/* ---- AI translation */
+/* The last of an odd number has the row to itself. */
+.tools > :nth-last-child(1 of :not([hidden])):nth-child(odd of :not([hidden])) {
+  grid-column: 1 / -1;
+}
+.tools > [hidden] {
+  display: none;
+}
+.tr {
+  padding: 10px 12px;
+}
+.tr-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tr-h .row {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  min-height: 0;
+}
+#trStop[hidden] {
+  display: none;
+}
+#trStop,
+.tr-h.on select {
+  background-color: color-mix(in srgb, var(--red) 16%, transparent);
+  color: color-mix(in srgb, var(--red) 55%, var(--ink));
+}
+#trStop:hover {
+  background-color: color-mix(in srgb, var(--red) 28%, transparent);
+}
+.tr-h.on select {
+  border-radius: 999px;
+  padding-inline: 10px 22px;
+  background-position: right 7px center;
+}
+[dir="rtl"] .tr-h.on select {
+  background-position: left 7px center;
+}
+#trStop svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+.tr-t {
+  margin: 2px 0 10px;
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

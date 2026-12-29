@@ -13,6 +13,8 @@ export interface Heard {
 export interface Sound {
   /** `size` seconds from `at` on, or from the next place there is any. Null at the end. */
   read(at: number, size: number): Promise<Heard | null>;
+  /** Which parts of the film there are by now. Null: all of it. */
+  has?(): Spans | null;
   close(): void;
 }
 

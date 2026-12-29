@@ -1,17 +1,29 @@
 /** What counts as a film or an episode, rather than an ad, a trailer or a preview. */
 
+import { isCamera, isLive } from './live.js';
+
 /** Seconds. */
 export const FILM = 120;
 /** Pixels: the bar has its place in no less, and an ad has a frame of 300. */
 const LEAST = 320;
 
-/** A film is here, in the main place of its page. It need not play: a browser may not let it. */
+/**
+ * What may be a film, in the main place of its page. It need not play, nor tell how long it is:
+ * many a player loads nothing before it is played, and a broadcast has no end. What is known to
+ * be short is none, nor is a camera.
+ */
 export function isFilm(v: HTMLVideoElement): boolean {
-  return (
-    v.duration >= FILM &&
-    Number.isFinite(v.duration) &&
-    v.getBoundingClientRect().width >= Math.max(LEAST, Math.min(400, innerWidth * 0.4))
-  );
+  if (isCamera(v) || (v.duration < FILM && !isLive(v))) return false;
+  // Not known yet: what plays by itself without a sound, over and over, is a decoration.
+  if (!v.duration && v.muted && v.loop) return false;
+  return v.getBoundingClientRect().width >= Math.max(LEAST, Math.min(400, innerWidth * 0.4));
+}
+
+/** The one of them that plays, or else the largest. */
+export function mainFilm(videos: HTMLVideoElement[]): HTMLVideoElement | undefined {
+  const films = videos.filter((v) => v.isConnected && isFilm(v));
+  const size = (v: HTMLVideoElement) => v.clientWidth * v.clientHeight;
+  return films.find((v) => !v.paused) ?? films.sort((x, y) => size(y) - size(x))[0];
 }
 
 /** What tap.ts sends from the host of a shadow root, as a video's own events end there. */

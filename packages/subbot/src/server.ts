@@ -7,19 +7,19 @@ export { RATE } from './audio/resample.js';
 export { pickSound } from './audio/soundtrack.js';
 export type { Cue } from './cues.js';
 export { held } from './cues.js';
-export { goesOn, IDENTIFY_WORDS, toAsk, wordCount } from './match.js';
+export { EARLY, goesOn, IDENTIFY_WORDS, says, staysRight, toAsk, wordCount } from './match.js';
 export { LIVE, SEAM } from './schedule.js';
 export { cuesToVtt, formatTimestamp } from './vtt.js';
 export type { Heard, Stretch } from './window.js';
 export {
   cutWindow,
   divides,
+  englishFirst,
   halves,
   linesFrom,
   OTHER,
   oddsOf,
   optionsFor,
-  orEnglish,
   partOf,
   speechIn,
   together,

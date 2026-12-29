@@ -1,6 +1,6 @@
 {
   "appName": { "message": "SubtitleDB - あらゆる動画に字幕を追加" },
   "appDescription": {
-    "message": "視聴するあらゆるビデオにTheSubtitleDBの字幕を表示します。字幕がない場合は、デバイス上でAI字幕を作成します。"
+    "message": "視聴するあらゆるビデオにTheSubtitleDBの字幕を。さらに、デバイス上で作成するAI字幕も（オフライン）！"
   }
 }

@@ -13,7 +13,7 @@ import { CONVERTIBLE, toVtt } from './convert.js';
 import { languageFamily } from './languages.js';
 import type { Identified, IdentifiedText } from './transcribe.js';
 import { type Cue, parseVtt, serialize, shift } from './transform.js';
-import type { BundleSubtitle, CueMatch, SpeechCue } from './types.js';
+import type { BundleSubtitle, CueMatch, CueTitle, SpeechCue } from './types.js';
 
 export interface SpeechDeps {
   client: SubtitleDbClient;
@@ -22,6 +22,12 @@ export interface SpeechDeps {
   /** Charges the session's request budget; false means spent. */
   budget: (n: number) => boolean;
   signal: AbortSignal;
+  /** To take answers from fewer matching word trigrams than the API is sure with. */
+  early?: {
+    hits: number;
+    /** Whether to take this one. The caller checks the words of the file after. */
+    sure(title: CueTitle, confidence: number): boolean;
+  };
 }
 
 async function cuesOf(d: SpeechDeps, sub: BundleSubtitle | CueMatch): Promise<Cue[] | null> {
@@ -74,9 +80,13 @@ export async function identifySpeech(
   cues: SpeechCue[],
 ): Promise<IdentifiedText | null> {
   if (!d.budget(1)) return null;
-  const { title, subtitles } = await d.client.byCues({ lang, cues }, { signal: d.signal });
+  const { title, subtitles, confidence } = await d.client.byCues(
+    { lang, cues, ...(d.early ? { min_hits: d.early.hits } : {}) },
+    { signal: d.signal },
+  );
   const best = subtitles[0];
   if (!title || !best) return null;
+  if (d.early && !d.early.sure(title, confidence ?? 1)) return null;
   const [spokenSub, spoken] = await Promise.all([matched(d, best), cuesOf(d, best)]);
   if (!spokenSub || !spoken) return null;
 

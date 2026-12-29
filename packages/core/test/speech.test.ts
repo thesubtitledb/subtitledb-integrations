@@ -93,6 +93,18 @@ describe('identifySpeech', () => {
     expect(r?.text).toContain('zeile 0');
   });
 
+  it('asks for early answers, and reads no file for one that is not sure', async () => {
+    const early = { hits: 4, sure: (_: unknown, confidence: number) => confidence >= 0.9 };
+    const low = deps(routes({ ...MATCH, confidence: 0.8 }));
+    expect(await identifySpeech({ ...low.d, early }, 'en', HEARD)).toBeNull();
+    expect(low.calls).toHaveLength(1);
+    expect(JSON.parse(String(low.calls[0]?.init?.body))).toMatchObject({ min_hits: 4 });
+    const high = deps(routes({ ...MATCH, confidence: 0.95 }));
+    expect((await identifySpeech({ ...high.d, early }, 'en', HEARD))?.identified.sub_id).toBe(501);
+    // An API that does not say how sure it is only answers when it is.
+    expect(await identifySpeech({ ...deps().d, early }, 'en', HEARD)).not.toBeNull();
+  });
+
   it('looks an episode up in its show', async () => {
     const title = { ...MATCH.title, media_type: 'tv', season: 1, episode: 2 };
     const { d, calls } = deps(routes({ ...MATCH, title }), ['de']);

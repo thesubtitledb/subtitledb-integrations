@@ -8,6 +8,8 @@ declare namespace chrome {
     const id: string;
     function getURL(path: string): string;
     function sendMessage(message: unknown): Promise<unknown>;
+    const onInstalled: { addListener(cb: (d: { reason: string }) => void): void };
+    const onStartup: { addListener(cb: () => void): void };
     const onMessage: {
       addListener(
         cb: (message: unknown, sender: unknown, reply: (response: unknown) => void) => boolean,
@@ -16,12 +18,14 @@ declare namespace chrome {
   }
   namespace i18n {
     function getUILanguage(): string;
+    function detectLanguage(text: string): Promise<{ languages: Array<{ language: string }> }>;
   }
   namespace tabs {
     interface Tab {
       id?: number;
       url?: string;
       title?: string;
+      discarded?: boolean;
     }
     function query(q: { active?: boolean; currentWindow?: boolean; url?: string }): Promise<Tab[]>;
     function get(id: number): Promise<Tab>;
@@ -41,6 +45,8 @@ declare namespace chrome {
       files?: string[];
       func?: (...args: A) => T;
       args?: A;
+      injectImmediately?: boolean;
+      world?: 'ISOLATED' | 'MAIN';
     }): Promise<InjectionResult<Awaited<T>>[]>;
   }
   namespace permissions {
@@ -53,6 +59,7 @@ declare namespace chrome {
       set(items: Record<string, unknown>): Promise<void>;
     }
     const sync: Area;
+    const local: Area;
     const onChanged: {
       addListener(
         cb: (changes: Record<string, { newValue?: unknown }>, area: string) => void,

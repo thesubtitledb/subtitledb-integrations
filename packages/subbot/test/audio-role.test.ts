@@ -178,6 +178,36 @@ describe('AudioRole', () => {
     await new AudioRole((m) => alone.push(m)).handle({ type: 'init', role: 'audio', source });
     expect(alone).toMatchObject([{ type: 'error', code: 'audio_unreadable' }]);
   });
+
+  it('asks itself for what the page may not have, and does not try that host again', async () => {
+    const own: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      own.push(new URL(url).pathname.slice(1));
+      return new Response(media(own.at(-1) ?? '').slice());
+    });
+    const by: string[] = [];
+    const said: FromAudio[] = [];
+    const role = new AudioRole((m) => {
+      if (m.type !== 'fetch') return void said.push(m);
+      const name = new URL(m.url).pathname.slice(1);
+      by.push(name);
+      const list = m.what === 'list';
+      const refused = { status: 403, body: '' };
+      const url = m.url.replace('x.test', 'y.test');
+      const answer: Answer = list
+        ? { status: 200, url, body: media(name).slice().buffer }
+        : refused;
+      void role.handle({ type: 'fetched', n: m.n, answer });
+    });
+    const source = { kind: 'hls' as const, url: 'https://x.test/hls-fmp4/index.m3u8' };
+    await role.handle({ type: 'init', role: 'audio', source, ask: 'first' });
+    expect(said[0]).toMatchObject({ type: 'opened', container: 'hls' });
+    await role.handle({ type: 'read', id: 1, t0: 1, t1: 7 });
+    expect(said[1]).toMatchObject({ type: 'pcm', id: 1 });
+    expect(by).toEqual(['hls-fmp4/index.m3u8', 'hls-fmp4/init.mp4']);
+    expect(own[0]).toBe('hls-fmp4/init.mp4');
+    expect(own.length).toBeGreaterThan(1);
+  });
 });
 
 describe('AudioRole, on a connection that goes silent', () => {

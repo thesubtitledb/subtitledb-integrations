@@ -123,7 +123,7 @@ async function bundle(target, out) {
       tap: join(here, 'src/tap.ts'),
       spot: join(here, 'src/spot.ts'),
       background: join(here, 'src/background.ts'),
-      content: join(here, 'src/content.ts'),
+      content: join(here, 'src/page.ts'),
       ai: join(here, 'src/ai.ts'),
       popup: join(here, 'src/popup.ts'),
       'worker-host': join(here, 'src/worker-host.ts'),
@@ -137,6 +137,15 @@ async function bundle(target, out) {
     entryPoints: { 'subbot-worker': ALIAS['@subtitledb/subbot/worker'] },
     outdir: out,
   });
+  // A classic one: the engine it starts with is a plain script.
+  const engine = await readFile(join(here, 'vendor/bergamot-translator.js'), 'utf8');
+  await build({
+    ...common,
+    format: 'iife',
+    banner: { js: engine },
+    entryPoints: { 'mt-worker': join(here, 'src/mt-worker.ts') },
+    outdir: out,
+  });
 }
 
 async function one(target) {
@@ -148,9 +157,18 @@ async function one(target) {
   const engines = pkg('subbot/wasm/dist');
   for (const name of await readdir(engines))
     if (/\.(wasm|bin)$/.test(name)) await cp(join(engines, name), join(out, name));
+  const engine = 'bergamot-translator.wasm';
+  await cp(join(here, 'vendor', engine), join(out, engine));
   await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest(target), null, 2)}\n`);
 
-  for (const f of ['content.js', 'popup.js', 'ai.js', 'subbot-worker.js', 'worker-host.js']) {
+  for (const f of [
+    'content.js',
+    'popup.js',
+    'ai.js',
+    'subbot-worker.js',
+    'mt-worker.js',
+    'worker-host.js',
+  ]) {
     const text = await readFile(join(out, f), 'utf8');
     if (text.length < 200) throw new Error(`${target}/${f} came out empty`);
     // Remotely hosted code is not allowed in either store: nothing may be imported

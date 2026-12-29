@@ -2,13 +2,17 @@
  * What the popup and the content script pass each other, and the settings both read.
  */
 import type { Cue, MediaHint } from '@subtitledb/core';
+import type { FitVideo } from './fit.js';
+import type { Season, Suggestion } from './titles.js';
 
 export interface VideoInfo {
   /** Stable for the life of the frame's content script. */
   vid: number;
   width: number;
   height: number;
+  /** 0 when that is not known, or it is `live`: a broadcast. */
   duration: number;
+  live: boolean;
   currentTime: number;
   paused: boolean;
   /** Why this video cannot be listened to, or null when it can. */
@@ -57,6 +61,16 @@ export interface Written {
   language: string | null;
 }
 
+/** How AI transcription gets on, as far as that is known. */
+export interface Pace {
+  /** From where to where each model has written, in seconds: the small one, then the larger. */
+  heard?: Array<Array<[number, number]>>;
+  /** From the press to the first line, in ms. */
+  firstMs?: number;
+  /** Seconds of film for each second. */
+  speed?: number;
+}
+
 /** `find`: it is only naming the film, not writing subtitles. */
 export type AiStatus = { find?: boolean } & AiPhase;
 
@@ -71,9 +85,10 @@ type AiPhase =
       loaded: number;
       total: number;
       quality: AiStart['quality'];
+      waits?: Waits;
     }
   | { phase: 'listening' }
-  | ({ phase: 'live'; covered: number; duration: number } & Written)
+  | ({ phase: 'live'; covered: number; duration: number } & Written & Pace)
   | { phase: 'paused' }
   | { phase: 'complete' }
   | ({
@@ -84,8 +99,7 @@ type AiPhase =
       /** Lookups made, of how many at most. */
       asked: number;
       tries: number;
-      /** `check`: a match was found, and its later lines are being compared. */
-      doing: 'hear' | 'ask' | 'check';
+      doing: 'hear' | 'ask';
       /** The model is still on its way: bytes in, of how many. */
       model?: { loaded: number; total: number } | null;
       waits?: Waits;
@@ -93,10 +107,38 @@ type AiPhase =
   /** The subtitle on screen is being put in time with the sound, and how that ended. */
   | { phase: 'syncing'; waits?: Waits }
   | { phase: 'synced'; ok: boolean; message: string }
-  | { phase: 'identified'; title: FoundTitle | null }
+  /** `checking`: it is on, and its later lines are still being compared. */
+  | { phase: 'identified'; title: FoundTitle | null; checking?: boolean }
   /** `late`: the start of the film was not there to be heard. */
   | { phase: 'unknown'; late?: boolean }
+  /** What is on the video is put into another language, or a subtitle in that is looked for. */
+  | {
+      phase: 'translating';
+      to: string;
+      search: boolean;
+      /** Bytes of the model, and lines, each of how many. */
+      loaded: number;
+      total: number;
+      ready: boolean;
+      done: number;
+      count: number;
+    }
+  | { phase: 'translated'; to: string }
   | { phase: 'error'; message: string };
+
+/** What the menu and the popup need for AI translation. */
+export interface Translation {
+  /** There are lines, or some are being written. */
+  can: boolean;
+  /** Their language, '' while that is not known. */
+  from: string;
+  /** The one they are shown in, when they are translated. */
+  to: string | null;
+  /** The one that is offered. */
+  next: string;
+  /** There is a subtitle in that language: that, or a translation? */
+  question: { to: string; title: string } | null;
+}
 
 export interface Loaded {
   vid: number;
@@ -148,6 +190,49 @@ export interface LoadRequest {
   hint?: MediaHint;
 }
 
+/** What the page's scripts ask the background script for, and what each comes back with. */
+export interface Asks {
+  /** Puts the bar on the film in this frame: whether it is there. */
+  /** What is under KEY_READY, made anew. */
+  'tsdb-near': { ask: object; got: Omit<Setup, 'vid'> };
+  'tsdb-film': { ask: object; got: boolean };
+  /** Has a speech model on this device for the next time, when a run ended before it was kept. */
+  'tsdb-model': { ask: { model: string }; got: boolean };
+  /** Whether that is on this device already. */
+  'tsdb-has-model': { ask: { model: string }; got: boolean };
+  /** Has the models to translate with on this device. */
+  'tsdb-translator': { ask: { from: string; to: string }; got: boolean };
+  'tsdb-titles': { ask: { q: string }; got: Suggestion[] };
+  'tsdb-seasons': { ask: { imdb: string }; got: Season[] };
+  /** The picture's bytes in base64: a message is JSON. */
+  'tsdb-poster': { ask: { path: string }; got: string };
+  /** The file that fits best, or null when there is none in this language. */
+  'tsdb-subtitle': {
+    /** `skip`: so many of the best were not it. */
+    ask: { hint: MediaHint; language: string; video: FitVideo; skip?: number };
+    got: Omit<LoadRequest, 'vid'> | null;
+  };
+}
+
+/** Asks the background script. Throws when it could not. */
+export async function ask<K extends keyof Asks>(
+  type: K,
+  more: Asks[K]['ask'],
+): Promise<Asks[K]['got']> {
+  const got = (await chrome.runtime.sendMessage({ ...more, type })) as {
+    ok: Asks[K]['got'];
+  } | null;
+  if (!got) throw new Error(`no answer to ${type}`);
+  return got.ok;
+}
+
+/** One that never comes is told of too: a script may be stopped at any time, and a frame hang. */
+export const within = <T>(answer: Promise<T>, secs: number): Promise<T> =>
+  Promise.race([
+    answer,
+    new Promise<never>((_, fail) => setTimeout(fail, secs * 1000, new Error('no answer'))),
+  ]);
+
 export type SecondRequest = Pick<LoadRequest, 'vid' | 'cues' | 'label' | 'language' | 'id'>;
 
 export const FONTS = ['system', 'serif', 'rounded', 'mono'] as const;
@@ -175,7 +260,7 @@ export interface Style {
 export const DEFAULT_STYLE: Style = {
   size: 4.6,
   bottom: 8,
-  box: 0.55,
+  box: 0.8,
   color: '#ffffff',
   font: 'system',
   weight: 500,
@@ -289,6 +374,9 @@ export interface Settings {
   /** For AI transcription: the model, and the language spoken, or '' to detect it. */
   quality: AiStart['quality'];
   spoken: string;
+  /** Kept for later: nothing reads these two yet. */
+  diagnostics: boolean;
+  helpTranslate: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -298,6 +386,8 @@ export const DEFAULT_SETTINGS: Settings = {
   bar: true,
   quality: 'balanced',
   spoken: '',
+  diagnostics: true,
+  helpTranslate: true,
 };
 
 export function readSettings(raw: unknown): Settings {
@@ -309,11 +399,86 @@ export function readSettings(raw: unknown): Settings {
     bar: r.bar !== false,
     quality: r.quality === 'fast' || r.quality === 'best' ? r.quality : 'balanced',
     spoken: typeof r.spoken === 'string' && /^[a-z]{0,3}$/.test(r.spoken) ? r.spoken : '',
+    diagnostics: r.diagnostics !== false,
+    helpTranslate: r.helpTranslate !== false,
   };
 }
 
+/**
+ * For every script put in a page: at once, not when all of the page is there. One ad that never
+ * ends loading would keep the popup and the bar waiting for as long.
+ */
+export const NOW = { injectImmediately: true } as const;
+
+/** Where the speech models are kept, once for all sites. */
+export const MODEL_CACHE = 'tsdb-subbot';
+
 /** chrome.storage.sync keys. */
+/** In storage.local: the background of saved styles is as dark as the new one's. */
+export const KEY_DARKER = 'darker';
 export const KEY_STYLE = 'style';
 export const KEY_LANG = 'lang';
+/** What was last translated into. */
+export const KEY_TO = 'translate';
+
+/** Languages offered before a title says which it has. Corpus codes. */
+export const COMMON = [
+  'en',
+  'es',
+  'ea',
+  'fr',
+  'de',
+  'it',
+  'pt',
+  'pb',
+  'nl',
+  'pl',
+  'ru',
+  'tr',
+  'ar',
+  'he',
+  'el',
+  'sv',
+  'no',
+  'da',
+  'fi',
+  'cs',
+  'hu',
+  'ro',
+  'bg',
+  'hr',
+  'sr',
+  'uk',
+  'zh',
+  'zt',
+  'ja',
+  'ko',
+  'vi',
+  'th',
+  'id',
+  'ms',
+  'hi',
+  'fa',
+];
+
+/** On this device: what the bar needs to know, ready to be read by a page. */
+export const KEY_READY = 'ready';
+export interface Ready {
+  version: string;
+  setup: Omit<Setup, 'vid'>;
+}
 export const KEY_SETTINGS = 'settings';
 export const KEY_DUAL = 'dual';
+
+export const COLOR_NAMES: Record<string, string> = {
+  '#ffffff': 'color.white',
+  '#ffd60a': 'color.yellow',
+  '#64d2ff': 'color.cyan',
+  '#30d158': 'color.green',
+  '#ff9f0a': 'color.orange',
+  '#ff6482': 'color.pink',
+  '#000000': 'color.black',
+  '#1c1c1e': 'color.graphite',
+  '#0b1f4d': 'color.navy',
+  '#3b0a2a': 'color.plum',
+};

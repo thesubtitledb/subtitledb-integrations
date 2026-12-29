@@ -132,6 +132,37 @@ describe('fromUrl', () => {
     expect(asked).toBe(1);
   });
 
+  it('asks past the cache when that has all of a large film for a part of it', async () => {
+    const asked: Array<string | undefined> = [];
+    const left = vi.fn();
+    const film = (hosts: boolean) =>
+      fromUrl('https://example.test/film.webm', (async (_: string, init?: RequestInit) => {
+        asked.push(init?.cache);
+        if (init?.cache && hosts)
+          return new Response(new Uint8Array(10), {
+            status: 206,
+            headers: { 'content-range': 'bytes 0-9/300000000' },
+          });
+        return new Response(
+          new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(10)), cancel: left }),
+          {
+            status: 200,
+            headers: { 'content-length': '300000000' },
+          },
+        );
+      }) as typeof fetch);
+    const src = film(true);
+    expect((await src.read(0, 10)).length).toBe(10);
+    await src.read(100, 110);
+    expect(asked).toEqual([undefined, 'no-store', 'no-store']);
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(src.size).toBe(300000000);
+    // A host that has no parts is read as before.
+    asked.length = 0;
+    expect((await film(false).read(0, 10)).length).toBe(10);
+    expect(asked).toEqual([undefined, 'no-store']);
+  });
+
   it('fails a read that a broken download cannot serve, and asks again for the next', async () => {
     let c!: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({

@@ -105,6 +105,42 @@ describe('FedSource', () => {
     expect(has).toHaveBeenCalledTimes(2);
   });
 
+  it('takes a hole in a broadcast for one, and says how long that was when it ends', async () => {
+    const init = media('hls-opus/init.mp4');
+    const has = vi.fn();
+    const hour = { offset: 360_000 };
+    const s = new FedSource(has, true);
+    for (const p of [piece(init), piece(opus(0), hour), piece(opus(3), hour)]) await s.add(p);
+    expect(has.mock.lastCall?.[0]).toHaveLength(1);
+    // Nothing is waited for in it.
+    expect(await s.chunks(360_005, 360_010)).toEqual([]);
+    expect(s.duration).toBe(0);
+    await s.add({ ended: true });
+    expect(s.duration).toBeCloseTo(360_016, 0);
+    // The player was only waiting.
+    await s.add(piece(opus(4), hour));
+    expect(s.duration).toBe(0);
+  });
+
+  it('keeps of a broadcast what is still to be heard, and so much of that', async () => {
+    const s = new FedSource(() => {}, true);
+    const count = async () => (await s.chunks(0, 8)).length;
+    await s.add(piece(media('hls-opus/init.mp4')));
+    for (const n of [0, 1, 2]) await s.add(piece(opus(n)));
+    const all = await count();
+    s.trim([[5, 1e9]]);
+    expect(await count()).toBeLessThan(all * 0.6);
+
+    const has = vi.fn();
+    const long = new FedSource(has, true);
+    await long.add(piece(media('hls-opus/init.mp4')));
+    // Nobody heard any of it: 1200 pieces of 30 kB.
+    for (let i = 0; i < 1200; i++) await long.add(piece(opus(1), { offset: i * 4 }));
+    const [[from, to] = [0, 0]] = (has.mock.lastCall?.[0] ?? []) as Array<[number, number]>;
+    expect(to).toBeCloseTo(4804, 0);
+    expect(from).toBeGreaterThan(500);
+  }, 60_000);
+
   it('goes on in another kind of file', async () => {
     const s = new FedSource();
     const add = (data: Uint8Array, offset: number, fresh: boolean) =>

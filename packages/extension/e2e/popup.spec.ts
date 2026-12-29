@@ -3,6 +3,7 @@ import {
   alignTo,
   barButton,
   barButtons,
+  barShown,
   EXTENSION_ID,
   expect,
   ORIGIN,
@@ -198,23 +199,18 @@ test('the bar on the video syncs and resizes without the popup', async ({ open }
   await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
   await page.mouse.move((box?.x ?? 0) + 210, (box?.y ?? 0) + 210);
 
-  const barShown = () =>
-    popup.evaluate(async (tabId) => {
-      const [got] = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => globalThis.__tsdb?.barShown() ?? false,
-      });
-      return got?.result;
-    }, popup.tabId);
-  await expect.poll(barShown).toBe(true);
+  const shown = () => barShown(popup);
+  await expect.poll(shown).toBe(true);
   await page.mouse.move(900, 650);
   await page.mouse.move(905, 655);
-  await expect.poll(barShown, { timeout: 3000 }).toBe(false);
+  await expect.poll(shown, { timeout: 3000 }).toBe(false);
   await page.mouse.move((box?.x ?? 0) + 200, (box?.y ?? 0) + 200);
   await page.mouse.move((box?.x ?? 0) + 210, (box?.y ?? 0) + 210);
-  await expect.poll(barShown).toBe(true);
+  await expect.poll(shown).toBe(true);
 
   await barButton(page, 'Later');
+  // The mouse rests on the button it has clicked, and the bar goes all the same.
+  await expect.poll(shown).toBe(false);
   // The first line starts at 0:00; half a second later it is not on screen yet.
   await expect.poll(() => showing(popup)).toBe('');
   await barButton(page, 'Bigger text');
@@ -234,7 +230,7 @@ test('the bar on the video syncs and resizes without the popup', async ({ open }
   expect(await barButtons(page)).toContain('AI transcription');
   // Out of sight, but there for the keyboard.
   await page.mouse.move(900, 650);
-  await expect.poll(barShown).toBe(false);
+  await expect.poll(shown).toBe(false);
 });
 
 test('the bar can be closed for a video, and turned off for all', async ({ open }) => {
@@ -254,13 +250,18 @@ test('the bar can be closed for a video, and turned off for all', async ({ open 
   await expect.poll(() => barButtons(page)).toContain('Close for this video');
   await barButton(page, 'Close for this video');
   await gone();
-  // Nor after the page is loaded again and the popup opened on it.
-  await page.reload();
-  const again = await openPopup(popup.context(), page.url());
+  // Nor when the popup is opened on it again.
+  let again = await openPopup(popup.context(), page.url());
   await page.bringToFront();
   await gone();
 
-  // Off and on again brings it back, closed or not.
+  // Loading the page again brings it back, and turning it off and on.
+  await page.reload();
+  await over();
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Close for this video');
+  await barButton(page, 'Close for this video');
+  await gone();
+  again = await openPopup(popup.context(), page.url());
   await again.locator('#setBtn').click();
   await again.locator('#barOn').uncheck();
   await again.locator('#barOn').check();
@@ -353,6 +354,26 @@ test('dark by default; theme and interface language are saved', async ({ open })
   await expect(again.locator('#go')).toHaveAttribute('aria-label', 'Search');
 });
 
+test('diagnostics and help with translations are on, and what is picked is kept', async ({
+  open,
+}) => {
+  const { page, popup } = await open('/two.html');
+  await popup.locator('#setBtn').click();
+  await expect(popup.locator('#diagnostics')).toBeChecked();
+  await expect(popup.locator('#helpTranslate')).toBeChecked();
+  await expect(popup.locator('#helpNote')).toBeHidden();
+  await popup.locator('#helpWhy').click();
+  await expect(popup.locator('#helpNote')).toContainText('This uses your GPU');
+  await expect(popup.locator('#helpTranslate')).toBeChecked();
+  await popup.locator('#diagnostics').uncheck();
+  await popup.locator('#helpTranslate').uncheck();
+
+  const again = await openPopup(popup.context(), page.url());
+  await again.locator('#setBtn').click();
+  await expect(again.locator('#diagnostics')).not.toBeChecked();
+  await expect(again.locator('#helpTranslate')).not.toBeChecked();
+});
+
 test('a video in another origin’s iframe', async ({ open }) => {
   const { page, popup } = await open('/iframe.html');
   // The top page names the film; the player frame only says "Video player".
@@ -428,9 +449,9 @@ test('a typed search with no match says so', async ({ open }) => {
   await typeSearch(popup, 'zzqx no such film qqzx');
   await popup.locator('#go').click();
   await expect(popup.locator('#rstate')).toHaveText('No match', { timeout: 20_000 });
-  // No src yet on these videos: SubBot cannot start, and the popup says why.
-  await expect(popup.locator('#aiStart')).toBeDisabled();
-  await expect(popup.locator('#aiText')).toHaveText('Press play first');
+  // No src yet on these videos: it can be asked for, and says what it waits for.
+  await popup.locator('#aiStart').click();
+  await expect(popup.locator('#ai')).toContainText('Press play first');
 });
 
 test('the worker frame refuses to start a worker without the extension’s token', async ({
@@ -453,4 +474,15 @@ test('the worker frame refuses to start a worker without the extension’s token
     return got;
   }, EXTENSION_ID);
   expect(answered).toBe(false);
+});
+
+test('an ad on the page that never ends loading holds nothing up', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/slow.html`, { waitUntil: 'commit' });
+  await expect(page.locator('#v')).toBeVisible();
+  // Waits for the popup to have found the video.
+  const popup = await openPopup(context, page.url());
+  await expect(popup.locator('#findBtn')).toBeVisible();
+  await popup.locator('#file').setInputFiles(SRT);
+  await expect.poll(() => showing(popup), { timeout: 5000 }).toBe('Hello from a file');
 });

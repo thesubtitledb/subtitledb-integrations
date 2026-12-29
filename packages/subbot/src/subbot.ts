@@ -42,24 +42,29 @@ import {
   type TierModels,
 } from './asr/models.js';
 import { RATE } from './audio/resample.js';
-import { type Cue, CueStore, held, type Tier } from './cues.js';
+import { type Cue, CueStore, held, type Segment, type Tier } from './cues.js';
 import { SubbotError, UNPLAYABLE } from './errors.js';
 import { goesOn, IDENTIFY_WORDS, toAsk, wordCount } from './match.js';
 import { type Plan, planFor, sourceOf } from './players.js';
 import { TrackRenderer } from './render.js';
 import {
   ALONE_MS,
+  EARLY,
   FAR,
   finished,
   Intervals,
   LEAST,
   LIVE,
+  NEAR,
   nextWindow,
   POOL_LEAD,
   QUALITY,
   qualityWorkers,
+  ROLL,
   SEAM,
   type Span,
+  STEP,
+  soFar,
   takesTurns,
   type Window,
   within,
@@ -67,25 +72,29 @@ import {
 import { cuesToVtt } from './vtt.js';
 import { running, takeWarm, warmUp } from './warm.js';
 import {
+  after,
   cutWindow,
   divides,
+  englishFirst,
+  type Heard,
   halves,
   lengthOf,
   linesFrom,
   OTHER,
   oddsOf,
   optionsFor,
-  orEnglish,
   type Stretch,
   speechIn,
   together,
   trust,
+  whole,
 } from './window.js';
 import {
   type Ask,
   type AsrAssets,
   AsrWorker,
   AudioWorker,
+  type Done,
   type Opened,
   type Spawn,
   spawnFrom,
@@ -104,6 +113,16 @@ export interface RunDeps {
    * With it nothing is added to the video, whose player may turn off a track that is not its own.
    */
   draw?: (cues: Cue[]) => void;
+  /**
+   * So many seconds ahead of the viewer it stays, and leaves out what they skipped: for a file
+   * that is loaded a second time to be heard. All of the film without it.
+   */
+  lead?: number;
+  /**
+   * It is a broadcast, of which there is what its player was given: heard from where the viewer
+   * is, for as long as more comes. Nothing before that is waited for.
+   */
+  live?: boolean;
 }
 
 export type SubbotState = TranscribeState;
@@ -168,6 +187,13 @@ const GOES_ON = 120;
  * the credits is not worth that.
  */
 const WORTH = 300;
+/** Of a broadcast this much behind the viewer is kept to be heard again, in seconds. */
+const BEHIND = 300;
+/**
+ * The most milliseconds a second of a broadcast may take the small model, for it to be written
+ * again and again while it is said.
+ */
+const ROLLS_MS = 300;
 type Read = ReturnType<AudioWorker['read']>;
 /** A stretch of the file as it was read, and where somebody speaks in it, in file time. */
 interface Sound {
@@ -199,6 +225,7 @@ export class Subbot {
   private readonly store = new CueStore();
   /** Null: the host draws the lines. */
   private readonly renderer: TrackRenderer | null;
+  private readonly lead: number;
   private readonly covered = new Intervals(SEAM);
   private readonly qualityCovered = new Intervals(SEAM);
   private inflight: Job[] = [];
@@ -274,6 +301,8 @@ export class Subbot {
    * one takes `times` as long. 0 until its first window is done.
    */
   private rate = 0;
+  /** What was written last of a sentence that went on. */
+  private said: { segments: Segment[]; heard: Heard; edge: number; lang: string } | null = null;
   private firstCueAt: number | null = null;
   private readonly startedAt = performance.now();
   /** What has come in of what, by file. */
@@ -295,6 +324,7 @@ export class Subbot {
     this.cfg = req.config as unknown as Config;
     this.signal = req.signal;
     this.spawn = deps.spawn ?? spawnFrom(deps.workerUrl);
+    this.lead = deps.lead ?? Number.POSITIVE_INFINITY;
     this.models = { ...tiersFor(this.cfg) };
     // The page's word stands: the English model has no part in a film in another language.
     if (!['en', 'auto'].includes(this.spoken())) this.models.english = null;
@@ -573,7 +603,7 @@ export class Subbot {
     this.audio?.terminate();
     this.audio = audio;
     this.track = sound;
-    const d = duration || this.media.duration;
+    const d = duration || (this.deps.live ? 0 : this.media.duration);
     this.duration ||= Number.isFinite(d) && d > 0 ? d : 0;
   }
 
@@ -758,7 +788,9 @@ export class Subbot {
 
   private complete(): boolean {
     if (!this.duration || this.rough.length) return false;
-    return this.done.every((tier) => finished(tier, this.duration));
+    // Nobody was there for the start of a broadcast.
+    const from = this.deps.live ? this.media.currentTime : 0;
+    return this.done.every((tier) => finished(tier, this.duration, from));
   }
 
   /** What each tier there is has done. */
@@ -826,23 +858,29 @@ export class Subbot {
   }
 
   /** What a tier does next, for where the viewer is. `but`: were that window not in flight. */
-  private pick(tier: Tier, but?: Job): (Window & { afford: number }) | null {
-    const plan = tier === 'live' ? LIVE : QUALITY;
+  private pick(tier: Tier, but?: Job, lead = this.lead): (Window & { afford: number }) | null {
+    const plan = { ...(tier === 'live' ? LIVE : QUALITY), lead };
     const afford = tier === this.front && !but ? this.afford() : plan.size;
     const t = this.media.currentTime;
+    const rolls = tier === 'live' && this.rolls();
     const after = this.qualityCovered.spans.map(([a, b]): Span => [Math.max(a, t), b]);
     const w = nextWindow(
       t,
       this.taken(tier, but),
       this.duration,
-      { ...plan, size: Math.min(plan.size, 2 * afford + 2, within(this.fed())) },
+      {
+        ...plan,
+        size: rolls ? ROLL : Math.min(plan.size, 2 * afford + 2, within(this.fed())),
+      },
       // With no quality tier the live worker fills the rest of the file itself, and what that
       // one got lost in once it is through. It waits for the language, which may take more than
       // there is from the playhead on.
-      tier === 'quality' ||
-        !this.models.quality ||
-        this.spoken() === 'auto' ||
-        finished(this.qualityCovered, this.duration),
+      lead === Number.POSITIVE_INFINITY &&
+        !this.deps.live &&
+        (tier === 'quality' ||
+          !this.models.quality ||
+          this.spoken() === 'auto' ||
+          finished(this.qualityCovered, this.duration)),
       // As soon as nobody waits it goes to what the English model gave up, and to what a bigger
       // one got lost in further on.
       tier === 'live' && this.hasLead() ? [...this.left, ...after] : [],
@@ -850,7 +888,83 @@ export class Subbot {
     // What a player was given may begin just before the viewer, and is all there is to read.
     const from = this.audio?.has?.find(([a, b]) => a <= t && b > t)?.[0];
     if (w && from !== undefined && w.t0 < from && t < w.t1) w.t0 = from;
+    const upTo = w && this.deps.live ? soFar(w.t0, t, t + this.fed(), rolls ? ROLL : NEAR) : 0;
+    if (w && upTo < w.t1 && this.deps.live) {
+      w.t1 = upTo;
+      delete w.last;
+    }
     return w && { ...w, afford };
+  }
+
+  /**
+   * Whether a broadcast is written while it is said: a sentence from its start on, again and again
+   * as more of it comes. Not before the language is known, nor where that takes too long.
+   */
+  private rolls(): boolean {
+    const quick = this.rate > 0 && this.rate <= ROLLS_MS;
+    return Boolean(this.deps.live && this.audio?.has) && quick && this.spoken() !== 'auto';
+  }
+
+  /**
+   * Writes what there is of window `w`, while `sound`, all of it, is waited for. Each time takes
+   * the place of the one before. Gives the part that ends in a pause as soon as there is one: that
+   * is written once more, and stays.
+   */
+  private async roll(
+    worker: AsrWorker,
+    w: Window,
+    sound: Promise<Sound>,
+    gone: () => Promise<boolean>,
+    signal: AbortSignal,
+  ): Promise<Stretch | null> {
+    let all = false;
+    const came = sound.then(
+      () => {
+        all = true;
+      },
+      () => {
+        all = true;
+      },
+    );
+    let had = w.t0;
+    while (!all && !this.stopped && !this.paused && worker.up) {
+      const t = this.media.currentTime;
+      const edge = Math.min(w.t1, t + this.fed());
+      const step = Math.max(STEP, (1.3 * this.rate * (edge - w.t0)) / 1000);
+      if (edge - had < step || edge - w.t0 < LEAST || w.t0 - t > EARLY) {
+        await Promise.race([came, this.sleep(100)]);
+        if (await gone()) return null;
+        continue;
+      }
+      had = edge;
+      const { audio, track } = this;
+      const got = await this.hear(worker, (audio as AudioWorker).read(w.t0, edge, signal));
+      if (all || (await gone())) return null;
+      const pcm = got.pcm.subarray(0, Math.max(0, Math.floor((edge - got.t0) * RATE)));
+      if (!pcm.length) continue;
+      const cut = cutWindow(pcm, got.t0, edge, got.spans, { at: w.at ?? w.t0, whole: true });
+      const { heard } = cut;
+      if (!heard || cut.paused) return cut;
+      const language = this.around([w.t0, edge]);
+      const opts = optionsFor(heard, language, this.cfg.task === 'translate');
+      const r = await worker.transcribe(heard.pcm, heard.at, edge, opts, signal);
+      if (this.stopped || track !== this.track || (await gone())) return null;
+      const segments = whole(r.segments, heard, edge);
+      const { cues, lost } = linesFrom({ ...r, segments }, heard, edge, 'live');
+      if (lost || !cues.length) continue;
+      this.said = { segments, heard, edge, lang: r.lang };
+      this.store.replace(w.t0, edge, cues, 'live');
+    }
+    return null;
+  }
+
+  /** What was written already of a sentence after `t`, where the one before it ended. */
+  private onward(t: number): Cue[] {
+    const { said } = this;
+    this.said = null;
+    if (!said || said.heard.at > t || said.edge < t + SEAM) return [];
+    const r = { segments: after(said.segments, t), lang: said.lang, ms: 0 } as Done;
+    return linesFrom(r, { ...said.heard, at: t }, said.edge, 'live').cues;
   }
 
   /** Whether a window in flight is still what its tier would do now. */
@@ -917,16 +1031,29 @@ export class Subbot {
       had?.sound ?? this.hear(worker, had?.read ?? audio.read(w.t0, w.t1, unwanted.signal));
     // A part that the player never loads: the viewer has gone past it since.
     const never = () => Boolean(audio.has) && was <= w.t1 && now() > w.t1;
+    if (tier === 'live' && this.rolls()) {
+      const part = await this.roll(worker, w, sound, gone, unwanted.signal);
+      if (part) {
+        unwanted.abort();
+        sound.catch(() => {});
+        return this.take(worker, { tier, ...part });
+      }
+    }
     if (!(await still(sound, never))) {
       unwanted.abort();
       return this.cutNext(tier, worker);
     }
     const { t0, pcm: got, duration, spans: said } = await sound;
     // The lengths in a playlist can add up to less than there is.
-    if (this.duration) this.duration = Math.max(this.duration, duration);
+    if (this.duration || this.deps.live) this.duration = Math.max(this.duration, duration);
     // The last codec frame runs on into the next window. One that is done already would
     // lose its first line to this one.
     const pcm = got.subarray(0, Math.max(0, Math.floor((w.t1 - t0) * RATE)));
+    // A hole in a broadcast, or its end.
+    if (!pcm.length && this.deps.live) {
+      this.mark(tier, w.t0, this.duration ? Math.max(w.t1, this.duration) : w.t1, true);
+      return null;
+    }
     // A file that does not say how long it is ends where nothing more comes.
     if (!pcm.length && !this.duration) {
       this.duration = Math.max(SEAM, w.t0);
@@ -1012,7 +1139,8 @@ export class Subbot {
     const next = job.heard && this.pick(job.tier);
     if (next) {
       // Whole: how much of it the live tier can afford shows when it is its turn.
-      const w = { ...next, t1: Math.min(next.t0 + within(this.fed()) + SEAM, this.end) };
+      const all = Math.min(next.t0 + within(this.fed()) + SEAM, this.end);
+      const w = { ...next, t1: this.deps.live ? next.t1 : all };
       const stop = new AbortController();
       const read = (this.audio as AudioWorker).read(w.t0, w.t1, stop.signal);
       // Not where a viewer waits for this one. And where this worker cannot until it is written,
@@ -1049,13 +1177,10 @@ export class Subbot {
       const opts = optionsFor(heard, told, this.cfg.task === 'translate');
       // Beside another one it takes longer than it would alone.
       const two = this.turns && tier === 'live' && this.pool.some((w) => w.up);
-      let r = await worker.transcribe(heard.pcm, heard.at, t1, opts, job.drop.signal);
-      if (told === 'auto' && !this.stopped) {
-        const en = { ...opts, language: 'en' };
-        r = await orEnglish(r, speech, this.clear, () =>
-          worker.transcribe(heard.pcm, heard.at, t1, en, job.drop.signal),
-        );
-      }
+      const write = (language: string) =>
+        worker.transcribe(heard.pcm, heard.at, t1, { ...opts, language }, job.drop.signal);
+      let r = await write(told === 'auto' ? 'en' : told);
+      if (told === 'auto' && !this.stopped) r = await englishFirst(r, speech, this.clear, write);
       if (tier === this.front && !two) {
         const rate = r.ms / len / (tier === 'live' ? 1 : this.times());
         this.rate = this.rate ? 0.7 * this.rate + 0.3 * rate : rate;
@@ -1089,7 +1214,8 @@ export class Subbot {
           if (this.written(l) > Math.max(1, this.written(this.language))) this.language = l;
       }
       // A window the bigger model got lost in is left to the small one.
-      if (!lost) this.store.replace(t0, end, cues, tier);
+      if (!lost)
+        this.store.replace(t0, end, tier === 'live' ? [...cues, ...this.onward(end)] : cues, tier);
       if (r.early) {
         // The last words came in while it was written.
         if (worker.up) return;
@@ -1172,7 +1298,8 @@ export class Subbot {
         if (job) await this.work(worker, job);
         else {
           // What the bigger model got lost in is left.
-          const over = tier === 'quality' && !this.paused && !this.pick(tier);
+          const all = Number.POSITIVE_INFINITY;
+          const over = tier === 'quality' && !this.paused && !this.pick(tier, undefined, all);
           if (over && !this.complete()) this.takeBack();
           await this.sleep(400);
         }
@@ -1214,10 +1341,13 @@ export class Subbot {
     const by = this.done;
     // The audio worker keeps what it read of a stream. What every tier has done is not read
     // again, but for the edge of the window next to it.
-    if (this.duration && (tier === 'quality' || !this.models.quality)) {
+    const { live } = this.deps;
+    if (live || (this.duration && (tier === 'quality' || !this.models.quality))) {
+      const from = live ? Math.max(0, this.media.currentTime - BEHIND) : 0;
       const left = new Intervals();
-      for (const [a, b] of by.flatMap((one) => one.gaps(0, this.duration))) left.add(a - 1, b + 1);
+      for (const [a, b] of by.flatMap((one) => one.gaps(from, this.end))) left.add(a - 1, b + 1);
       this.audio?.trim(left.spans);
+      if (live) this.forget(from);
     }
     // A window that was in flight when captions went off is kept, but not reported. Nor is
     // what is done before the first model is all in: what is shown then is the download.
@@ -1234,6 +1364,13 @@ export class Subbot {
       duration: this.duration,
       language: this.language,
     });
+  }
+
+  /** What a broadcast sounded like before `t` tells nothing any more, and there is no end to it. */
+  private forget(t: number): void {
+    this.tongues = this.tongues.filter(([at], i, all) => at >= t || i >= all.length - 3);
+    for (const tier of ['live', 'quality'] as const)
+      this.sounds[tier] = this.sounds[tier].filter((w) => w.span[1] >= t);
   }
 
   /**
