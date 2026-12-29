@@ -25,14 +25,19 @@ export class Plan {
   private readonly shown: Float64Array;
   /** A clip of a few minutes is cut into stretches with no gaps between, to hear all of it. */
   private readonly step: number;
+  private readonly end: number;
 
   constructor(
-    private readonly lines: readonly Span[],
-    private readonly duration: number,
+    lines: readonly Span[],
+    duration: number,
     private readonly length: number,
   ) {
     this.step = duration < CLIP * length ? length / BIN : 1;
-    const n = Math.ceil(duration / BIN);
+    // What comes after the last line is the credits.
+    const last = Math.max(length, ...lines.slice(-20).map((l) => l[1]));
+    this.end = Math.min(duration, last + length);
+    // Not to the end of the film: a file can give any length as its own.
+    const n = Math.ceil(this.end / BIN);
     this.starts = new Float64Array(n + 1);
     this.shown = new Float64Array(n + 1);
     const add = (sums: Float64Array, t: number, by: number) => {
@@ -81,10 +86,8 @@ export class Plan {
 
   /** The `n`th stretch of the film: near its place, where the lines tell most. */
   stretch(n: number, taken: readonly Span[]): number | null {
+    const { end } = this;
     const place = PLACES[n % PLACES.length] as number;
-    // What comes after the last line is the credits.
-    const last = Math.max(this.length, ...this.lines.slice(-20).map((l) => l[1]));
-    const end = Math.min(this.duration, last + this.length);
     for (let reach = Math.max(2 * this.length, end / 12); ; reach *= 2) {
       const from = Math.max(0, place * end - reach);
       const to = Math.min(end, place * end + reach);

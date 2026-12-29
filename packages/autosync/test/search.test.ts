@@ -67,6 +67,13 @@ describe('where a file belongs on the film', () => {
     expect(right).toBeGreaterThan(36);
   });
 
+  it('does not mind a film that gives far too long a time as its length', async () => {
+    const given = file((t) => t - 4.2);
+    const p = await search(given, sound(speech, 1e12));
+    expect(p.sure).toBeGreaterThan(LIMITS.sure);
+    expect(off(p, given, lines)).toBeLessThan(0.3);
+  });
+
   it('does not take luck for a match in a file of a few lines', async () => {
     let wrong = 0;
     for (let seed = 1; seed <= 20; seed++) {
