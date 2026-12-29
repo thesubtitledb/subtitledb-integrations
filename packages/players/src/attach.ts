@@ -19,6 +19,7 @@ import {
   type SyncResult,
   sameOffer,
   subtitleMime,
+  trackLanguage,
   UnknownPlayerError,
 } from '@subtitledb/core';
 import { attachSubtitleDb as attachToVideo } from '@subtitledb/html5';
@@ -424,7 +425,7 @@ function attachViaApi(
       url,
       format,
       label: candidateLabel(candidate),
-      language: candidate.subtitle.language,
+      language: trackLanguage(candidate),
       candidate,
     };
   }

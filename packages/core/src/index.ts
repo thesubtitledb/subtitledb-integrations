@@ -45,7 +45,7 @@ export {
   localeLanguages,
 } from './languages.js';
 export type { Candidate, MatchOptions, MatchResult, MatchTier } from './match.js';
-export { candidateLabel, findSubtitles, similarity } from './match.js';
+export { candidateLabel, findSubtitles, plainText, similarity, trackLanguage } from './match.js';
 export type {
   LoadedQuery,
   QueryConvert,

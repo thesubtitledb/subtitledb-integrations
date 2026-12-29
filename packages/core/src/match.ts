@@ -32,8 +32,29 @@ export interface Candidate {
   synthetic?: true;
 }
 
+/** Plain characters in place of the ones that make markup. */
+const PLAIN: Record<string, string> = { '<': '(', '>': ')', '&': '+', '"': "'" };
+
 /**
- * What a viewer reads in the captions menu.
+ * Text from the API for a player to show. Several players write a label into their page
+ * as HTML, and anyone can name an upload, so what could be read as markup is replaced
+ * here, for every adapter.
+ */
+export function plainText(s: string): string {
+  return s.replace(/[<>&"]/g, (c) => PLAIN[c] as string);
+}
+
+/**
+ * The language code of a track, 'und' when what the API sent is no code. Players build
+ * ids and attributes from it.
+ */
+export function trackLanguage(c: Candidate): string {
+  const { language } = c.subtitle;
+  return /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(language) ? language : 'und';
+}
+
+/**
+ * What a viewer reads in the captions menu. Safe for a player that draws it as HTML.
  *
  * One function, because three adapters had three versions of it and a menu is the
  * only place a viewer meets this integration at all. The hard part is that most of
@@ -48,7 +69,9 @@ export function candidateLabel(c: Candidate): string {
   // media's own audio transcribed on the device, so it is labelled as such and marked
   // with the language it will produce rather than a cue count it does not have yet.
   if (c.synthetic) {
-    return s.language === 'und' ? 'AI subtitles' : `AI subtitles (${languageName(s.language)})`;
+    return s.language === 'und'
+      ? 'AI subtitles'
+      : plainText(`AI subtitles (${languageName(s.language)})`);
   }
   const bits: string[] = [languageName(s.language)];
   if (s.hearing_impaired) bits.push('HI');
@@ -56,7 +79,7 @@ export function candidateLabel(c: Candidate): string {
   const release = s.release_name?.trim();
   if (release) bits.push(release.slice(0, 40).trim());
   else if (s.cues > 0) bits.push(`${s.cues} lines`);
-  return bits.join(' - ');
+  return plainText(bits.join(' - '));
 }
 
 export interface MatchResult {

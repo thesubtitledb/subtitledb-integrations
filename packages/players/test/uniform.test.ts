@@ -1,5 +1,6 @@
 import { attachSubtitleDb as attachToVideo } from '@subtitledb/html5';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bundleSubtitle, movieBundle } from '../../core/test/fixtures.js';
 import { attachedTo, attachSubtitleDb, BINDINGS } from '../src/index.js';
 import {
   blobs,
@@ -124,6 +125,40 @@ describe('every binding honours the same options', () => {
       if (name !== 'shaka') expect([name, published(target).length]).toEqual([name, 0]);
     });
   }
+
+  it('hands no player markup from the API, in a label or a language', async () => {
+    const release_name = '<img src=x onerror="alert(1)">';
+    const language = 'en"><b>';
+    const strings = (v: unknown): string[] =>
+      typeof v === 'string'
+        ? [v]
+        : v && typeof v === 'object'
+          ? Object.values(v).flatMap(strings)
+          : [];
+    for (const [name, make] of Object.entries(FAKES)) {
+      installDom();
+      const { client: api } = client([
+        {
+          match: /by-imdb/,
+          body: movieBundle([bundleSubtitle({ id: 1, language, release_name })]),
+        },
+      ]);
+      const target = make();
+      const handle = attachSubtitleDb(target, { client: api, hint: { imdbId: 'tt0133093' } });
+      await handle.refresh();
+      const [first] = handle.tracks();
+      if (!first) throw new Error('no candidate to select');
+      await handle.select(first);
+      const got = published(target).map((t) => ({
+        ...(t as object),
+        parent: null,
+        candidate: null,
+      }));
+      expect([name, got.length]).toEqual([name, 1]);
+      expect([name, strings(got).filter((s) => /[<>&"]/.test(s))]).toEqual([name, []]);
+      handle.destroy();
+    }
+  });
 
   it('identifies the media the same way on every player when no hint is given', async () => {
     // Configuration is optional, and it has to be optional everywhere. Without this

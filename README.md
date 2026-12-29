@@ -197,6 +197,10 @@ Core also exports what `attach` is built from: the ranking (`findSubtitles`, `qu
 language codes, format conversion (`toVtt`, `decodeBytes`, cue `shift` and `rescale`),
 the request cache and the error classes; `packages/core/src/index.ts` lists each one.
 
+A `label` holds no HTML, so a menu may draw it either way. The other names in a result
+(`release`, `title.name`, `subtitle.release_name`) are as the API sent them, and uploaders
+choose release names: put them in a page as text, or through `plainText()`.
+
 ### @subtitledb/players
 
 ```js

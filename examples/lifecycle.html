@@ -42,6 +42,7 @@
     </main>
 
     <script type="module">
+      import { plainText } from '@subtitledb/core';
       import { attachSubtitleDb, observeSubtitleDb } from '@subtitledb/players';
 
       const SRC = 'media/sample.webm';
@@ -81,7 +82,9 @@
         const tracks = handle?.tracks() ?? [];
         count.textContent = tracks.length ? `(${tracks.length})` : '';
         list.innerHTML = tracks.length
-          ? tracks.map((c) => `<li>${c.subtitle.language} ${c.subtitle.format}</li>`).join('')
+          ? tracks
+              .map((c) => `<li>${plainText(`${c.subtitle.language} ${c.subtitle.format}`)}</li>`)
+             .join('')
           : '<li class="muted">nothing yet</li>';
       }
 
