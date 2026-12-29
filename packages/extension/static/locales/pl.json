@@ -152,7 +152,7 @@
   "sync.already": "Już zsynchronizowane",
   "sync.unsure": "Nie udało się zsynchronizować",
   "bar.details": "Szczegóły",
-  "bar.closeAll": "Zamknij i usuń napisy dla tego wideo",
+  "bar.closeAll": "Zamknij i usuń napisy",
   "run.small": "Mały model",
   "run.large": "Większy model",
   "run.first": "Pierwsza linia po",

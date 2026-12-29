@@ -585,7 +585,7 @@ test('how far it is, in the menu, and closing that takes the subtitle too', asyn
   await over();
   await expect.poll(() => barButtons(page)).toContain('AI transcription');
   // There is nothing to take off yet, and nothing to tell.
-  expect(await barButtons(page)).not.toContain('Close and remove subtitles for this video');
+  expect(await barButtons(page)).not.toContain('Close and remove subtitles');
   expect(await barButtons(page)).not.toContain('Details');
   await barButton(page, 'AI transcription');
   await expect.poll(() => barButtons(page), { timeout: 60_000 }).toContain('Details');
@@ -599,7 +599,7 @@ test('how far it is, in the menu, and closing that takes the subtitle too', asyn
   // It goes with the menu.
   await page.mouse.move(400, 500);
   await expect.poll(() => said(page)).not.toContain('First line after');
-  const all = 'Close and remove subtitles for this video';
+  const all = 'Close and remove subtitles';
   await expect
     .poll(
       async () => {
@@ -748,9 +748,13 @@ test('a broadcast that only gets longer is known as one', async ({ open }) => {
 test('a broadcast of which only the last half minute is kept has the bar too', async ({ open }) => {
   const { page, popup } = await open('/live.html?grows=1&before=20&ahead=8&keep=20');
   await page.bringToFront();
-  await expect.poll(() => barShown(popup), { timeout: 30_000 }).toBe(true);
-  await page.mouse.move(200, 200);
-  await page.mouse.move(210, 210);
+  // It shows itself for a moment, which may be over before the popup is there.
+  const seen = async () => {
+    await page.mouse.move(200, 200);
+    await page.mouse.move(210, 210);
+    return barShown(popup);
+  };
+  await expect.poll(seen, { timeout: 30_000 }).toBe(true);
   await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
   // It is a film until it has got longer.
   await expect

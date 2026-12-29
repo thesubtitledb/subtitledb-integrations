@@ -152,7 +152,7 @@
   "sync.already": "이미 맞음",
   "sync.unsure": "싱크 실패",
   "bar.details": "자세히",
-  "bar.closeAll": "이 동영상에서 닫고 자막 제거",
+  "bar.closeAll": "닫고 자막 제거",
   "run.small": "작은 모델",
   "run.large": "큰 모델",
   "run.first": "첫 자막까지",

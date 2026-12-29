@@ -152,7 +152,7 @@
   "sync.already": "Already in sync",
   "sync.unsure": "Could not sync",
   "bar.details": "Details",
-  "bar.closeAll": "Close and remove subtitles for this video",
+  "bar.closeAll": "Close and remove subtitles",
   "run.small": "Small model",
   "run.large": "Larger model",
   "run.first": "First line after",

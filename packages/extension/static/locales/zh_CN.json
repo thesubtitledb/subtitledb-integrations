@@ -152,7 +152,7 @@
   "sync.already": "本来就同步",
   "sync.unsure": "无法同步",
   "bar.details": "详情",
-  "bar.closeAll": "对此视频关闭并移除字幕",
+  "bar.closeAll": "关闭并移除字幕",
   "run.small": "小模型",
   "run.large": "较大模型",
   "run.first": "首行用时",

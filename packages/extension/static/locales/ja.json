@@ -152,7 +152,7 @@
   "sync.already": "すでに同期済み",
   "sync.unsure": "同期できませんでした",
   "bar.details": "詳細",
-  "bar.closeAll": "この動画では閉じて字幕を削除",
+  "bar.closeAll": "閉じて字幕を削除",
   "run.small": "小さいモデル",
   "run.large": "大きいモデル",
   "run.first": "最初の字幕まで",

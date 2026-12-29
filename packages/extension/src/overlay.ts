@@ -92,9 +92,9 @@ const CSS = `
 .bar .look .pair button{width:24px;font-size:15px}
 .bar .look output{min-width:42px}
 .bar .look .pair>span{color:inherit}
-.bar .site{all:unset;display:flex;align-items:center;gap:9px;padding:5px 8px;border-radius:7px;
+.bar .site{all:unset;display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 8px 6px;border-radius:7px;
   color:var(--dim);font-size:12px;cursor:pointer}
-.bar .site:hover{color:#fff;background:rgba(255,255,255,.12)}
+.bar .site:hover{color:#fff}
 .bar .site:focus-visible{outline:2px solid #0a84ff;outline-offset:-2px}
 .bar .site svg{width:38px;height:16px;flex:none;fill:initial;stroke:none}
 .bar .row small{margin-inline-start:auto;padding-inline-start:12px;font:inherit;line-height:1.5;color:var(--dim);
@@ -744,7 +744,6 @@ export class Overlay {
       line(),
       this.closeAllBtn,
       row(t('bar.close'), 'close', () => a.close()),
-      line(),
       site(),
     );
     menu.hidden = true;
@@ -1185,11 +1184,11 @@ export class Overlay {
     // A button reached with the keyboard keeps the bar up while it has focus; one that was
     // clicked has it too, and does not.
     // The same while something runs and somebody points at it, to read how it goes. A mouse that
-    // was only left there is not in the way of the film for long.
+    // was only left there is not in the way of the film for long, unless the details are open.
     const read =
       this.menuOpen &&
       (Boolean(this.menu.dataset.page) ||
-        (!this.run.hidden && performance.now() - this.movedAt < READ_MS)) &&
+        (!this.run.hidden && (this.more || performance.now() - this.movedAt < READ_MS))) &&
       this.bar.matches(':hover');
     const up =
       this.useful &&

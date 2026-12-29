@@ -23,7 +23,7 @@ steps, "Auto sync", its size, and hiding or removing it. All of it fades 2.5 s a
 The popup says the same as the label, and follows what is done on the video.
 "Details", while something runs, opens how far it is under that: the film as a strip with what was
 listened to and where somebody speaks, each model, how soon the first line came, the speed and the
-language, each only where it is known. "Close and remove subtitles for this video" and "Close for this
+language, each only where it is known. "Close and remove subtitles" and "Close for this
 video" are for as long as the tab is open; Settings turns the label off for all,
 and turned on again it is back everywhere. The style page has
 presets, font, weight, size, text and background colour, text edge, background opacity
