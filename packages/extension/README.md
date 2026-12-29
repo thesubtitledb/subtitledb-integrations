@@ -130,12 +130,15 @@ call it.
 | `src/streams.ts`              | the playlists the page has fetched                                                                                                                  |
 | `src/stretches.ts`            | which of the loaded parts auto sync hears next                                                                                                      |
 | `src/worker-host.ts`          | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin                                                                  |
+| `src/near.ts`, `src/guard.ts` | what the workers may read in the viewer's own network                                                                                               |
 | `src/api.ts`                  | client name `chrome-extension` or `firefox-extension`, and a User-Agent naming the extension                                                        |
 
 SubBot's workers run in `worker.html` so their fetches carry the extension's host
 access and its model cache is shared by every site. The frame is in the page, so it
 starts a worker only for a token the content script sent it through `runtime`
-messaging, which page scripts cannot reach. A page sent with
+messaging, which page scripts cannot reach. Such a worker reads nothing in the viewer's own
+network or computer, whatever a page or a playlist names there, unless the page itself is
+there or its video already plays from there. A page sent with
 `Cross-Origin-Embedder-Policy` lets the frame start a worker only when the extension's own
 files carry that header too, which `cross_origin_embedder_policy` in the Chrome manifest
 gives them.

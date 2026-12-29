@@ -49,6 +49,7 @@ import { unreadable } from './ai-check.js';
 import { CLIENT } from './api.js';
 import { sortCues } from './cues.js';
 import { findBySound, OPENING } from './find.js';
+import { allowedNear } from './near.js';
 import {
   type AiStart,
   type AiStatus,
@@ -145,7 +146,7 @@ function create(): AiApi {
     const ac = new AbortController();
     let sound: Played | null = null;
     const asr = new AsrWorker(
-      bridge(),
+      bridge(video),
       {
         wasmUrl: chrome.runtime.getURL('subbot.wasm'),
         modelUrl: modelUrl(model),
@@ -181,8 +182,8 @@ function create(): AiApi {
     );
     const limit = Math.min(OPENING, video.duration || OPENING);
     try {
-      const { feed } = await sourceOf(video, bridge(), ac.signal);
-      sound = await open(video, bridge(feed));
+      const { feed } = await sourceOf(video, bridge(video), ac.signal);
+      sound = await open(video, bridge(video, feed));
       ac.signal.throwIfAborted();
       const got = await findBySound(sound, asr, {
         spoken: req.spoken,
@@ -287,8 +288,8 @@ function create(): AiApi {
     };
     const text = serialize(cues);
     try {
-      const from = await sourceOf(video, bridge(), ac.signal);
-      const spawn = bridge(from.feed);
+      const from = await sourceOf(video, bridge(video), ac.signal);
+      const spawn = bridge(video, from.feed);
       const r = from.asPlayed
         ? await syncByEar(video, text, ac.signal, spawn, (on) => {
             idle = on;
@@ -379,7 +380,7 @@ function create(): AiApi {
 
     let from: From | undefined;
     try {
-      from = await sourceOf(video, bridge(), ac.signal);
+      from = await sourceOf(video, bridge(video), ac.signal);
     } catch (err) {
       return fail(err);
     }
@@ -407,7 +408,7 @@ function create(): AiApi {
         runTranscription(t, {
           workerUrl: chrome.runtime.getURL('subbot-worker.js'),
           wasmUrl: chrome.runtime.getURL('subbot.wasm'),
-          spawn: bridge(from.feed),
+          spawn: bridge(video, from.feed),
           draw(cues) {
             if (mine !== run) return;
             const now = cues.map((c) => ({
@@ -624,7 +625,7 @@ function frameHost(): Promise<{ win: Window; token: string }> {
 }
 
 /** `feed`: where the sound is to be read from, instead of the video's own address. */
-function bridge(feed: Feed | null = null): Spawn {
+function bridge(video: HTMLVideoElement, feed: Feed | null = null): Spawn {
   const origin = new URL(chrome.runtime.getURL('')).origin;
   return () => {
     const ch = new MessageChannel();
@@ -657,7 +658,10 @@ function bridge(feed: Feed | null = null): Spawn {
       else if (d.k === 'e') w.onerror?.({ message: d.message });
     };
     frameHost()
-      .then(({ win, token }) => win.postMessage({ tsdb: 'spawn', token }, origin, [ch.port2]))
+      .then(({ win, token }) => {
+        const near = allowedNear(self.origin, video);
+        win.postMessage({ tsdb: 'spawn', token, near }, origin, [ch.port2]);
+      })
       .catch((err) => w.onerror?.({ message: String(err?.message ?? err) }));
     return w;
   };

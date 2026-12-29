@@ -104,7 +104,7 @@ export function manifest(target) {
   return m;
 }
 
-async function bundle(target, out) {
+export async function bundle(target, out) {
   const common = {
     bundle: true,
     platform: 'browser',
@@ -130,10 +130,11 @@ async function bundle(target, out) {
     },
     outdir: out,
   });
-  // A module worker, as the CDN loader builds it.
+  // A module worker, as the CDN loader builds it, with what it may fetch decided before it runs.
   await build({
     ...common,
     format: 'esm',
+    inject: [join(here, 'src/guard.ts')],
     entryPoints: { 'subbot-worker': ALIAS['@subtitledb/subbot/worker'] },
     outdir: out,
   });
