@@ -62,12 +62,12 @@ it('allows all to a page that is there, and to another only the hosts its player
   expect(await allowed(page, playing('https://cdn.example/a.mp4'))).toBe('');
   expect(await allowed('null', playing('blob:https://example.com/1'))).toBe('');
   expect(ask).not.toHaveBeenCalled();
-  expect(await allowed(page, playing(local))).toBe('127.0.0.1:11470');
+  expect(await allowed(page, playing(local))).toBe('http://127.0.0.1:11470');
   // A player that feeds the video itself.
   const fed = playing('blob:https://example.com/1');
   const read = ['https://cdn.example/a.m3u8', 'http://nas:8096/a.m3u8', 'http://nas:8096/b.m3u8'];
-  expect(await allowed(page, fed, read)).toBe('nas:8096');
-  expect(await allowed(page, fed, read)).toBe('nas:8096');
+  expect(await allowed(page, fed, read)).toBe('http://nas:8096');
+  expect(await allowed(page, fed, read)).toBe('http://nas:8096');
   // Each is asked once.
   expect(ask).toHaveBeenCalledTimes(2);
 });
@@ -78,6 +78,35 @@ it('does not allow a host that does not let the page read it', async () => {
   };
   const video = playing('http://192.168.1.1/a.mp4');
   expect(await allowedNear('https://example.com', video, [], ask)).toBe('');
+});
+
+it('asks http and https apart, a silent server once for all, and after a no again later', async () => {
+  vi.useFakeTimers();
+  const page = 'https://example.com';
+  const video = playing('blob:https://example.com/1');
+  // Port 443 says yes, port 80 nothing at all.
+  const ask = vi.fn((url: string, init: RequestInit) =>
+    url.startsWith('https:')
+      ? Promise.resolve(new Response())
+      : new Promise<Response>((_, no) =>
+          init.signal?.addEventListener('abort', () => no(new DOMException('', 'AbortError'))),
+        ),
+  );
+  const start = () =>
+    allowedNear(page, video, ['https://box/a.m3u8', 'http://box/a.m3u8'], ask as typeof fetch);
+  const both = Promise.all([start(), start()]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await both).toEqual(['https://box', 'https://box']);
+  expect(ask).toHaveBeenCalledTimes(2);
+  // Without another wait.
+  expect(await start()).toBe('https://box');
+  expect(ask).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(60_000);
+  const later = start();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await later).toBe('https://box');
+  expect(ask).toHaveBeenCalledTimes(3);
+  vi.useRealTimers();
 });
 
 it('counts a playlist only when the page got to see its answer', () => {
@@ -111,7 +140,7 @@ describe('a request', () => {
   it('goes out to the internet, to the extension’s own files and to what is allowed', async () => {
     // Without a header that says who may read it: Chrome asks for that in the name of nobody.
     const ask = answers(new Response());
-    const far = farFetch('nas:8096 127.0.0.1:11470', ask);
+    const far = farFetch('https://nas http://127.0.0.1:11470', ask);
     for (const url of [
       'https://cdn.example/a.ts',
       'chrome-extension://abcdefgh/subbot.wasm',
@@ -121,6 +150,8 @@ describe('a request', () => {
     expect(ask).toHaveBeenCalledTimes(3);
     await expect(far('http://127.0.0.2:11470/')).rejects.toThrow(TypeError);
     await expect(far('http://127.0.0.1/')).rejects.toThrow(TypeError);
+    // Another port, though neither address has one.
+    await expect(far('http://nas/')).rejects.toThrow(TypeError);
     expect(ask).toHaveBeenCalledTimes(3);
     await farFetch('*', ask)('http://192.168.1.1/');
     expect(ask).toHaveBeenCalledTimes(4);

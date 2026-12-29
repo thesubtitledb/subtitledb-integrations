@@ -138,8 +138,10 @@ access and its model cache is shared by every site. The frame is in the page, so
 starts a worker only for a token the content script sent it through `runtime`
 messaging, which page scripts cannot reach. Such a worker reads nothing in the viewer's own
 network or computer, whatever a page or a playlist names there, unless the page itself is
-there or its player already reads from there and the server lets the page do so. The check is
-by name: a public name for a private address passes. A page sent with
+there or its player already reads from there and the server lets the page do so. That is asked
+once per server (scheme, host and port), not per path. Against a page whose service worker
+forges the answer it holds in Chrome only. The check is by name: a public name for a private
+address passes. A page sent with
 `Cross-Origin-Embedder-Policy` lets the frame start a worker only when the extension's own
 files carry that header too, which `cross_origin_embedder_policy` in the Chrome manifest
 gives them.

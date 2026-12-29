@@ -31,19 +31,31 @@ const near = (url: string) => {
   return host !== '' && isNear(host);
 };
 
-/** Longest that a host may take to answer, in ms. */
+/** Longest that a server may take to answer, in ms. */
 const ANSWER_MS = 10_000;
-/** The hosts that let the page read them. */
-const open = new Set<string>();
+/** A no is good for so long, in ms: the server may only have been off. */
+const NO_MS = 60_000;
+/** What each server was found to do, or is being asked. */
+const known = new Map<string, Promise<boolean>>();
 
 /**
- * Whether the host lets the page read it. To be asked by the content script: there the request
- * carries the page's origin, the browser checks the answer as it does for the page, and the
- * page's service worker, which can answer in the name of any host, does not get to see it.
+ * Whether the server lets the page read it. To be asked by the content script: there the request
+ * carries the page's origin and the browser checks the answer as it does for the page. In Chrome
+ * the page's service worker, which can answer in the name of any server, does not get to see it.
+ * In Firefox it probably does, so there a page that forges answers is not found out.
  */
-async function lets(url: string, ask: typeof fetch): Promise<boolean> {
-  const { host } = new URL(url);
-  if (open.has(host)) return true;
+function lets(url: string, ask: typeof fetch): Promise<boolean> {
+  const { origin } = new URL(url);
+  let answer = known.get(origin);
+  if (!answer) {
+    answer = asked(url, ask);
+    known.set(origin, answer);
+    void answer.then((yes) => yes || setTimeout(() => known.delete(origin), NO_MS));
+  }
+  return answer;
+}
+
+async function asked(url: string, ask: typeof fetch): Promise<boolean> {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), ANSWER_MS);
   try {
@@ -53,7 +65,6 @@ async function lets(url: string, ask: typeof fetch): Promise<boolean> {
       headers: { range: 'bytes=0-0' },
       signal: stop.signal,
     });
-    open.add(host);
     return true;
   } catch {
     return false;
@@ -66,7 +77,7 @@ async function lets(url: string, ask: typeof fetch): Promise<boolean> {
 
 /**
  * What a video's worker may read there. "*": all, for a page that is there itself. "": nothing.
- * Else the hosts, with their ports, that its player reads from already, as Stremio's does from
+ * Else the origins of the servers that its player reads from already, as Stremio's does from
  * this computer, and that let the page do so: the video's own, and those of `read`, playlists
  * whose answer the page got to see.
  */
@@ -78,11 +89,11 @@ export async function allowedNear(
 ): Promise<string> {
   if (near(origin)) return '*';
   const from = video.readyState > 0 ? [video.currentSrc, ...read] : read;
-  const urls = new Map(from.filter(near).map((url) => [new URL(url).host, url]));
-  const hosts = await Promise.all(
-    [...urls].map(async ([host, url]) => ((await lets(url, ask)) ? host : '')),
+  const urls = new Map(from.filter(near).map((url) => [new URL(url).origin, url]));
+  const servers = await Promise.all(
+    [...urls].map(async ([origin, url]) => ((await lets(url, ask)) ? origin : '')),
   );
-  return hosts.filter(Boolean).join(' ');
+  return servers.filter(Boolean).join(' ');
 }
 
 /**
@@ -90,11 +101,11 @@ export async function allowedNear(
  * one that leads to a private address is not noticed.
  */
 export function farFetch(allowed: string, ask: typeof fetch): typeof fetch {
-  const hosts = allowed.split(' ');
+  const servers = allowed.split(' ');
   const refuse = (url: string) => {
     if (!/^https?:/.test(url) || allowed === '*' || !near(url)) return;
-    const { host } = new URL(url);
-    if (!hosts.includes(host)) throw new TypeError(`${host} is in the viewer's own network`);
+    const { origin } = new URL(url);
+    if (!servers.includes(origin)) throw new TypeError(`${origin} is in the viewer's own network`);
   };
   return async (input, init) => {
     refuse(

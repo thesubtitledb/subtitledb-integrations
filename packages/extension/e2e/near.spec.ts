@@ -84,7 +84,7 @@ test('only a host that lets the page read it is allowed, whatever a service work
     expression: `${outputFiles[0]?.text}
       near.allowedNear('https://example.com', { readyState: 0, currentSrc: '' }, ${JSON.stringify(urls)})`,
   });
-  expect(result.value).toBe(new URL(open.url).host);
+  expect(result.value).toBe(open.url);
   // As they were asked: in the page's name, and without asking first whether they may be.
   const once = { origin: site.url, range: 'bytes=0-0', method: 'GET' };
   expect(open.asked).toEqual([once]);
