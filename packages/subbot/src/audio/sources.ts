@@ -66,7 +66,7 @@ export function sniff(head: Uint8Array): 'mp4' | 'mkv' | 'ts' | 'm3u8' | 'mpd' |
   if (head.length >= 376 && head[0] === 0x47 && head[188] === 0x47) return 'ts';
   const text = new TextDecoder().decode(head.subarray(0, 512));
   if (text.startsWith('#EXTM3U')) return 'm3u8';
-  if (/^\s*(<\?xml[^>]*>)?\s*<MPD/.test(text)) return 'mpd';
+  if (/^\s*(<\?xml[^>]*>\s*)?<MPD/.test(text)) return 'mpd';
   return null;
 }
 

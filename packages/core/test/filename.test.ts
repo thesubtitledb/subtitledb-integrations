@@ -218,4 +218,10 @@ describe('parseFilename', () => {
       expect(got.group, name).toBe('YTS.MX');
     }
   });
+
+  it('takes no time over a name with a long run of blanks', () => {
+    const at = performance.now();
+    parseFilename(`Film${' '.repeat(5000)}!`);
+    expect(performance.now() - at).toBeLessThan(500);
+  });
 });

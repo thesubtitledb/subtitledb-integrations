@@ -66,6 +66,25 @@ describe('fit', () => {
 });
 
 describe('withoutHearingImpaired', () => {
+  it('takes no time over a line made to be slow', () => {
+    const n = 20_000;
+    const lines = [
+      `${' '.repeat(n)}!`,
+      `-${'\t '.repeat(n)}!`,
+      `${'[a] '.repeat(n)}!`,
+      '['.repeat(n),
+      '('.repeat(n),
+      '<'.repeat(n),
+      '<b> '.repeat(n),
+      `${'<i></i> '.repeat(n)}!`,
+    ];
+    for (const line of lines) {
+      const at = performance.now();
+      withoutHearingImpaired(line);
+      expect(performance.now() - at, line.slice(0, 12)).toBeLessThan(500);
+    }
+  });
+
   it.each([
     ['[door slams]\nWho is there?', 'Who is there?'],
     ['JOHN: Get down!', 'Get down!'],
