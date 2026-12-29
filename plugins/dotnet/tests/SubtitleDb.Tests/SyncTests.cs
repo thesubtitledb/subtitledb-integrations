@@ -87,6 +87,19 @@ namespace SubtitleDb.Tests
             Assert.DoesNotContain("part.wav", err.Message, StringComparison.Ordinal);
         }
 
+        [Theory]
+        [InlineData("call.g722", "-ar", "16000", "-ac", "1")]
+        [InlineData("clip.swf", "-ar", "44100", "-c:a", "mp3")]
+        [InlineData("stream.m3u8", "-c:a", "aac", "-hls_time", "2")]
+        public async Task Sound_formats_and_streams_are_read(string name, params string[] how)
+        {
+            var video = Path.Combine(Scratch(), name);
+            Run("ffmpeg", new[] { "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=d=6" }.Concat(how).Append(video).ToArray());
+
+            var info = await new Ffmpeg("ffmpeg", "ffprobe").ProbeAsync(video, CancellationToken.None);
+            Assert.Equal("audio", Assert.Single(info.Streams).Type);
+        }
+
         [Fact]
         public void One_line_is_on_at_a_time_however_many_cues_draw_it()
         {

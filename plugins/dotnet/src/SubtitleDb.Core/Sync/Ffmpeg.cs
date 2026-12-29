@@ -56,9 +56,12 @@ namespace SubtitleDb.Core.Sync
         /// open others. So a video is read as one of these. The same as packages/server/src/media.ts.
         /// </summary>
         private const string Films =
-            "aac,ac3,aiff,amr,ape,asf,au,av1,avi,caf,dts,dtshd,dv,eac3,evc,flac,flv,gxf,h264,hevc,ivf,loas,"
-            + "m4v,matroska,mlp,mov,mp3,mpc,mpc8,mpeg,mpegts,mpegvideo,mxf,nsv,nut,nuv,obu,ogg,pva,rm,tak,"
-            + "truehd,tta,ty,vc1,vivo,voc,vvc,w64,wav,wtv,wv";
+            "aac,ac3,aiff,amr,ape,asf,au,av1,avi,caf,dsf,dss,dts,dtshd,dv,eac3,evc,flac,flv,g722,gsm,gxf,"
+            + "h264,hevc,iff,ivf,loas,m4v,matroska,mlp,mov,mp3,mpc,mpc8,mpeg,mpegts,mpegvideo,mxf,nsv,nut,"
+            + "nuv,obu,ogg,oma,pva,rm,swf,tak,truehd,tta,ty,vc1,vivo,voc,vvc,w64,wav,wtv,wv";
+
+        /// <summary>The lines of a stream are WebVTT, and it is not opened without them.</summary>
+        private const string Streams = Films + ",hls,dash,webvtt,live_flv,rtsp,rtp";
 
         private readonly string _ffmpeg;
         private readonly string _ffprobe;
@@ -73,11 +76,18 @@ namespace SubtitleDb.Core.Sync
         {
             var json = await RunAsync(
                 _ffprobe,
-                new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-format_whitelist", Films, video },
+                new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-format_whitelist", Formats(video), video },
                 BytesAsync,
                 cancellationToken).ConfigureAwait(false);
             return ParseProbe(json);
         }
+
+        /// <summary>What <paramref name="video"/> is read as: a stream too where it is an address or has the name of one.</summary>
+        private static string Formats(string video) =>
+            video.IndexOf("://", StringComparison.Ordinal) > 0
+            || new[] { ".m3u8", ".m3u", ".mpd" }.Any(e => video.EndsWith(e, StringComparison.OrdinalIgnoreCase))
+                ? Streams
+                : Films;
 
         internal static MediaInfo ParseProbe(byte[] json)
         {
@@ -140,7 +150,7 @@ namespace SubtitleDb.Core.Sync
                 "-dts_delta_threshold", "100000",
                 "-ss", start.ToString("0.###", CultureInfo.InvariantCulture),
                 "-t", seconds.ToString("0.###", CultureInfo.InvariantCulture),
-                "-format_whitelist", Films, "-i", video,
+                "-format_whitelist", Formats(video), "-i", video,
                 "-map", "0:" + stream.Index.ToString(CultureInfo.InvariantCulture),
             }
             .Concat(new[] { "-af", (centre ? "pan=mono|c0=FC," : string.Empty) + "aresample=16000:async=1:first_pts=0" })
@@ -195,7 +205,7 @@ namespace SubtitleDb.Core.Sync
                 new[]
                 {
                     "-v", "error", "-read_intervals", string.Join(",", stretches.Select(s => At(s.From - 5) + "%" + At(s.To + 1))),
-                    "-show_entries", "packet=stream_index,pts_time,duration_time,size", "-of", "csv=p=0", "-format_whitelist", Films, video,
+                    "-show_entries", "packet=stream_index,pts_time,duration_time,size", "-of", "csv=p=0", "-format_whitelist", Formats(video), video,
                 },
                 output => RowsAsync(output, stream.Index.ToString(CultureInfo.InvariantCulture) + ","),
                 cancellationToken).ConfigureAwait(false);

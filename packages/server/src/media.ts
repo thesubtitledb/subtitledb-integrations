@@ -74,16 +74,22 @@ const named = (media: string) => (/^[a-z][\w+.-]*:\/\//i.test(media) ? media : `
 
 /**
  * ffmpeg goes by what is in a file and not by its name, and one that is a list has it open
- * others. So a file is read as one of these, unless its name says that it is a list.
+ * others. So a film is read as one of these, and as a stream too where it has an address or
+ * the name of one. Only under its own name is a list for ffmpeg read as that.
  */
 const FILMS =
-  'aac,ac3,aiff,amr,ape,asf,au,av1,avi,caf,dts,dtshd,dv,eac3,evc,flac,flv,gxf,h264,hevc,ivf,loas,' +
-  'm4v,matroska,mlp,mov,mp3,mpc,mpc8,mpeg,mpegts,mpegvideo,mxf,nsv,nut,nuv,obu,ogg,pva,rm,tak,' +
-  'truehd,tta,ty,vc1,vivo,voc,vvc,w64,wav,wtv,wv';
-const input = (source: string): string[] =>
-  source.startsWith('file:') && !/\.(ffconcat|m3u8?|mpd)$/i.test(source)
-    ? ['-format_whitelist', FILMS, '-i', source]
-    : ['-i', source];
+  'aac,ac3,aiff,amr,ape,asf,au,av1,avi,caf,dsf,dss,dts,dtshd,dv,eac3,evc,flac,flv,g722,gsm,gxf,' +
+  'h264,hevc,iff,ivf,loas,m4v,matroska,mlp,mov,mp3,mpc,mpc8,mpeg,mpegts,mpegvideo,mxf,nsv,nut,' +
+  'nuv,obu,ogg,oma,pva,rm,swf,tak,truehd,tta,ty,vc1,vivo,voc,vvc,w64,wav,wtv,wv';
+/** The lines of a stream are WebVTT, and it is not opened without them. */
+const STREAMS = `${FILMS},hls,dash,webvtt,live_flv,rtsp,rtp`;
+const input = (source: string): string[] => {
+  const local = source.startsWith('file:');
+  const name = local ? source : source.replace(/[?#].*/s, '');
+  if (/\.ffconcat$/i.test(name)) return ['-i', source];
+  const stream = !local || /\.(m3u8?|mpd)$/i.test(name);
+  return ['-format_whitelist', stream ? STREAMS : FILMS, '-i', source];
+};
 
 /** Looks at a film, and picks the soundtrack in `language`, or else its default one. */
 export async function open(media: string, language?: string, signal?: AbortSignal): Promise<Film> {

@@ -1,11 +1,14 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Film, open, read, Sound } from '../src/media.js';
 import { dir, run } from './films.js';
 
+/** With / on Windows too, or ffmpeg puts the parts of a stream where it was started. */
 const make = (name: string, ...args: string[]) =>
-  run('ffmpeg', ['-v', 'error', '-y', ...args, join(dir, name)]);
+  run('ffmpeg', ['-v', 'error', '-y', ...args, join(dir, name).replaceAll('\\', '/')]);
 
 /** The seconds in which something is heard, as the film has them. */
 const loud = (pcm: Int16Array) =>
@@ -48,6 +51,53 @@ describe('a list of other files', () => {
     const hls = ['-c:a', 'aac', '-hls_time', '2'];
     await make('stream.m3u8', '-f', 'lavfi', '-i', 'sine=d=6', ...hls);
     expect(loud(await read(await open(join(dir, 'stream.m3u8')), 1, 5))).toBe('####');
+  });
+});
+
+describe('an address', () => {
+  const host = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url ?? '', 'http://x.test');
+    const file = await readFile(join(dir, pathname)).catch(() => null);
+    res.writeHead(file ? 200 : 404).end(file);
+  });
+  let at = '';
+  beforeAll(async () => {
+    await new Promise<void>((done) => host.listen(0, '127.0.0.1', done));
+    at = `http://127.0.0.1:${(host.address() as AddressInfo).port}`;
+  });
+  afterAll(() => host.close());
+  const tone = ['-f', 'lavfi', '-i', 'sine=d=6'];
+
+  it('of a film or a stream is read, one with lines too', async () => {
+    const aac = ['-c:a', 'aac'];
+    await make('web.mkv', ...tone);
+    await make('web.m3u8', ...tone, ...aac, '-hls_time', '2');
+    await make('web.mpd', ...tone, ...aac);
+    await writeFile(join(dir, 'lines.srt'), '1\n00:00:01,000 --> 00:00:03,000\nHello\n');
+    const picture = ['-f', 'lavfi', '-i', 'color=black:s=64x64:r=5:d=6'];
+    const groups = ['-var_stream_map', 'v:0,a:0,s:0,sgroup:subs', '-master_pl_name', 'all.m3u8'];
+    const lines = ['-i', join(dir, 'lines.srt'), '-c:s', 'webvtt', ...groups];
+    await make('part%v.m3u8', ...picture, ...tone, ...lines, ...aac, '-hls_time', '2');
+    for (const name of ['web.mkv?key=1', 'web.m3u8?a=b.mkv', 'web.mpd', 'all.m3u8#t=1'])
+      expect([name, loud(await read(await open(`${at}/${name}`), 1, 5))]).toEqual([name, '####']);
+  });
+
+  it('of a list of other files is not read under the name of a film', async () => {
+    await make('other.wav', ...tone);
+    await writeFile(join(dir, 'list.mp4'), 'ffconcat version 1.0\nfile other.wav\nduration 6\n');
+    for (const end of ['', '?a=1', '?a=.ffconcat'])
+      await expect(open(`${at}/list.mp4${end}`)).rejects.toThrow(/whitelist/);
+  });
+});
+
+describe('a phone call, a dictation and an old clip', () => {
+  it.each([
+    ['call.g722', '-ar', '16000'],
+    ['clip.swf', '-ar', '44100', '-c:a', 'mp3'],
+  ])('are read: %s', async (name, ...how) => {
+    await make(name, '-f', 'lavfi', '-i', 'sine=d=6', '-ac', '1', ...how);
+    const film = await open(join(dir, name));
+    expect(loud(await read(film, 1, 5))).toBe('####');
   });
 });
 
