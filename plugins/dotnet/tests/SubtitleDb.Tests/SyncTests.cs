@@ -48,6 +48,45 @@ namespace SubtitleDb.Tests
             Assert.Equal("1\n00:00:02,500 --> 00:00:03,000\nOne\n2\n00:01:32,391 --> 00:01:34,000\nTwo\n", doc.Retime(By(1)).Stringify());
         }
 
+        [Theory]
+        [InlineData("srt", "1\n5003999585967:00:00,000 --> 5003999585967:00:08,000\nFar\n")]
+        [InlineData("vtt", "WEBVTT\n\n5003999585967:00:00.000 --> 5003999585967:00:08.000\nFar\n")]
+        [InlineData("ass", "[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,5003999585967:00:00.00,5003999585967:00:08.00,Far\n")]
+        public void Hours_have_three_digits_at_most(string format, string text)
+        {
+            Assert.All(SubtitleDoc.Parse(text, format).Cues, c => Assert.InRange(c.End, 0, 1000 * 3600));
+            Assert.Equal(12 * 3600, SubtitleDoc.Parse("1\n12:00:00,000 --> 12:00:01,000\nLate\n", "srt").Cues.Single().Start);
+        }
+
+        [Fact]
+        public void A_long_row_of_digits_is_read_at_once()
+        {
+            var watch = Stopwatch.StartNew();
+            SubtitleDoc.Parse("1\n" + new string('1', 400_000) + " --> 00:00:02,000\nOne\n", "srt");
+            Assert.InRange(watch.Elapsed.TotalSeconds, 0, 5);
+        }
+
+        [Fact]
+        public async Task A_film_that_gives_far_too_long_a_time_as_its_length_is_no_trouble()
+        {
+            var speech = MadeUp.Film(60);
+            var lines = MadeUp.LinesFor(speech);
+            var found = await Search.RunAsync(lines, 1e12, stretches => Task.FromResult(MadeUp.Hear(speech, stretches)), Limits.ForLines(lines, 1e12));
+            Assert.True(found.Sure > 0.99);
+        }
+
+        [Fact]
+        public async Task A_list_of_other_files_is_no_video()
+        {
+            var dir = Scratch();
+            Run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", Path.Combine(dir, "part.wav"));
+            var video = Path.Combine(dir, "film.mkv");
+            File.WriteAllText(video, "ffconcat version 1.0\nfile part.wav\nduration 3\n");
+
+            var err = await Assert.ThrowsAsync<IOException>(() => new Ffmpeg("ffmpeg", "ffprobe").ProbeAsync(video, CancellationToken.None));
+            Assert.DoesNotContain("part.wav", err.Message, StringComparison.Ordinal);
+        }
+
         [Fact]
         public void One_line_is_on_at_a_time_however_many_cues_draw_it()
         {

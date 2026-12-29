@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type Film, open, read, Sound } from '../src/media.js';
@@ -24,6 +25,31 @@ async function whole(film: Film) {
   await sound.close();
   return all;
 }
+
+describe('a list of other files', () => {
+  it('is read under the name of a list and not under that of a film', async () => {
+    await make('part.wav', '-f', 'lavfi', '-i', 'sine=d=3');
+    const list = 'ffconcat version 1.0\nfile part.wav\nduration 3\n';
+    await writeFile(join(dir, 'list.ffconcat'), list);
+    expect(loud(await read(await open(join(dir, 'list.ffconcat')), 0, 3))).toBe('###');
+    await writeFile(join(dir, 'list.mkv'), list);
+    await expect(open(join(dir, 'list.mkv'))).rejects.toThrow(/whitelist/);
+    const film = {
+      source: `file:${join(dir, 'list.mkv')}`,
+      duration: 3,
+      track: 0,
+      channels: 1,
+      late: 0,
+    };
+    await expect(read(film, 0, 3)).rejects.toThrow(/whitelist/);
+  });
+
+  it('is read as a stream too', async () => {
+    const hls = ['-c:a', 'aac', '-hls_time', '2'];
+    await make('stream.m3u8', '-f', 'lavfi', '-i', 'sine=d=6', ...hls);
+    expect(loud(await read(await open(join(dir, 'stream.m3u8')), 1, 5))).toBe('####');
+  });
+});
 
 describe('the sound of a recording', () => {
   it('is where it belongs when it begins after the picture', async () => {
