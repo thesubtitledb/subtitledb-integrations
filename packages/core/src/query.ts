@@ -12,7 +12,7 @@
  * it runs and tests under Node with no browser globals.
  */
 import type { ClientOptions, SubtitleDbClient } from './client.js';
-import { CONVERTIBLE, toVtt } from './convert.js';
+import { CONVERTIBLE, plainFile, toVtt } from './convert.js';
 import { SubtitleDbError } from './errors.js';
 import { isResolvable, type MediaHint } from './identify.js';
 import { type Candidate, candidateLabel, type MatchTier, PAGE, trackLanguage } from './match.js';
@@ -118,7 +118,7 @@ async function loadOne(
     convert.offsetMs !== undefined || convert.fps !== undefined || convert.cues === true;
 
   if (convert.convertTo !== 'vtt' && !wantsTransform) {
-    return { text: got.text, format: got.format, language, label };
+    return { text: plainFile(got.text, got.format), format: got.format, language, label };
   }
   const vtt = toVtt(got.text, got.format);
   if (!wantsTransform) return { text: vtt, format: 'vtt', language, label };

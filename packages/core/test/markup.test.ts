@@ -31,6 +31,12 @@ const MARKUP = [
   `&&num;60;${IMG}&&num;62;`,
   `&am&#112;;lt;${IMG}`,
   `&<font>lt;${IMG}`,
+  `&<b></b>lt;${IMG}`,
+  `&#6<i>0;${IMG}</i>`,
+  `&amp;<b></b>l<i></i>t;${IMG}`,
+  `&\0lt;${IMG}`,
+  `&{\\b1}lt;${IMG}`,
+  `&{\\b<b>1}lt;${IMG}`,
   `&${'amp;'.repeat(40)}lt;${IMG}`,
   `<v "><${IMG}>>x</v>`,
   `<v &quot;&gt;&lt;${IMG}&gt;>x</v>`,
@@ -76,6 +82,9 @@ function expectPlain(file: string, why: string) {
       .join('\n')
       .replace(PLAIN, '');
     expect(rest, `${why}, decoded ${i} times`).not.toContain('<');
+    // As one that takes out what it does not draw.
+    const drawn = rest.replace(/\{[^}]*\}|\0/g, '');
+    expect(decode(decode(drawn)), `${why}, with nothing in between`).not.toContain('<');
     s = decode(s);
   }
 }
@@ -132,6 +141,11 @@ describe('files as people make them', () => {
   it('a file a player reads itself comes back byte for byte', () => {
     const sub = '1\r\n00:00:01,000 --> 00:00:02,000 X1:10 X2:20\r\n{\\an8}<i>Hi</i> & bye\r\n';
     expect(plainFile(sub, 'srt')).toBe(sub);
+    for (const time of ['1 00:00:01,000 --> 00:00:02,000', '00: 00: 01,000 --> 00: 00: 02,000 '])
+      for (const end of ['\n', '\r\n', '\r']) {
+        const odd = ['1', time, 'Hi & <i>bye</i>', '', '2', time, 'So', ''].join(end);
+        expect(plainFile(odd, 'srt')).toBe(odd);
+      }
     const styled =
       '[V4+ Styles]\nStyle: Default,Arial,&H00FFFFFF\n[Fonts]\nfontname: a.ttf\n!<>&#60;\n' +
       ass('{\\c&H00FF00&\\i1}Hi{\\i0}\\Nthere');

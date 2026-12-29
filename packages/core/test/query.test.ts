@@ -44,6 +44,24 @@ describe('query', () => {
     expect(loaded.label).toBe(first.label);
   });
 
+  it.each(['srt', 'vtt', 'ass'])('gives a stored %s with no markup but its own', async (format) => {
+    const line = '&lt;img src=x onerror=alert(1)&gt; <i>Hi</i>';
+    const file =
+      format === 'ass'
+        ? `[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,${line}\n`
+        : SRT.replace('Hello', line);
+    const { fetch } = stubFetch([
+      {
+        match: /by-imdb/,
+        body: movieBundle([bundleSubtitle({ id: 5, format, language: 'en' })]),
+      },
+      { match: DOWNLOAD, text: file },
+    ]);
+    const res = await query({ hint: { imdbId: 'tt0133093' }, fetch });
+    const loaded = await res.results[0]?.load();
+    expect(loaded).toMatchObject({ format, text: file.replace('&lt;', '‹') });
+  });
+
   it('converts and shifts on load when asked, returning WebVTT and cues', async () => {
     const { fetch } = stubFetch(routes());
     const res = await query({

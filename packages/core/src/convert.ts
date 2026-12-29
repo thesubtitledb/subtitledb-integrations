@@ -107,13 +107,24 @@ function plainTag(inner: string): string {
   return `<${tag}${cls}${name ? ` ${name}` : ''}>`;
 }
 
+/**
+ * A renderer that takes tags, override blocks or control characters out leaves a reference where
+ * one stood in it: "&<b></b>lt;". Then the text goes without them.
+ */
+function plainSeams(s: string): string {
+  if (!s.includes('&')) return s;
+  const bare = stripAssOverrides(s.replace(/<[^<>]*>/g, '').replace(/[^\P{Cc}\n]/gu, ''));
+  const plain = plainRefs(bare);
+  return plain === bare ? s : plain;
+}
+
 /** A "-->" in the text would end the cue. */
 function plainMarkup(s: string): string {
-  return plainRefs(s.replace(FONT_TAG, ''))
-    .replace(/<([^<>]*)>|</g, (_, inner: string | undefined) =>
-      inner === undefined ? '‹' : plainTag(inner),
-    )
-    .replace(/-->/g, '--&gt;');
+  const tagged = plainRefs(s.replace(FONT_TAG, '')).replace(
+    /<([^<>]*)>|</g,
+    (_, inner: string | undefined) => (inner === undefined ? '‹' : plainTag(inner)),
+  );
+  return plainSeams(tagged).replace(/-->/g, '--&gt;');
 }
 
 /**
@@ -270,33 +281,32 @@ export function assToVtt(input: string): string {
   return out.join('\n');
 }
 
-/** A timing line, and what follows the two times on it. */
-const TIMING = /^(\s*[\d:.,]+\s*-->\s*[\d:.,]+)([\s\S]*)$/;
+/** A timing line, also with a number or blanks in it, and what follows the two times on it. */
+const TIMING = /^([\s:.,]*\d[\s\d:.,]*-->[\s\d:.,]*\d)([\s\S]*)$/;
 
 /**
  * A WebVTT or SubRip file with the same markup as a converted one. A file that holds nothing else
  * comes back byte for byte.
  */
 function plainVtt(text: string): string {
-  const out: string[] = [];
-  let block: string[] = [];
-  const flush = () => {
-    if (block.length > 0) out.push(plainMarkup(block.join('\n')));
-    block = [];
-  };
-  for (const line of text.split('\n')) {
+  // Each line, and after it how it ends.
+  const rows = text.split(/(\r\n?|\n)/);
+  let out = '';
+  let block = '';
+  for (let i = 0; i < rows.length; i += 2) {
+    const line = rows[i] as string;
+    const end = rows[i + 1] ?? '';
     const m = TIMING.exec(line);
     if (!m && line.trim() !== '') {
-      block.push(line);
+      block += line + end;
       continue;
     }
-    flush();
-    out.push(
-      m ? (m[1] as string) + (m[2] as string).replace(/[^\p{L}\p{N}\s:%.,_-]+/gu, '') : line,
-    );
+    out += plainMarkup(block);
+    out += m ? (m[1] as string) + (m[2] as string).replace(/[^\p{L}\p{N}\s:%.,_-]+/gu, '') : line;
+    out += end;
+    block = '';
   }
-  flush();
-  return out.join('\n');
+  return out + plainMarkup(block);
 }
 
 /**
