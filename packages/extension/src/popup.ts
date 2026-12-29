@@ -1336,7 +1336,7 @@ function pollAi(named = false): void {
 
 /** What is started, stopped or picked on the video shows here as well. */
 function watchBar(): void {
-  let was = '';
+  let was: string | undefined;
   const look = () => {
     const t = globalThis.__tsdb;
     return t && { s: t.status(), on: JSON.stringify([t.scan().loaded, t.near()?.translation]) };
@@ -1346,7 +1346,8 @@ function watchBar(): void {
     const [res] = await run([target.frameId], look, []).catch(() => []);
     if (aiTimer || !res?.result) return;
     const { s, on } = res.result;
-    const other = was !== '' && was !== on;
+    // It may have changed before the first look, too.
+    const other = on !== (was ?? JSON.stringify([loaded, near?.translation]));
     was = on;
     if (/^(loading|listening|live|hearing|syncing|translating)$/.test(s.phase)) {
       renderAi(s);

@@ -42,12 +42,15 @@ test('a film found in the bar goes on the video, and the player hears no key', a
   await expect.poll(() => barButtons(page)).toContain('Search');
   await barButton(page, 'Search');
   // It begins with what the page calls the video.
-  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
-  expect((await named(page, 'option')).join()).toContain('Sintel');
+  await expect
+    .poll(() => named(page, 'option'), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(/Sintel/));
 
   await page.keyboard.type('sintel 2010', { delay: 20 });
   await page.waitForTimeout(400);
-  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await expect
+    .poll(() => named(page, 'option'), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(/Sintel/));
   expect(await heard(page)).toBe('');
   // It stays for as long as it is used, without the mouse.
   await page.waitForTimeout(3500);
@@ -134,10 +137,14 @@ test('the language is chosen on the video, and the same film comes in it', async
   await over(page);
   await expect.poll(() => barButtons(page)).toContain('Search');
   await barButton(page, 'Search');
-  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await expect
+    .poll(() => named(page, 'option'), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(/Sintel/));
   await page.keyboard.type('sintel 2010', { delay: 20 });
   await page.waitForTimeout(400);
-  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await expect
+    .poll(() => named(page, 'option'), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(/Sintel/));
   await page.keyboard.press('Enter');
   await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Found: Sintel');
   await over(page);
@@ -204,7 +211,9 @@ test.describe('AI translation', () => {
     await barButton(page, 'Search');
     await page.keyboard.type('sintel 2010', { delay: 20 });
     await page.waitForTimeout(400);
-    await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+    await expect
+      .poll(() => named(page, 'option'), { timeout: 20_000 })
+      .toContainEqual(expect.stringMatching(/Sintel/));
     await page.keyboard.press('Enter');
     await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Found: Sintel');
     await over(page);

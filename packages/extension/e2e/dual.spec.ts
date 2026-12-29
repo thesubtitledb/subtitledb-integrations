@@ -268,10 +268,14 @@ test('the second language is chosen on the video as well', async ({ open }) => {
   await barButton(page, 'Remove subtitles');
   await expect.poll(() => barButtons(page)).not.toContain('Remove subtitles');
   await barButton(page, 'Search');
-  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await expect
+    .poll(() => named(page, 'option'), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(/Sintel/));
   await page.keyboard.type('sintel 2010', { delay: 20 });
   await page.waitForTimeout(400);
-  await expect.poll(() => named(page, 'option'), { timeout: 20_000 }).not.toEqual([]);
+  await expect
+    .poll(() => named(page, 'option'), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(/Sintel/));
   await page.keyboard.press('Enter');
   await expect(popup.locator('#meta2')).toContainText('Spanish', { timeout: 30_000 });
 });

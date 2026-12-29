@@ -143,6 +143,7 @@ test('a film with no title is named by its sound', async ({ open, context }) => 
   // The popup and the menu on the video say the same, in full.
   await page.bringToFront();
   await page.mouse.move(400, 300);
+  await expect.poll(() => barButtons(page)).toContain('Details');
   await barButton(page, 'Details');
   const same = async () => {
     await page.mouse.move(400, 300);
