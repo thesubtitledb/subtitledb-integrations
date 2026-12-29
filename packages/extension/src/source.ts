@@ -6,6 +6,7 @@
 import type { FromAudio, SourceSpec, ToAudio, WorkerLike } from '@subtitledb/subbot';
 import { AudioWorker, type Spawn } from '@subtitledb/subbot';
 import { hasFile } from './ai-check.js';
+import { isLive } from './live.js';
 import type { Answer } from './tap.js';
 
 /** A source for each time it is opened: a port can be handed over only once. */
@@ -17,6 +18,8 @@ export interface From {
   open?: () => WorkerLike | null;
   /** Only what the player was given is there, and the rest comes as it plays. */
   asPlayed: boolean;
+  /** That, and it is a broadcast. */
+  live?: boolean;
 }
 
 /** How long the playlists a page has fetched are tried for. */
@@ -45,7 +48,9 @@ export async function sourceOf(
 ): Promise<From> {
   if (hasFile(video)) return { feed: null, asPlayed: false };
   const until = performance.now() + STREAMS_MS;
-  for (const url of globalThis.__tsdb?.streams() ?? []) {
+  // The playlist of a broadcast has no more in it than its player loads.
+  let live = isLive(video);
+  for (const url of live ? [] : (globalThis.__tsdb?.streams() ?? [])) {
     const left = until - performance.now();
     if (left <= 0) break;
     const kind = /\.mpd(\?|$)/i.test(url) ? 'dash' : 'hls';
@@ -57,6 +62,8 @@ export async function sourceOf(
     const late = new Promise<null>((ok) => setTimeout(ok, left, null));
     const got = await Promise.race([w.open({ kind, url }), late]).catch((err) => {
       console.info('SubtitleDB: not its playlist', err);
+      // Its player may not have shown yet that it grows.
+      live ||= /^live /.test(err?.message);
       return null;
     });
     if (signal.aborted || !got || !(Math.abs(got.duration - video.duration) <= 2)) {
@@ -87,10 +94,11 @@ export async function sourceOf(
   }
   return {
     asPlayed: true,
+    live,
     async feed() {
       const again = await ask(src);
       if (again?.answer.is !== 'fed') throw new Error('no sound');
-      return { kind: 'fed', port: again.port };
+      return { kind: 'fed', port: again.port, live };
     },
   };
 }

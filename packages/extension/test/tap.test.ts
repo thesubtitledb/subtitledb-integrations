@@ -12,6 +12,7 @@ class SourceBuffer extends EventTarget {
   changeType(_: string) {}
 }
 class MediaSource extends EventTarget {
+  duration = 600;
   addSourceBuffer(_: string) {
     return new SourceBuffer();
   }
@@ -95,6 +96,22 @@ it('keeps so much and no more, also where every piece begins with a header', asy
   expect(megabytes(await kept())).toBeLessThanOrEqual(32);
   await give(45, 'ftyp');
   expect(megabytes(await kept())).toBeLessThanOrEqual(32);
+});
+
+it('keeps the last of a broadcast, and one header for it', async () => {
+  const start = (await kept())[0];
+  ms.duration = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < 50; i++) {
+    await give(1, 'ftyp', 700);
+    await give(1, 'moof');
+  }
+  const now = await kept();
+  expect(megabytes(now)).toBeLessThanOrEqual(32);
+  expect(now[0]?.data.byteLength).not.toBe(start?.data.byteLength);
+  // One for each piece that is left, and not for those that went.
+  const heads = now.filter((p) => p.data.byteLength === 700).length;
+  expect(heads).toBeLessThanOrEqual(now.length - heads + 1);
+  ms.duration = 600;
 });
 
 it('starts anew where the player goes on in another kind of file', async () => {

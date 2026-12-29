@@ -108,6 +108,14 @@ done or failed, its lines stay on the video as a subtitle like any other. When n
 the whole film it says so. The model and the
 spoken language are in Settings.
 
+It works on a broadcast too, of a player that feeds the video itself: from where the viewer is, for
+as long as it goes on. The lines are there in time where the player loads six seconds ahead or
+more, as most do. With less they come a second or so after the words, and stay for as long as it
+takes to read them. What was heard is let go of, so a long evening takes no more memory than a
+short one. No file is known for a broadcast, so "Auto identify video" and "Auto sync" are not
+offered there. A video whose address is a live playlist, which the browser plays by itself, cannot
+be heard, nor can a call or a camera.
+
 ## Install
 
 - Chrome, Edge, Brave: from the
@@ -156,6 +164,8 @@ call it.
 | `src/tap.ts`                  | in the page: keeps the sound its player loads                                                                                                       |
 | `src/source.ts`               | where the sound of a video can be read: file, playlist, or what `tap.ts` has                                                                        |
 | `src/sound.ts`                | reads it in stretches, and waits where the player has not loaded more yet                                                                           |
+| `src/live.ts`                 | tells a broadcast from a film                                                                                                                       |
+| `src/late.ts`                 | how long a line is shown that was written after it was said                                                                                         |
 | `src/streams.ts`              | the playlists the page has fetched                                                                                                                  |
 | `src/stretches.ts`            | which of the loaded parts auto sync hears next                                                                                                      |
 | `src/worker-host.ts`          | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin                                                                  |

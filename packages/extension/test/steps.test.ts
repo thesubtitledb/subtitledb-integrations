@@ -45,6 +45,22 @@ describe('what is shown of a run', () => {
     expect(lineFor(s)).toMatchObject({ text: 'AI model', more: 'Downloading 11 MB of 44 MB' });
   });
 
+  it('of a broadcast how long it has listened, without an end', () => {
+    const s: AiStatus = {
+      phase: 'live',
+      covered: 83,
+      duration: 0,
+      language: null,
+      words: 0,
+      said: [],
+    };
+    expect(stepsFor(s)[1]).toEqual({ state: 'now', label: 'Listening', value: '1:23' });
+    expect(lineFor(s).text).toBe('Listening 1:23');
+    expect(labelFor(s, { told: '', fresh: false, lines: true, first: null }).text).toBe(
+      'AI transcription',
+    );
+  });
+
   it('how far it has listened, the words, the last line and the lookups', () => {
     expect(stepsFor(hearing)).toEqual([
       { state: 'done', label: 'AI model' },

@@ -21,6 +21,13 @@ export type Piece =
 const SEAM = 1;
 /** What a frame is taken to last where nothing says it. */
 const FRAME = 0.02;
+/**
+ * A hole of up to this many seconds in a broadcast, between two pieces that came one after the
+ * other, is not filled any more.
+ */
+const LOST = 30;
+/** The most bytes of sound kept of a broadcast: half an hour or more. */
+const MOST = 32e6;
 
 type Take = (codec: AudioCodec, chunks: EncodedChunk[]) => void;
 interface Parser {
@@ -150,7 +157,11 @@ interface Run {
   from: number;
   to: number;
   chunks: EncodedChunk[];
+  size: number;
 }
+
+const sizeOf = (list: ReadonlyArray<{ size: number }>) => list.reduce((n, x) => n + x.size, 0);
+const bytes = (chunks: EncodedChunk[]) => chunks.reduce((n, c) => n + c.data.length, 0);
 
 export class FedSource implements Source {
   duration = 0;
@@ -164,8 +175,14 @@ export class FedSource implements Source {
   private waiting = new Set<() => void>();
   private work: Promise<unknown> = Promise.resolve();
 
+  /** Where the last piece of each buffer ended, in a broadcast. */
+  private readonly ends = new Map<number, number>();
+
   /** `onHas` is told which parts of the film there are, each time there is more. */
-  constructor(private readonly onHas: (spans: Span[]) => void = () => {}) {}
+  constructor(
+    private readonly onHas: (spans: Span[]) => void = () => {},
+    private readonly live = false,
+  ) {}
 
   /** Resolves once it is known what sound it is. */
   open(port: MessagePort): Promise<this> {
@@ -184,11 +201,18 @@ export class FedSource implements Source {
   }
 
   async add(p: Piece): Promise<void> {
-    if ('ended' in p) this.ended = true;
-    else {
+    if ('ended' in p) {
+      this.ended = true;
+      // Only now it is known how long a broadcast is.
+      if (this.live) this.duration = this.has.spans.at(-1)?.[1] ?? 0;
+    } else {
+      if (this.live) {
+        this.ended = false;
+        this.duration = 0;
+      }
       let feed = this.feeds.get(p.buffer);
       if (!feed) {
-        feed = new Feed((codec, chunks) => this.take(codec, chunks));
+        feed = new Feed((codec, chunks) => this.take(codec, chunks, p.buffer));
         this.feeds.set(p.buffer, feed);
       }
       await feed.add(new Uint8Array(p.data), p.offset, p.fresh ?? false);
@@ -196,7 +220,7 @@ export class FedSource implements Source {
     for (const wake of this.waiting) wake();
   }
 
-  private take(said: AudioCodec, chunks: EncodedChunk[]): void {
+  private take(said: AudioCodec, chunks: EncodedChunk[], buffer: number): void {
     const key = JSON.stringify({ ...said, description: Array.from(said.description ?? []) });
     const codec = this.codecs.get(key) ?? said;
     this.codecs.set(key, codec);
@@ -210,11 +234,30 @@ export class FedSource implements Source {
     const old = this.runs.flatMap((r) => {
       if (r.to <= from || r.from >= to) return [r];
       const left = r.chunks.filter((c) => c.ts < from - 0.001 || c.ts >= to - 0.001);
-      return left.length ? [{ ...r, chunks: left }] : [];
+      return left.length ? [{ ...r, chunks: left, size: bytes(left) }] : [];
     });
-    this.runs = [...old, { from, to, chunks: chunks.map((c) => ({ ...c, codec })) }];
+    const size = bytes(chunks);
+    this.runs = [...old, { from, to, chunks: chunks.map((c) => ({ ...c, codec })), size }];
     this.has.add(from, to);
+    if (this.live) this.goOn(buffer, from, to);
     this.onHas(this.has.spans);
+  }
+
+  /** A broadcast goes on and on: a hole in it stays one, and the oldest of it goes. */
+  private goOn(buffer: number, from: number, to: number): void {
+    const end = this.ends.get(buffer) ?? from;
+    if (from > end && from - end < LOST) this.has.add(end, from);
+    this.ends.set(buffer, to);
+    while (this.runs.length > 1 && sizeOf(this.runs) > MOST) {
+      const old = this.runs.shift() as Run;
+      this.has.remove(old.from, old.to);
+    }
+  }
+
+  /** What was heard of a broadcast is let go of. It is still said to be there. */
+  trim(keep: Span[]): void {
+    if (!this.live) return;
+    this.runs = this.runs.filter((r) => keep.some(([a, b]) => r.to > a && r.from < b));
   }
 
   private covers(t0: number, t1: number): boolean {

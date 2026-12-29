@@ -61,7 +61,7 @@ export function progressOf(s: AiStatus): Progress | null {
       const [small = s.covered / s.duration, large] = done;
       row(t(large === undefined ? 'step.model' : 'run.small'), percent(share(small)), small);
       if (large !== undefined) row(t('run.large'), percent(share(large)), large);
-    }
+    } else if (s.covered > 0) row(t('ai.listening'), clock(s.covered));
     if (s.firstMs) row(t('run.first'), `${(s.firstMs / 1000).toFixed(1)} s`);
     if (s.speed)
       row(t('run.speed'), `${s.speed < 10 ? s.speed.toFixed(1) : num(Math.round(s.speed))}×`);

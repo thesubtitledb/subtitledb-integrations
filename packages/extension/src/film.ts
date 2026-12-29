@@ -1,5 +1,7 @@
 /** What counts as a film or an episode, rather than an ad, a trailer or a preview. */
 
+import { isCamera, isLive } from './live.js';
+
 /** Seconds. */
 export const FILM = 120;
 /** Pixels: the bar has its place in no less, and an ad has a frame of 300. */
@@ -11,7 +13,7 @@ const LEAST = 320;
  * be short is none, nor is a camera.
  */
 export function isFilm(v: HTMLVideoElement): boolean {
-  if (v.duration < FILM || 'getTracks' in (v.srcObject ?? {})) return false;
+  if (isCamera(v) || (v.duration < FILM && !isLive(v))) return false;
   // Not known yet: what plays by itself without a sound, over and over, is a decoration.
   if (!v.duration && v.muted && v.loop) return false;
   return v.getBoundingClientRect().width >= Math.max(LEAST, Math.min(400, innerWidth * 0.4));

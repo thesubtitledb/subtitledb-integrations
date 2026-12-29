@@ -60,6 +60,7 @@ import {
   qualityWorkers,
   SEAM,
   type Span,
+  soFar,
   takesTurns,
   type Window,
   within,
@@ -109,6 +110,11 @@ export interface RunDeps {
    * that is loaded a second time to be heard. All of the film without it.
    */
   lead?: number;
+  /**
+   * It is a broadcast, of which there is what its player was given: heard from where the viewer
+   * is, for as long as more comes. Nothing before that is waited for.
+   */
+  live?: boolean;
 }
 
 export type SubbotState = TranscribeState;
@@ -173,6 +179,8 @@ const GOES_ON = 120;
  * the credits is not worth that.
  */
 const WORTH = 300;
+/** Of a broadcast this much behind the viewer is kept to be heard again, in seconds. */
+const BEHIND = 300;
 type Read = ReturnType<AudioWorker['read']>;
 /** A stretch of the file as it was read, and where somebody speaks in it, in file time. */
 interface Sound {
@@ -580,7 +588,7 @@ export class Subbot {
     this.audio?.terminate();
     this.audio = audio;
     this.track = sound;
-    const d = duration || this.media.duration;
+    const d = duration || (this.deps.live ? 0 : this.media.duration);
     this.duration ||= Number.isFinite(d) && d > 0 ? d : 0;
   }
 
@@ -765,7 +773,9 @@ export class Subbot {
 
   private complete(): boolean {
     if (!this.duration || this.rough.length) return false;
-    return this.done.every((tier) => finished(tier, this.duration));
+    // Nobody was there for the start of a broadcast.
+    const from = this.deps.live ? this.media.currentTime : 0;
+    return this.done.every((tier) => finished(tier, this.duration, from));
   }
 
   /** What each tier there is has done. */
@@ -847,6 +857,7 @@ export class Subbot {
       // one got lost in once it is through. It waits for the language, which may take more than
       // there is from the playhead on.
       lead === Number.POSITIVE_INFINITY &&
+        !this.deps.live &&
         (tier === 'quality' ||
           !this.models.quality ||
           this.spoken() === 'auto' ||
@@ -858,6 +869,11 @@ export class Subbot {
     // What a player was given may begin just before the viewer, and is all there is to read.
     const from = this.audio?.has?.find(([a, b]) => a <= t && b > t)?.[0];
     if (w && from !== undefined && w.t0 < from && t < w.t1) w.t0 = from;
+    const upTo = w && this.deps.live ? soFar(w.t0, t, t + this.fed()) : 0;
+    if (w && upTo < w.t1 && this.deps.live) {
+      w.t1 = upTo;
+      delete w.last;
+    }
     return w && { ...w, afford };
   }
 
@@ -931,10 +947,15 @@ export class Subbot {
     }
     const { t0, pcm: got, duration, spans: said } = await sound;
     // The lengths in a playlist can add up to less than there is.
-    if (this.duration) this.duration = Math.max(this.duration, duration);
+    if (this.duration || this.deps.live) this.duration = Math.max(this.duration, duration);
     // The last codec frame runs on into the next window. One that is done already would
     // lose its first line to this one.
     const pcm = got.subarray(0, Math.max(0, Math.floor((w.t1 - t0) * RATE)));
+    // A hole in a broadcast, or its end.
+    if (!pcm.length && this.deps.live) {
+      this.mark(tier, w.t0, this.duration ? Math.max(w.t1, this.duration) : w.t1, true);
+      return null;
+    }
     // A file that does not say how long it is ends where nothing more comes.
     if (!pcm.length && !this.duration) {
       this.duration = Math.max(SEAM, w.t0);
@@ -1020,7 +1041,8 @@ export class Subbot {
     const next = job.heard && this.pick(job.tier);
     if (next) {
       // Whole: how much of it the live tier can afford shows when it is its turn.
-      const w = { ...next, t1: Math.min(next.t0 + within(this.fed()) + SEAM, this.end) };
+      const all = Math.min(next.t0 + within(this.fed()) + SEAM, this.end);
+      const w = { ...next, t1: this.deps.live ? next.t1 : all };
       const stop = new AbortController();
       const read = (this.audio as AudioWorker).read(w.t0, w.t1, stop.signal);
       // Not where a viewer waits for this one. And where this worker cannot until it is written,
@@ -1220,10 +1242,13 @@ export class Subbot {
     const by = this.done;
     // The audio worker keeps what it read of a stream. What every tier has done is not read
     // again, but for the edge of the window next to it.
-    if (this.duration && (tier === 'quality' || !this.models.quality)) {
+    const { live } = this.deps;
+    if (live || (this.duration && (tier === 'quality' || !this.models.quality))) {
+      const from = live ? Math.max(0, this.media.currentTime - BEHIND) : 0;
       const left = new Intervals();
-      for (const [a, b] of by.flatMap((one) => one.gaps(0, this.duration))) left.add(a - 1, b + 1);
+      for (const [a, b] of by.flatMap((one) => one.gaps(from, this.end))) left.add(a - 1, b + 1);
       this.audio?.trim(left.spans);
+      if (live) this.forget(from);
     }
     // A window that was in flight when captions went off is kept, but not reported. Nor is
     // what is done before the first model is all in: what is shown then is the download.
@@ -1240,6 +1265,13 @@ export class Subbot {
       duration: this.duration,
       language: this.language,
     });
+  }
+
+  /** What a broadcast sounded like before `t` tells nothing any more, and there is no end to it. */
+  private forget(t: number): void {
+    this.tongues = this.tongues.filter(([at], i, all) => at >= t || i >= all.length - 3);
+    for (const tier of ['live', 'quality'] as const)
+      this.sounds[tier] = this.sounds[tier].filter((w) => w.span[1] >= t);
   }
 
   /**

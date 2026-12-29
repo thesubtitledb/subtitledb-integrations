@@ -1096,6 +1096,8 @@ function renderAi(s: AiStatus): void {
   const more = Boolean(far) && $('aiMore').getAttribute('aria-expanded') === 'true';
   progress.el.hidden = !more;
   if (far && more) progress.show(far, near ?? { lines: [], at: 0 });
+  // Of a broadcast no file is known.
+  $('findBtn').hidden = Boolean(v?.live);
   const text = running ? '' : aiText(mine) || (v?.aiBlocked ? t(v.aiBlocked) : '');
   $('aiText').hidden = !text;
   $('aiText').textContent = text;
@@ -1108,7 +1110,8 @@ function renderAi(s: AiStatus): void {
 function renderSync(): void {
   const s = currentAi;
   const on = s.phase === 'syncing';
-  $('syncRow').hidden = !loaded || targetVideo()?.aiBlocked !== null;
+  $('syncRow').hidden =
+    !loaded || targetVideo()?.aiBlocked !== null || targetVideo()?.live === true;
   $('syncLabel').textContent = t(on ? 'ai.stop' : 'sync.auto');
   $('syncSpin').hidden = !on;
   $('syncText').textContent = on ? lineFor(s).more : syncSaid(s);

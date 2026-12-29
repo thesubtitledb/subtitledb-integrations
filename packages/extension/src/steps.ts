@@ -161,7 +161,8 @@ function heard(s: Written, at: number, of: number): Partial<Step> {
     ...(s.words ? [t('step.words', num(s.words))] : []),
   ].join(' · ');
   return {
-    value: `${clock(at)} / ${clock(of)}`,
+    // A broadcast has no end.
+    value: of > 0 ? `${clock(at)} / ${clock(of)}` : clock(at),
     ...(of > 0 ? { part: Math.min(1, at / of) } : {}),
     ...(more ? { more } : {}),
     ...(s.said.length ? { said: s.said } : {}),

@@ -21,6 +21,7 @@ import { cueLines, cuesAt, formatOffset, repeatFrom, stacked } from './cues.js';
 import { withoutHearingImpaired } from './hi.js';
 import { isRtl, languageLabel, t } from './i18n.js';
 import { HOST } from './keys.js';
+import { asLong, lengthOf } from './live.js';
 import { Look } from './look.js';
 import { marks, type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
 import { SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
@@ -394,6 +395,8 @@ export class Overlay {
   private status: AiStatus = { phase: 'idle' };
   /** Its sound can be listened to. */
   private can = false;
+  /** It is a broadcast: no file is known for it, nor when its first line comes. */
+  private live = false;
   private raf = 0;
   private placed = '';
   private track: TextTrack | null = null;
@@ -721,7 +724,7 @@ export class Overlay {
   }
 
   /** What runs on this video, and what could. */
-  setStatus(s: AiStatus, can: boolean): void {
+  setStatus(s: AiStatus, can: boolean, live: boolean): void {
     const ended = /^(unknown|error|synced|complete|identified)$/.test(s.phase);
     if (ended && s.phase !== this.status.phase) {
       this.newsUntil = performance.now() + SAY_MS;
@@ -732,6 +735,7 @@ export class Overlay {
       this.peek(SAY_MS);
     this.status = s;
     this.can = can;
+    this.live = live;
     this.syncBar();
   }
 
@@ -849,7 +853,8 @@ export class Overlay {
     this.subs.hidden = !some || (runs && s.phase !== 'syncing');
     for (const e of this.extra) e.hidden = !this.cues2.length;
     for (const b of [this.syncBtn, this.identifyBtn, this.writeBtn]) {
-      b.hidden = !this.can;
+      // Of a broadcast no file is known.
+      b.hidden = !this.can || (this.live && b !== this.writeBtn);
       b.disabled = b === pressed;
     }
     // What runs is about to write some.
@@ -873,7 +878,7 @@ export class Overlay {
             told: performance.now() < this.newsUntil ? this.told : '',
             fresh: performance.now() < this.newsUntil,
             lines: some,
-            first: first - this.video.currentTime > 1 ? first : null,
+            first: !this.live && first - this.video.currentTime > 1 ? first : null,
           });
     write(this.label, text);
     this.spin.hidden = !busy;
@@ -937,12 +942,13 @@ export class Overlay {
     const { film, cues } = this;
     // No subtitle, so nothing that belongs to one film.
     if (!cues.length) return true;
-    const { currentSrc: src, duration } = this.video;
+    const { currentSrc: src } = this.video;
+    const duration = lengthOf(this.video);
     const page = location.pathname + location.search;
     const here =
       src === film.src ||
       film.duration * 1000 <= (cues[cues.length >> 1]?.start ?? 0) ||
-      (page === film.page && Math.abs(duration - film.duration) < 0.5);
+      (page === film.page && asLong(duration, film.duration));
     // Without a length it is between two videos, and may still have the address of the first.
     if (here && duration) {
       this.film = { src, duration, page: src === film.src ? film.page : page };

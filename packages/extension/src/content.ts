@@ -15,6 +15,7 @@ import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
 import { languageLabel, t, useMessages } from './i18n.js';
 import { HOST, watchKeys } from './keys.js';
+import { isLive, lengthOf, watchLive } from './live.js';
 import { Overlay } from './overlay.js';
 import type { Near } from './progress.js';
 import { nameOnly, type SearchActions } from './searchbox.js';
@@ -135,8 +136,6 @@ const pageNow = () => location.pathname + location.search;
 let closed: Array<{ page: string; duration: number; src: string; on: WeakRef<HTMLVideoElement> }> =
   [];
 
-const lengthOf = (v: HTMLVideoElement) => (Number.isFinite(v.duration) ? v.duration : 0);
-
 const closing = (v: HTMLVideoElement) => ({
   page: pageNow(),
   duration: lengthOf(v),
@@ -149,7 +148,8 @@ function isClosed(v: HTMLVideoElement): boolean {
   const at = closed.findIndex((c) => {
     if (c.page !== now.page) return false;
     if (c.on.deref() === v && c.src === now.src) return true;
-    return !c.duration || !now.duration || Math.abs(c.duration - now.duration) < 2;
+    if (!c.duration || !now.duration || c.duration === now.duration) return true;
+    return Math.abs(c.duration - now.duration) < 2;
   });
   const c = closed[at];
   if (!c) return false;
@@ -188,6 +188,7 @@ function create(): ContentApi {
   let film = { src: '', duration: 0, page: '' };
 
   watchStreams();
+  watchLive();
   watchKeys();
   globalThis.__tsdbKeys = (e) => overlay?.key(e) ?? false;
 
@@ -258,8 +259,16 @@ function create(): ContentApi {
   const turn = () => {
     if (!overlay) return;
     const { currentSrc: src, duration } = overlay.video;
+    const page = pageNow();
+    const live = isLive(overlay.video);
+    // A broadcast has a new address after an ad, and a length once it ends.
+    if (live && page === film.page) {
+      film = { src, duration: Number.POSITIVE_INFINITY, page };
+      short = 0;
+      return;
+    }
     // An ad, or a clip that did not say so at first.
-    if (duration < FILM && !chosen && !busy()) {
+    if (duration < FILM && !live && !chosen && !busy()) {
       short ||= performance.now();
       if (performance.now() - short > SHORT_MS) drop();
       return;
@@ -267,7 +276,6 @@ function create(): ContentApi {
     short = 0;
     // Not known yet: a player that feeds the video itself may say it is without an end at first.
     if (!duration || !Number.isFinite(duration)) return;
-    const page = pageNow();
     const same = src === film.src || !film.duration || Math.abs(duration - film.duration) < 0.5;
     if (same && (src === film.src || page === film.page || !film.duration)) {
       film = { src, duration, page: src === film.src ? film.page : page };
@@ -320,7 +328,7 @@ function create(): ContentApi {
         ask('tsdb-subtitle', {
           hint,
           language,
-          video: { duration: video.duration || 0, ...(file ? { file } : {}) },
+          video: { duration: isLive(video) ? 0 : video.duration || 0, ...(file ? { file } : {}) },
         }),
         40,
       );
@@ -343,6 +351,7 @@ function create(): ContentApi {
     overlay.setStatus(
       pressed ?? globalThis.__tsdbAi?.status() ?? { phase: 'idle' },
       !unreadable(overlay.video),
+      isLive(overlay.video),
     );
   };
 
@@ -377,8 +386,7 @@ function create(): ContentApi {
       else now();
     };
     document.dispatchEvent(new Event(YIELD));
-    const { currentSrc: src, duration } = video;
-    film = { src, duration: duration || 0, page: location.pathname + location.search };
+    film = { src: video.currentSrc, duration: lengthOf(video), page: pageNow() };
     overlay = new Overlay(video, lines, {
       style,
       dual,
@@ -620,7 +628,8 @@ function create(): ContentApi {
           vid: idOf(v),
           width: Math.round(r.width),
           height: Math.round(r.height),
-          duration: Number.isFinite(v.duration) ? v.duration : 0,
+          duration: Number.isFinite(lengthOf(v)) ? lengthOf(v) : 0,
+          live: isLive(v),
           currentTime: v.currentTime,
           paused: v.paused,
           aiBlocked: unreadable(v),
