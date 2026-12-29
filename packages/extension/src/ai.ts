@@ -49,7 +49,15 @@ import { unreadable } from './ai-check.js';
 import { CLIENT } from './api.js';
 import { sortCues } from './cues.js';
 import { findBySound, OPENING } from './find.js';
-import type { AiStart, AiStatus, FindStart, FoundTitle, Waits, Written } from './shared.js';
+import {
+  type AiStart,
+  type AiStatus,
+  type FindStart,
+  type FoundTitle,
+  lastSaid,
+  type Waits,
+  type Written,
+} from './shared.js';
 import { open, type Played } from './sound.js';
 import { type Feed, type From, sourceOf } from './source.js';
 import { stretch } from './stretches.js';
@@ -478,9 +486,12 @@ const aiTrack = () =>
     .find((x) => x.label.startsWith(LABEL) && x.mode !== 'disabled' && x.cues?.length);
 
 /** What is on it so far. */
-function written(): Pick<Written, 'words' | 'line'> {
-  const cues = Array.from(aiTrack()?.cues ?? [], (c) => ({ text: (c as VTTCue).text }));
-  return { words: wordCount(cues), line: cues.at(-1)?.text ?? '' };
+function written(): Pick<Written, 'words' | 'said'> {
+  const cues = Array.from(aiTrack()?.cues ?? [], (c) => ({
+    start: c.startTime,
+    text: (c as VTTCue).text,
+  }));
+  return { words: wordCount(cues), said: lastSaid(cues) };
 }
 
 function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
@@ -498,7 +509,7 @@ function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
         duration: s.duration,
         language: s.language,
         words: 0,
-        line: '',
+        said: [],
       };
     case 'paused':
       return { phase: 'paused' };

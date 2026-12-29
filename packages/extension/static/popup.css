@@ -1076,16 +1076,28 @@ input[type="range"]::-moz-range-thumb {
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
-.steps q {
-  margin-top: 2px;
+.steps .said {
+  max-height: 96px;
+  margin: 6px 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   font-size: 12px;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  line-height: 1.4;
 }
-.steps q[hidden] {
-  display: none;
+.said p {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink-2);
+}
+.said p:last-child {
+  color: var(--ink);
+}
+.said time {
+  flex: none;
+  min-width: 30px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
 }
 .steps li[data-state="wait"] b {
   color: var(--ink-2);

@@ -5,8 +5,10 @@
 <video id="v" width="640" height="360" playsinline muted></video>
 <script>
   // A player that feeds the video itself. ?long= is how long it says the film is, ?list=
-  // makes it read the playlist too, and ?still= does not play it.
+  // makes it read the playlist too, ?still= does not play it, and
+  // ?inside= puts the video in a component.
   const q = new URLSearchParams(location.search);
+  const v = document.querySelector('video');
   const list = '/media/hls-opus/audio.m3u8';
   const parts = ['init.mp4', ...Array.from({ length: 16 }, (_, i) => `seg${String(i).padStart(3, '0')}.m4s`)];
   const file = Promise.all(
@@ -26,6 +28,10 @@
       sb.appendBuffer(bytes);
     };
     v.src = URL.createObjectURL(ms);
+  }
+  if (q.has('inside')) {
+    const host = document.body.appendChild(document.createElement('div'));
+    host.attachShadow({ mode: 'open' }).append(v);
   }
   if (q.has('list')) fetch(list).then((r) => r.text());
   next(Number(q.get('long')));

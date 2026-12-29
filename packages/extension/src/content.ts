@@ -10,7 +10,7 @@ import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
 import type { Cue } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
 import { together } from './cues.js';
-import { FILM, isFilm } from './film.js';
+import { FILM, findVideos, INSIDE, isFilm, videosOf } from './film.js';
 import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
 import { t, useMessages } from './i18n.js';
@@ -295,22 +295,19 @@ function create(): ContentApi {
     true,
   );
   // A page may also make a new element for the next film.
-  document.addEventListener(
-    'playing',
-    (e) => {
-      const v = e.target;
-      if (!setup || !(v instanceof HTMLVideoElement) || !isFilm(v)) return refresh();
-      const was = overlay?.video ?? byId.get(setup.vid)?.deref();
-      const busy = loaded || (globalThis.__tsdbAi?.status().phase ?? 'idle') !== 'idle';
-      if (v === was || (was?.isConnected && (busy || !was.paused))) return refresh();
-      globalThis.__tsdbAi?.stop();
-      drop();
-      setup = { ...setup, vid: idOf(v) };
-      offer();
-      overlay?.peek(BAR_PEEK_MS);
-    },
-    true,
-  );
+  const played = (e: Event) => {
+    const v = videosOf(e).find((x) => !x.paused && isFilm(x));
+    if (!setup || !v) return refresh();
+    const was = overlay?.video ?? byId.get(setup.vid)?.deref();
+    const busy = loaded || (globalThis.__tsdbAi?.status().phase ?? 'idle') !== 'idle';
+    if (v === was || (was?.isConnected && (busy || !was.paused))) return refresh();
+    globalThis.__tsdbAi?.stop();
+    drop();
+    setup = { ...setup, vid: idOf(v) };
+    offer();
+    overlay?.peek(BAR_PEEK_MS);
+  };
+  for (const e of ['playing', INSIDE]) document.addEventListener(e, played, true);
 
   const state = (): Loaded | null => (loaded && overlay?.here() ? { ...loaded } : null);
 
@@ -553,15 +550,4 @@ function create(): ContentApi {
       return overlay?.barShown() ?? false;
     },
   };
-}
-
-/** Every <video> in the document, including inside open shadow roots. */
-function findVideos(root: Document | ShadowRoot): HTMLVideoElement[] {
-  const out = Array.from(root.querySelectorAll('video'));
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const sr = (n as Element).shadowRoot;
-    if (sr) out.push(...findVideos(sr));
-  }
-  return out;
 }

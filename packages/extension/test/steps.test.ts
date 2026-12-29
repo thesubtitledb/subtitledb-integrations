@@ -20,7 +20,10 @@ const hearing: AiStatus = {
   tries: 4,
   doing: 'hear',
   words: 48,
-  line: 'Said last',
+  said: [
+    { at: 50, text: 'Said first' },
+    { at: 61, text: 'Said last' },
+  ],
   language: 'en',
 };
 
@@ -51,23 +54,31 @@ describe('what is shown of a run', () => {
         value: '1:05 / 10:00',
         part: 65 / 600,
         more: 'English · Words: 48',
-        line: 'Said last',
+        said: hearing.said,
       },
       { state: 'wait', label: 'Searching SubtitleDB', value: '1 / 4' },
     ]);
-    expect(lineFor(hearing)).toEqual({ text: 'Listening 1:05 / 10:00', more: 'Said last' });
-    expect(lineFor({ ...hearing, doing: 'check' }).more).toBe('Checking the match');
+    expect(lineFor(hearing)).toEqual({
+      text: 'Listening 1:05 / 10:00',
+      more: 'Said last',
+      said: true,
+    });
+    expect(lineFor({ ...hearing, said: [], doing: 'check' }).more).toBe('Checking the match');
   });
 
   it('the download while the opening is heard already', () => {
-    const s: AiStatus = { ...hearing, words: 0, line: '', model: { loaded: 11e6, total: 44e6 } };
+    const s: AiStatus = { ...hearing, words: 0, said: [], model: { loaded: 11e6, total: 44e6 } };
     expect(stepsFor(s).map((x) => x.state)).toEqual(['now', 'now', 'wait']);
     expect(lineFor(s)).toEqual({ text: 'AI model', more: 'Downloading 11 MB of 44 MB' });
   });
 
   it('that a paused video has to play', () => {
-    expect(lineFor({ ...hearing, waits: 'play' }).more).toBe('Press play first');
-    expect(lineFor({ ...hearing, waits: 'load' }).more).toBe('Waiting for the video');
+    const none = { ...hearing, said: [] };
+    expect(lineFor({ ...none, waits: 'play' }).more).toBe('Press play first');
+    expect(lineFor({ ...none, waits: 'load' }).more).toBe('Waiting for the video');
+    // What it heard stays.
+    expect(lineFor({ ...hearing, waits: 'load' }).more).toBe('Said last');
+    expect(stepsFor({ ...hearing, waits: 'load' })[1]?.more).toBe('Waiting for the video');
   });
 
   it('nothing once it is over', () => {

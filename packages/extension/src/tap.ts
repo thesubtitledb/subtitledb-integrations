@@ -5,6 +5,7 @@
  * or change what the page sees.
  */
 import type { Piece } from '@subtitledb/subbot/listen';
+import { INSIDE } from './film.js';
 
 /** The most bytes kept of a film, and how many of them are its beginning. */
 const MOST = 32e6;
@@ -142,6 +143,15 @@ quiet(() => {
     else made.delete(String(url));
   });
 });
+
+// A video in a component plays unheard of: its events do not leave the shadow root.
+quiet(() =>
+  wrap(Element.prototype, 'attachShadow', (host, _, root) => {
+    const tell = () => quiet(() => host.dispatchEvent(new Event(INSIDE, { composed: true })));
+    for (const e of ['loadedmetadata', 'playing'])
+      (root as ShadowRoot).addEventListener(e, tell, true);
+  }),
+);
 
 addEventListener(
   'message',

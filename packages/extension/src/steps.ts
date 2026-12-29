@@ -1,6 +1,6 @@
 /** What SubBot is doing, as the popup lists it: one row per step, with how far it is. */
 import { languageLabel, num, t } from './i18n.js';
-import type { AiStatus } from './shared.js';
+import type { AiStatus, Said, Written } from './shared.js';
 
 export interface Step {
   state: 'wait' | 'now' | 'done';
@@ -9,8 +9,8 @@ export interface Step {
   value?: string;
   /** Smaller, under it. */
   more?: string;
-  /** The last line that was written down. */
-  line?: string;
+  /** The lines that were written down. */
+  said?: Said[];
   /** 0 to 1. */
   part?: number;
 }
@@ -56,7 +56,7 @@ export function stepsFor(s: AiStatus): Step[] {
         s.model ? coming(s.model.loaded, s.model.total) : model('done'),
         listen('now', {
           ...heard(s, s.heard, s.limit),
-          ...(s.waits ? { line: '', more: waiting(s.waits) } : {}),
+          ...(s.waits ? { more: waiting(s.waits) } : {}),
         }),
         {
           ...search,
@@ -72,27 +72,28 @@ export function stepsFor(s: AiStatus): Step[] {
 
 const waiting = (w: 'load' | 'play') => t(w === 'play' ? 'ai.why.notStarted' : 'ai.waits');
 
-/** The same in one line, for the bar on the video, and what goes under it. */
-export function lineFor(s: AiStatus): { text: string; more: string } {
+/**
+ * The same in one line, for the bar on the video, and what goes under it: the last words that
+ * were heard, when there are any.
+ */
+export function lineFor(s: AiStatus): { text: string; more: string; said?: boolean } {
   if (s.phase === 'syncing')
     return { text: t('sync.auto'), more: s.waits ? waiting(s.waits) : t('ai.listening') };
   const steps = stepsFor(s);
   const at = steps.find((x) => x.state === 'now') ?? steps.find((x) => x.value);
   // A lookup runs while it goes on listening.
   const also = steps.find((x) => x !== at && x.state === 'now');
+  const text =
+    at?.value === t('ai.engine') ? at.value : [at?.label, at?.value].filter(Boolean).join(' ');
+  const last = at?.said?.at(-1)?.text;
+  if (last) return { text, more: last, said: true };
   return {
-    text:
-      at?.value === t('ai.engine') ? at.value : [at?.label, at?.value].filter(Boolean).join(' '),
-    more:
-      (at?.part === undefined || at.value ? also?.label : at.more) || at?.line || at?.more || '',
+    text,
+    more: (at?.part === undefined || at.value ? also?.label : at.more) || at?.more || '',
   };
 }
 
-function heard(
-  s: { words: number; line: string; language: string | null },
-  at: number,
-  of: number,
-): Partial<Step> {
+function heard(s: Written, at: number, of: number): Partial<Step> {
   const more = [
     ...(s.language ? [languageLabel(s.language)] : []),
     ...(s.words ? [t('step.words', num(s.words))] : []),
@@ -101,7 +102,7 @@ function heard(
     value: `${clock(at)} / ${clock(of)}`,
     ...(of > 0 ? { part: Math.min(1, at / of) } : {}),
     ...(more ? { more } : {}),
-    ...(s.line ? { line: s.line } : {}),
+    ...(s.said.length ? { said: s.said } : {}),
   };
 }
 

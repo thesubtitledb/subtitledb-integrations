@@ -107,6 +107,8 @@ test('a film with no title is named by its sound', async ({ open, context }) => 
   await expect(steps).toContainText('AI model', { timeout: 20_000 });
   await expect(steps).toContainText(/Listening\s*\d:\d\d \/ \d:\d\d/, { timeout: 240_000 });
   await expect(steps).toContainText(/Words: \d+/, { timeout: 60_000 });
+  // What was heard, each line with its time.
+  await expect(steps.locator('.said p').first()).toHaveText(/^\d+:\d\d.*\w/);
   await expect(popup.locator('#now')).toBeVisible({ timeout: 120_000 });
   expect(asked).toBeGreaterThan(0);
   await expect(popup.locator('#q')).toHaveValue('Sintel');
@@ -173,6 +175,13 @@ test('the bar comes on a film that is not playing yet', async ({ context }) => {
   await page.mouse.move(200, 200);
   await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
   expect(await page.evaluate(() => document.querySelector('video')?.paused)).toBe(true);
+});
+
+test('the bar comes on a film inside a component', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700&inside`);
+  await page.mouse.move(200, 200);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
 });
 
 test('a short video, and one on a page with the bar turned off, are left alone', async ({

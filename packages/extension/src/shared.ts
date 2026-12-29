@@ -40,11 +40,20 @@ export interface FoundTitle {
   hint: MediaHint;
 }
 
+export interface Said {
+  at: number;
+  text: string;
+}
+
+/** The lines the popup lists, which asks for them twice a second. */
+export const lastSaid = (cues: ReadonlyArray<{ start: number; text: string }>): Said[] =>
+  cues.slice(-60).map((c) => ({ at: Math.floor(c.start), text: c.text }));
+
 /** What was written down so far. */
 export interface Written {
   words: number;
-  /** The last line of it. */
-  line: string;
+  /** Its last lines, and the second each is said at. */
+  said: Said[];
   language: string | null;
 }
 

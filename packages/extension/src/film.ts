@@ -11,3 +11,25 @@ export function isFilm(v: HTMLVideoElement): boolean {
     v.getBoundingClientRect().width >= Math.min(400, innerWidth * 0.4)
   );
 }
+
+/** What tap.ts sends from the host of a shadow root, as a video's own events end there. */
+export const INSIDE = 'tsdb-video';
+
+/** Every <video> in the document, including inside open shadow roots. */
+export function findVideos(root: Document | ShadowRoot | Element): HTMLVideoElement[] {
+  const out = Array.from(root.querySelectorAll('video'));
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const sr = (n as Element).shadowRoot;
+    if (sr) out.push(...findVideos(sr));
+  }
+  return out;
+}
+
+/** The videos an event is about. */
+export function videosOf(e: Event): HTMLVideoElement[] {
+  const { target } = e;
+  if (target instanceof HTMLVideoElement) return [target];
+  const root = e.type === INSIDE && target instanceof Element && target.shadowRoot;
+  return root ? findVideos(root) : [];
+}

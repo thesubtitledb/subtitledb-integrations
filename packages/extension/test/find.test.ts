@@ -121,7 +121,8 @@ describe('findBySound', () => {
     const last = told.at(-1) as Progress;
     expect(last).toMatchObject({ asked: 2, tries: 4, language: 'en' });
     expect(last.words).toBeGreaterThan(60);
-    expect(last.line).toMatch(/^wax\d+ /);
+    expect(last.said.at(-1)?.at).toBeGreaterThan(0);
+    expect(last.said.at(-1)?.text).toMatch(/^wax\d+ /);
     expect(last.heard).toBeGreaterThan(30);
   });
 

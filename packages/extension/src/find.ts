@@ -19,7 +19,7 @@ import {
   wordCount,
 } from '@subtitledb/subbot/server';
 import { CLIENT } from './api.js';
-import type { Written } from './shared.js';
+import { lastSaid, type Written } from './shared.js';
 import type { Sound } from './sound.js';
 
 /** The most of a film that is listened to, in seconds. */
@@ -68,7 +68,7 @@ export async function findBySound(
     onProgress({
       heard: to,
       words: wordCount(cues),
-      line: cues.at(-1)?.text ?? '',
+      said: lastSaid(cues),
       language: language(),
       asked: questions,
       tries: WORDS.length,

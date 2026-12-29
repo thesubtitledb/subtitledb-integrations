@@ -60,6 +60,7 @@ import {
   readDual,
   readSettings,
   readStyle,
+  type Said,
   type SecondRequest,
   type Settings,
   type Setup,
@@ -1107,6 +1108,21 @@ async function onTarget<T>(fn: (arg: T) => Loaded | null | undefined, arg: T): P
 
 let currentAi: AiStatus = { phase: 'idle' };
 
+/** What was heard so far. It follows the newest line, but for who has scrolled back. */
+function renderSaid(box: HTMLElement, said: Said[]): void {
+  box.hidden = !said.length;
+  const key = JSON.stringify(said);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
+  box.replaceChildren(
+    ...said.map((s) =>
+      el('p', {}, el('time', {}, clock(s.at)), el('span', { dir: 'auto' }, s.text)),
+    ),
+  );
+  if (follow) box.scrollTop = box.scrollHeight;
+}
+
 /** Changed in place, so the spinner keeps turning. */
 function renderSteps(list: HTMLElement, steps: Step[]): void {
   while (list.childElementCount > steps.length) list.lastElementChild?.remove();
@@ -1119,7 +1135,7 @@ function renderSteps(list: HTMLElement, steps: Step[]): void {
         el('b'),
         el('span', { cls: 'val' }),
         el('small'),
-        el('q', { dir: 'auto' }),
+        el('div', { cls: 'said', tabIndex: 0 }),
         el('div', { cls: 'meter' }, el('i')),
       ),
     );
@@ -1135,7 +1151,7 @@ function renderSteps(list: HTMLElement, steps: Step[]): void {
     put('b', s.label);
     put('.val', s.value);
     put('small', s.more);
-    put('q', s.line);
+    renderSaid(li.querySelector('.said') as HTMLElement, s.said ?? []);
     const meter = li.querySelector('.meter') as HTMLElement;
     meter.hidden = s.part === undefined;
     (meter.firstElementChild as HTMLElement).style.width = `${Math.round((s.part ?? 0) * 100)}%`;

@@ -67,7 +67,8 @@ const CSS = `
 .bar output{min-width:52px;padding:0 6px;text-align:center;color:rgba(235,235,245,.6)}
 .bar i{width:1px;height:16px;background:rgba(255,255,255,.18);margin:0 3px}
 .bar svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.bar.mini .text,.bar.mini>i,.bar.mini>button,.bar.mini small{display:none}
+.bar.mini .text,.bar.mini>i,.bar.mini>button,.bar.mini small,.bar.mini .words b{display:none}
+.bar.mini .words small{display:block;font-size:12px;color:inherit}
 .bar.mini{opacity:.8;padding:5px 8px 5px 0;font-size:12px}
 .bar.small .text svg{display:none}
 @media (prefers-reduced-motion:reduce){.bar{transition:none}}
@@ -274,6 +275,7 @@ export class Overlay {
   private readonly size = part();
   private readonly msg = document.createElement('span');
   private readonly say = document.createElement('b');
+  private readonly sayBox = document.createElement('div');
   private readonly saySmall = document.createElement('small');
   private readonly spin = document.createElement('span');
   private readonly stopBtn: HTMLButtonElement;
@@ -361,7 +363,7 @@ export class Overlay {
     this.ask.append(this.msg, this.identifyBtn, this.writeBtn);
 
     this.spin.className = 'spin';
-    const said = document.createElement('div');
+    const said = this.sayBox;
     said.className = 'say';
     this.saySmall.dir = 'auto';
     said.append(this.say, this.saySmall);
@@ -582,6 +584,8 @@ export class Overlay {
 
     write(this.say, line.text);
     write(this.saySmall, line.more);
+    // Then they are all there is of it while the viewer watches.
+    this.sayBox.classList.toggle('words', line.said === true);
     const failed =
       s.phase === 'unknown'
         ? s.late
@@ -650,7 +654,7 @@ export class Overlay {
     const asked =
       this.overBar || performance.now() < this.barUntil || this.bar.matches(':focus-within');
     const up = this.useful && (this.telling || asked);
-    // While the viewer watches, a run shows no more than how far it is.
+    // While the viewer watches, a run shows no more than the last words, or how far it is.
     this.bar.classList.toggle('mini', !asked);
     if (!up) this.bar.classList.remove('on');
     if (visible) this.rect = rect;

@@ -56,8 +56,7 @@ export function manifest(target) {
     permissions: ['scripting', 'storage'],
     // The pages with the videos, and the API and the speech models.
     host_permissions: ['<all_urls>'],
-    // Looks for a film that plays, and nothing else. The rest is put in by the popup, or by
-    // the background script once this has seen one.
+    // The rest is put in by the popup, or by the background script once spot.js has seen a film.
     content_scripts: [
       // Keeps the sound a player is given, for when it is to be listened to. See src/tap.ts.
       {
@@ -68,12 +67,13 @@ export function manifest(target) {
         run_at: 'document_start',
         world: 'MAIN',
       },
+      // Looks for a film, and notes which playlists the page fetches.
       {
         matches: ['http://*/*', 'https://*/*'],
         js: ['spot.js'],
         all_frames: true,
         match_about_blank: true,
-        run_at: 'document_idle',
+        run_at: 'document_start',
       },
     ],
     background:
