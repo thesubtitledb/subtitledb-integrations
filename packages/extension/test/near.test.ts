@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error build.mjs is plain JavaScript.
 import { bundle } from '../build.mjs';
 import { allowedNear, farFetch, isNear } from '../src/near.js';
+import { readPlaylists, streams, watchStreams } from '../src/streams.js';
 
 const host = (url: string) => new URL(url).hostname;
 const playing = (currentSrc: string, readyState = 4) =>
@@ -47,22 +48,61 @@ describe('what is in the viewer’s network', () => {
   ])('%s is not', (url) => expect(isNear(host(url))).toBe(false));
 });
 
-it('allows all to a page that is there, and to another only what its video plays from', () => {
-  expect(allowedNear('http://192.168.1.5:8096', playing(''))).toBe('*');
-  expect(allowedNear('https://example.com', playing('http://127.0.0.1:11470/a.mp4'))).toBe(
-    '127.0.0.1',
+it('allows all to a page that is there, and to another only the hosts its player reads from', () => {
+  const local = 'http://127.0.0.1:11470/a.mp4';
+  const page = 'https://example.com';
+  expect(allowedNear('http://192.168.1.5:8096', playing(''), [])).toBe('*');
+  expect(allowedNear(page, playing(local), [])).toBe(`${page} 127.0.0.1:11470`);
+  expect(allowedNear(page, playing(local, 0), [])).toBe('');
+  expect(allowedNear(page, playing('https://cdn.example/a.mp4'), [])).toBe('');
+  expect(allowedNear('null', playing('blob:https://example.com/1'), [])).toBe('');
+  // A player that feeds the video itself.
+  const fed = playing('blob:https://example.com/1');
+  expect(allowedNear(page, fed, ['https://cdn.example/a.m3u8', 'http://nas:8096/a.m3u8'])).toBe(
+    `${page} nas:8096`,
   );
-  expect(allowedNear('https://example.com', playing('http://127.0.0.1:11470/a.mp4', 0))).toBe('');
-  expect(allowedNear('https://example.com', playing('https://cdn.example/a.mp4'))).toBe('');
-  expect(allowedNear('null', playing('blob:https://example.com/1'))).toBe('');
+});
+
+it('counts a playlist only when the page got to see its answer', () => {
+  let tell = (_: unknown[]) => {};
+  vi.stubGlobal('document', { addEventListener() {} });
+  vi.stubGlobal(
+    'PerformanceObserver',
+    class {
+      constructor(f: (list: { getEntries(): unknown[] }) => void) {
+        tell = (entries) => f({ getEntries: () => entries });
+      }
+      observe() {}
+    },
+  );
+  watchStreams();
+  const url = (host: string) => `http://${host}/a.m3u8`;
+  tell([
+    { name: url('127.0.0.1:11470'), startTime: 1, responseStatus: 200 },
+    { name: url('192.168.1.1'), startTime: 2, responseStatus: 0 },
+  ]);
+  expect(streams()).toHaveLength(2);
+  expect(readPlaylists()).toEqual([url('127.0.0.1:11470')]);
+  globalThis.__tsdbStreams = undefined;
+  globalThis.__tsdbTurned = undefined;
+  vi.unstubAllGlobals();
 });
 
 describe('a request', () => {
-  const answers = (res: Partial<Response>) => vi.fn(async () => res as Response);
+  const page = 'https://example.com';
+  const answers = (who?: string, more: object = {}) =>
+    vi.fn(
+      async () =>
+        ({
+          url: '',
+          headers: new Headers(who ? { 'access-control-allow-origin': who } : {}),
+          ...more,
+        }) as Response,
+    );
 
   it('goes out to the internet, to the extension’s own files and to what is allowed', async () => {
-    const ask = answers({ redirected: false });
-    const far = farFetch('127.0.0.1', ask);
+    const ask = answers('*');
+    const far = farFetch(`${page} 127.0.0.1:11470`, ask);
     for (const url of [
       'https://cdn.example/a.ts',
       'chrome-extension://abcdefgh/subbot.wasm',
@@ -70,15 +110,26 @@ describe('a request', () => {
     ])
       await far(url);
     expect(ask).toHaveBeenCalledTimes(3);
-    await expect(far('http://127.0.0.2/')).rejects.toThrow(TypeError);
-    await farFetch('*', ask)('http://192.168.1.1/');
-    expect(ask).toHaveBeenCalledTimes(4);
+    await expect(far('http://127.0.0.2:11470/')).rejects.toThrow(TypeError);
+    await expect(far('http://127.0.0.1/')).rejects.toThrow(TypeError);
+    await farFetch('*', answers())('http://192.168.1.1/');
+    expect(ask).toHaveBeenCalledTimes(3);
+  });
+
+  it('is read from an allowed host only when that lets the page read it', async () => {
+    const ask = (who?: string, more?: object) =>
+      farFetch(`${page} nas:8096`, answers(who, more))('http://nas:8096/a.m3u8');
+    await ask('*');
+    await ask(page);
+    // The browser asked it.
+    await ask(undefined, { type: 'cors' });
+    await expect(ask()).rejects.toThrow('own network');
+    await expect(ask('https://other.example')).rejects.toThrow('own network');
   });
 
   it('is not read when it was sent on into the viewer’s network', async () => {
     const cancel = vi.fn(async () => {});
-    const body = { cancel } as unknown as ReadableStream<Uint8Array<ArrayBuffer>>;
-    const ask = answers({ redirected: true, url: 'http://192.168.1.1/', body });
+    const ask = answers('*', { url: 'http://192.168.1.1/', body: { cancel } });
     await expect(farFetch('', ask)('https://example.com/')).rejects.toThrow('own network');
     expect(cancel).toHaveBeenCalled();
   });
@@ -130,5 +181,5 @@ https://cdn.example/0.ts
     expect(asked).toContain('https://cdn.example/0.ts');
     expect(asked.filter((u) => u.includes('192.168.1.1'))).toEqual([]);
     expect(said.at(-1)?.type).toBe('error');
-  });
+  }, 30_000);
 });

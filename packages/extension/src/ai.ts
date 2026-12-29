@@ -60,6 +60,7 @@ import {
 } from './shared.js';
 import { open, type Played } from './sound.js';
 import { type Feed, type From, sourceOf } from './source.js';
+import { readPlaylists } from './streams.js';
 import { stretch } from './stretches.js';
 
 export interface AiApi {
@@ -659,7 +660,7 @@ function bridge(video: HTMLVideoElement, feed: Feed | null = null): Spawn {
     };
     frameHost()
       .then(({ win, token }) => {
-        const near = allowedNear(self.origin, video);
+        const near = allowedNear(self.origin, video, readPlaylists());
         win.postMessage({ tsdb: 'spawn', token, near }, origin, [ch.port2]);
       })
       .catch((err) => w.onerror?.({ message: String(err?.message ?? err) }));

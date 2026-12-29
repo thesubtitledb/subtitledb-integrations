@@ -25,40 +25,51 @@ export function isNear(hostname: string): boolean {
   return !h.includes('.') || NEAR_NAME.test(h);
 }
 
-const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname : '');
+/** Not for a blob:, which has no host. */
+const near = (url: string) => {
+  const host = URL.canParse(url) ? new URL(url).hostname : '';
+  return host !== '' && isNear(host);
+};
 
 /**
- * What a video's worker may read there. "*": all, for a page that is there itself. A host: the
- * one its player plays from already, as Stremio's does from this computer. "": nothing.
+ * What a video's worker may read there. "*": all, for a page that is there itself. "": nothing.
+ * Else the page's origin and, with their ports, the hosts its player reads from already, as
+ * Stremio's does from this computer: the video's own, and those of `read`, playlists whose
+ * answer the page got to see.
  */
-export function allowedNear(origin: string, video: HTMLVideoElement): string {
-  const page = hostOf(origin);
-  if (page && isNear(page)) return '*';
-  const host = video.readyState > 0 ? hostOf(video.currentSrc) : '';
-  return host && isNear(host) ? host : '';
+export function allowedNear(origin: string, video: HTMLVideoElement, read: string[]): string {
+  if (near(origin)) return '*';
+  const from = video.readyState > 0 ? [video.currentSrc, ...read] : read;
+  const hosts = new Set(from.filter(near).map((url) => new URL(url).host));
+  return hosts.size ? [origin, ...hosts].join(' ') : '';
 }
 
-/** `ask`, but for what is in the viewer's network and not `allowed`. */
+/**
+ * `ask`, but for what is in the viewer's network and not `allowed`. A page's service worker can
+ * answer in the name of any host, so a host is also to say itself that the page may read it.
+ *
+ * It goes by the name: a public one that leads to a private address is not noticed.
+ */
 export function farFetch(allowed: string, ask: typeof fetch): typeof fetch {
+  const [page, ...hosts] = allowed.split(' ');
+  const guarded = (url: string) => /^https?:/.test(url) && allowed !== '*' && near(url);
   const refuse = (url: string) => {
-    const { protocol, hostname } = new URL(url);
-    if (!/^https?:$/.test(protocol) || allowed === '*' || hostname === allowed) return;
-    if (isNear(hostname)) throw new TypeError(`${hostname} is in the viewer's own network`);
+    throw new TypeError(`${new URL(url).host} is in the viewer's own network`);
   };
   return async (input, init) => {
-    refuse(
-      input instanceof Request ? input.url : String(new URL(input, globalThis.location?.href)),
-    );
+    const to =
+      input instanceof Request ? input.url : String(new URL(input, globalThis.location?.href));
+    if (guarded(to) && !hosts.includes(new URL(to).host)) refuse(to);
     const res = await ask(input, init);
-    // It was sent on. Where to is known only now, but at least nothing of it is read.
-    if (res.redirected) {
-      try {
-        refuse(res.url);
-      } catch (err) {
-        void res.body?.cancel();
-        throw err;
-      }
-    }
-    return res;
+    // It may have been sent on. Where to is known only now, but at least nothing of it is read.
+    const from = res.url || to;
+    if (!guarded(from)) return res;
+    const who = res.headers.get('access-control-allow-origin') ?? '';
+    // With host access the browser does not ask that itself, and shows the header. Where it did ask,
+    // the answer is of type "cors" and the header is left out.
+    const open = res.type === 'cors' || ['*', page, globalThis.location?.origin].includes(who);
+    if (open && hosts.includes(new URL(from).host)) return res;
+    void res.body?.cancel();
+    return refuse(from);
   };
 }
