@@ -145,18 +145,30 @@ describe('AudioRole', () => {
     expect(long.pcm.length).toBe(90 * 16000);
   });
 
-  it('does not go on to an end that the file cannot have', async () => {
+  // Asked for 30 s from the first number on. Then the packets there are, and what is read.
+  it.each([
+    ['all of a segment', 0, [[0, 45]], [0, 46]],
+    ['no more than a minute after it, wherever the last packet is', 0, [[0, 40], [600]], [0, 90]],
+    ['no more than a minute before it', 4000, [[0], [4000, 4040]], [3940, 4041]],
+    ['what there is, when that is all before', 200, [[0, 40]], [0, 41]],
+    ['what there is, when that is all after', 200, [[400, 440], [900]], [400, 460]],
+  ])('reads whole %s', async (_, t0, there, [from, to]) => {
     const said: FromAudio[] = [];
     const role = new AudioRole((m) => said.push(m));
     const codec = { kind: 'aac', codec: 'mp4a.40.2', sampleRate: 44100, channels: 1 };
     const dur = 1024 / 44100;
-    const row = Array.from({ length: 40 }, (_, i) => ({ ts: i * dur, dur, codec }));
-    const chunks = async () => [...row, { ts: 20_000, dur, codec }];
-    Object.assign(role, { source: { duration: 60, codec, chunks } });
-    await role.handle({ type: 'read', id: 1, t0: 0, t1: 30, whole: true });
-    const pcm = said.at(-1) as Extract<FromAudio, { type: 'pcm' }>;
-    expect(pcm).toMatchObject({ type: 'pcm', id: 1, t0: 0 });
-    expect(pcm.pcm.length).toBeLessThanOrEqual(410 * 16000);
+    const packets = there.flatMap(([a = 0, b = a]) =>
+      Array.from({ length: Math.floor((b - a) / dur) + 1 }, (_, i) => ({
+        ts: a + i * dur,
+        dur,
+        codec,
+      })),
+    );
+    Object.assign(role, { source: { duration: 9000, codec, chunks: async () => packets } });
+    await role.handle({ type: 'read', id: 1, t0, t1: t0 + 30, whole: true });
+    const got = said.at(-1) as Extract<FromAudio, { type: 'pcm' }>;
+    expect(got).toMatchObject({ type: 'pcm', id: 1, t0: from });
+    expect(Math.abs(got.t0 + got.pcm.length / 16000 - (to as number))).toBeLessThan(1.1);
   });
 
   it('has the page make every request, when it is told to', async () => {
