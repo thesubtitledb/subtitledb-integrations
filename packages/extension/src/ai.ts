@@ -198,12 +198,22 @@ function create(): AiApi {
       waits: () => (sound?.waits() || !video.duration ? stuck(video) : null),
       stop() {
         removeEventListener('pagehide', left);
+        clearInterval(watch);
         ac.abort();
         asr.terminate();
         sound?.close();
       },
     };
     job = mineNow;
+    /** Of a broadcast no file is known, and it may have looked like a film at first. */
+    let endless = false;
+    const ends = () => {
+      if (mine !== run || on) return;
+      endless = true;
+      live({ phase: 'unknown' });
+      mineNow.stop();
+    };
+    const watch = setInterval(() => isLive(video) && ends(), 500);
     // The model is in, but the file may still be opening.
     asr.ready.then(
       () => {
@@ -218,7 +228,9 @@ function create(): AiApi {
     try {
       await hasLength(video, ac.signal);
       limit = Math.min(limit, video.duration);
-      sound = await open(video, bridge(await sourceOf(video, bridge(), ac.signal)));
+      const from = await sourceOf(video, bridge(), ac.signal);
+      if (from.live) return ends();
+      sound = await open(video, bridge(from));
       ac.signal.throwIfAborted();
       const named = await findBySound(sound, asr, {
         spoken: req.spoken,
@@ -255,8 +267,9 @@ function create(): AiApi {
     } catch (err) {
       // What is on stays, when it cannot be checked any further.
       if (on && status.phase === 'identified') live({ ...status, checking: false });
-      else live({ phase: 'error', message: explain(err) });
+      else if (!endless) live({ phase: 'error', message: explain(err) });
     } finally {
+      clearInterval(watch);
       mineNow.stop();
       left();
     }

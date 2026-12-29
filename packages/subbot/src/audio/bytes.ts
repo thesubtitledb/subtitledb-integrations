@@ -136,7 +136,8 @@ export type Fetch = (url: string, init?: RequestInit, what?: Wanted) => Promise<
 
 /**
  * A URL read with Range requests. The first read learns the size from Content-Range.
- * A server that answers 200 to a Range request has no range support; the whole body
+ * The browser's cache may answer a part with all of a large file, which the server would not:
+ * then it is asked past the cache. A server that answers 200 itself has no range support; the whole body
  * is then kept and every later read is served from it, which is right for a small
  * file and the only option for a large one.
  */
@@ -144,13 +145,23 @@ export function fromUrl(url: string, fetchFn: Fetch = fetch): ByteSource {
   let size: number | null = null;
   let whole: ByteSource | null = null;
   let again: Promise<Uint8Array> | null = null;
+  let past = false;
 
   const get = async (start: number, end: number, least?: number): Promise<Uint8Array> => {
-    const ask = () => fetchFn(url, { headers: { range: `bytes=${start}-${end - 1}` } });
+    const ask = () =>
+      fetchFn(url, {
+        headers: { range: `bytes=${start}-${end - 1}` },
+        ...(past ? { cache: 'no-store' as const } : {}),
+      });
     let res = await ask();
     // A 5xx is often one bad node behind a balancer (archive.org has them): ask again.
     for (let i = 1; i <= RETRIES && res.status >= 500; i++) {
       await new Promise((r) => setTimeout(r, RETRY_MS * i));
+      res = await ask();
+    }
+    if (!past && res.status === 200 && Number(res.headers.get('content-length')) >= WHOLE) {
+      past = true;
+      await res.body?.cancel();
       res = await ask();
     }
     const told = /\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '');

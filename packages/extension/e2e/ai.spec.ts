@@ -746,6 +746,17 @@ test('a broadcast that only gets longer is known as one', async ({ open }) => {
   await expect(popup.locator('#findBtn')).toBeHidden();
 });
 
+test('naming ends when what looked like a film is a broadcast', async ({ open }) => {
+  const { page } = await open('/live.html?grows=1&before=120&ahead=8');
+  await page.bringToFront();
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Auto identify video');
+  await barButton(page, 'Auto identify video');
+  await expect.poll(() => said(page), { timeout: 30_000 }).toContain("Couldn't detect title");
+  expect(await barButtons(page)).not.toContain('Stop');
+});
+
 test('a broadcast of which only the last half minute is kept has the bar too', async ({ open }) => {
   const { page, popup } = await open('/live.html?grows=1&before=20&ahead=8&keep=20');
   await page.bringToFront();

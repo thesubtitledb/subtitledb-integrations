@@ -1339,16 +1339,19 @@ function watchBar(): void {
   let was: string | undefined;
   const look = () => {
     const t = globalThis.__tsdb;
-    return t && { s: t.status(), on: JSON.stringify([t.scan().loaded, t.near()?.translation]) };
+    if (!t) return;
+    const by = t.near();
+    return { s: t.status(), by, on: JSON.stringify([t.scan().loaded, by?.translation]) };
   };
   setInterval(async () => {
     if (aiTimer || !target) return;
     const [res] = await run([target.frameId], look, []).catch(() => []);
     if (aiTimer || !res?.result) return;
-    const { s, on } = res.result;
+    const { s, by, on } = res.result;
     // It may have changed before the first look, too.
     const other = on !== (was ?? JSON.stringify([loaded, near?.translation]));
     was = on;
+    near = by;
     if (/^(loading|listening|live|hearing|syncing|translating)$/.test(s.phase)) {
       renderAi(s);
       pollAi();
