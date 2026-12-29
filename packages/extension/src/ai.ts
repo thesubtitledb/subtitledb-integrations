@@ -51,6 +51,8 @@ import { unreadable } from './ai-check.js';
 import { CLIENT } from './api.js';
 import { sortCues } from './cues.js';
 import { findBySound, OPENING } from './find.js';
+import { Late } from './late.js';
+import { asLong, isLive, lengthOf } from './live.js';
 import {
   type AiStart,
   type AiStatus,
@@ -375,42 +377,59 @@ function create(): AiApi {
 
     const ac = new AbortController();
     // An ad in the film's own element, or the film anew in another quality.
-    const length = video.duration;
+    const length = lengthOf(video);
     const src = sourceNow(video);
     const title = titleNow();
     const turned = () => {
       if (mine !== run || sourceNow(video) === src) return;
-      video.removeEventListener('loadstart', turned);
-      video.removeEventListener('ended', over);
+      job?.stop();
       const had = lines;
-      ac.abort();
       session?.dispose();
       session = null;
       run++;
       set({ phase: 'paused' });
+      const live = from?.live;
       const back = () => {
-        if (!(Math.abs(video.duration - length) < 0.5)) return;
+        if (live ? !isLive(video) : !asLong(video.duration, length)) return;
         job?.stop();
-        const same = titleNow() === title;
+        // Another episode, as long as the last, or a broadcast whose clock began anew.
+        const anew = live && (had.at(-1)?.start ?? 0) > video.currentTime * 1000;
+        const same = titleNow() === title && !anew;
         if (!same) {
-          // Another episode, as long as the last.
           lines = [];
           globalThis.__tsdb?.write(req.vid, lines, '');
         }
         void write(req, video, same ? had : []);
       };
       video.addEventListener('durationchange', back);
-      job = { stop: () => video.removeEventListener('durationchange', back) };
+      // That a broadcast is one shows a little after that.
+      const again = live ? setInterval(back, 500) : undefined;
+      job = {
+        stop() {
+          video.removeEventListener('durationchange', back);
+          clearInterval(again);
+        },
+      };
     };
     video.addEventListener('loadstart', turned);
     const over = () => {
       if (mine !== run || !from?.asPlayed || status.phase !== 'live' || !lines.length) return;
-      if (status.covered >= ALL * video.duration) void finish({ phase: 'complete' });
+      if (from.live || status.covered >= ALL * video.duration) void finish({ phase: 'complete' });
     };
     video.addEventListener('ended', over);
+    // It looked like a film, and gets longer and longer.
+    const grown = () => {
+      if (mine !== run || !from?.asPlayed || from.live || !isLive(video)) return;
+      job?.stop();
+      session?.dispose();
+      session = null;
+      void write(req, video, lines);
+    };
+    video.addEventListener('durationchange', grown);
     job = {
       stop() {
         ac.abort();
+        video.removeEventListener('durationchange', grown);
         video.removeEventListener('loadstart', turned);
         video.removeEventListener('ended', over);
       },
@@ -426,6 +445,7 @@ function create(): AiApi {
 
     writes = req.vid;
     tongue = req.spoken;
+    const late = from.live ? new Late() : null;
     session = createSession({
       formats: [...CONVERTIBLE],
       convertTo: 'vtt',
@@ -448,6 +468,7 @@ function create(): AiApi {
           wasmUrl: chrome.runtime.getURL('subbot.wasm'),
           spawn: bridge(from),
           ...(from?.feed ? {} : { lead: AHEAD }),
+          ...(from?.live ? { live: true } : {}),
           draw(cues) {
             if (mine !== run) return;
             if (cues.length) firstMs ??= performance.now() - pressed;
@@ -459,7 +480,8 @@ function create(): AiApi {
             // Those from before an ad stay until they are written again.
             const old = before.filter((b) => !now.some((c) => c.start < b.end && c.end > b.start));
             lines = old.length ? sortCues([...old, ...now]) : now;
-            globalThis.__tsdb?.write(req.vid, lines, tongue);
+            const drawn = late ? late.draw(lines, video.currentTime * 1000) : lines;
+            globalThis.__tsdb?.write(req.vid, drawn, tongue);
           },
           cacheName: CACHE,
         }),
@@ -491,13 +513,15 @@ function create(): AiApi {
       stop();
       const video = globalThis.__tsdb?.element(vid);
       const cues = globalThis.__tsdb?.cues(vid);
-      if (video && cues?.length) void sync(video, cues);
+      if (video && isLive(video)) set({ phase: 'synced', ok: false, message: 'sync.unsure' });
+      else if (video && cues?.length) void sync(video, cues);
       return status;
     },
     find(req) {
       stop();
       const video = globalThis.__tsdb?.element(req.vid);
-      if (video) void find(req, video);
+      if (video && isLive(video)) set({ phase: 'unknown', find: true });
+      else if (video) void find(req, video);
       else set({ phase: 'error', message: 'res.gone', find: true });
       return status;
     },

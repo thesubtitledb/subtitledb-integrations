@@ -12,6 +12,8 @@ const MOST = 32e6;
 const OPENING = 10e6;
 /** A start of more bytes than this has some of the film in it. */
 const SMALL = 8e3;
+/** A broadcast has this many seconds, or no end. Nobody asks for its beginning. */
+const ENDLESS = 1e8;
 
 type Data = Extract<Piece, { data: ArrayBuffer }>;
 interface Film {
@@ -25,7 +27,10 @@ interface Film {
 export type Answer = { is: 'fed' | 'none' } | { is: 'file'; file: Blob };
 
 const films = new WeakMap<MediaSource, Film>();
-const buffers = new WeakMap<SourceBuffer, { film: Film; id: number; fresh: boolean }>();
+const buffers = new WeakMap<
+  SourceBuffer,
+  { ms: MediaSource; film: Film; id: number; fresh: boolean }
+>();
 /** What an address stands for. A file is held on to for as long as its address does. */
 const made = new Map<string, { deref(): MediaSource | Blob | undefined }>();
 
@@ -59,7 +64,7 @@ const isHead = (data: ArrayBuffer) => {
   return at4 === 'ftyp' || at4 === 'moov' || (b[0] === 0x1a && b[1] === 0x45);
 };
 
-function keep(film: Film, part: Data): void {
+function keep(film: Film, part: Data, opening: number): void {
   for (const ear of film.ears) ear.postMessage(part);
   film.parts.push(part);
   film.size += part.data.byteLength;
@@ -69,9 +74,11 @@ function keep(film: Film, part: Data): void {
     before += p.data.byteLength;
     const head = isHead(p.data);
     // Some players begin every piece with one, and then the last will do.
-    const more =
-      head && film.parts.some((x, k) => k > i && x.buffer === p.buffer && isHead(x.data));
-    if (before <= OPENING || (head && !(more && p.data.byteLength > SMALL))) {
+    const after = head ? film.parts.filter((x, k) => k > i && x.buffer === p.buffer) : [];
+    const more = after.some((x) => isHead(x.data));
+    // Nor is one of use that another follows at once, as what was between them is gone.
+    const idle = after[0] && isHead(after[0].data);
+    if (before <= opening || (head && !idle && !(more && p.data.byteLength > SMALL))) {
       i++;
       continue;
     }
@@ -104,7 +111,7 @@ quiet(() => {
   wrap(MediaSource.prototype, 'addSourceBuffer', (ms, [type], out) => {
     if (!withSound(String(type))) return;
     const film = filmOf(ms);
-    buffers.set(out as SourceBuffer, { film, id: film.buffers++, fresh: true });
+    buffers.set(out as SourceBuffer, { ms, film, id: film.buffers++, fresh: true });
   });
   wrap(SourceBuffer.prototype, 'appendBuffer', (sb, [given]) => {
     const b = buffers.get(sb);
@@ -124,7 +131,7 @@ quiet(() => {
       () =>
         quiet(() => {
           if (mode === 'sequence') part.offset = sb.timestampOffset;
-          keep(b.film, part);
+          keep(b.film, part, b.ms.duration >= ENDLESS ? 0 : OPENING);
         }),
       { once: true, capture: true },
     );
@@ -157,7 +164,7 @@ quiet(() => {
 quiet(() =>
   wrap(Element.prototype, 'attachShadow', (host, _, root) => {
     const tell = () => quiet(() => host.dispatchEvent(new Event(INSIDE, { composed: true })));
-    for (const e of ['loadedmetadata', 'playing'])
+    for (const e of ['loadedmetadata', 'durationchange', 'playing'])
       (root as ShadowRoot).addEventListener(e, tell, true);
   }),
 );

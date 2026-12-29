@@ -50,7 +50,7 @@ it('leaves out what is not known', () => {
   expect(labels({ ...live, heard: [[[0, 50]]] })).toEqual(['AI model 25%', 'Language English']);
   // Without a length there is no telling how far it is.
   const endless: AiStatus = { ...live, duration: Number.POSITIVE_INFINITY, heard: [[[0, 50]]] };
-  expect(labels(endless)).toEqual(['Language English']);
+  expect(labels(endless)).toEqual(['Listening 0:50', 'Language English']);
   expect(progressOf(endless)?.strip).toEqual([]);
   expect(progressOf({ phase: 'syncing' })).toBeNull();
   // Between two steps it is there all the same, for who has it open.

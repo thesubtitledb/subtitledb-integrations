@@ -1172,6 +1172,8 @@ function renderAi(s: AiStatus): void {
   $('tools').hidden = !v || running;
   for (const id of ['findBtn', 'aiStart'])
     $<HTMLButtonElement>(id).disabled = Boolean(v?.aiBlocked);
+  // Of a broadcast no file is known.
+  $('findBtn').hidden = Boolean(v?.live);
   const text = running ? '' : aiText(mine) || (v?.aiBlocked ? t(v.aiBlocked) : '');
   $('aiText').hidden = !text;
   $('aiText').textContent = text;
@@ -1182,7 +1184,8 @@ function renderAi(s: AiStatus): void {
 function renderSync(): void {
   const s = currentAi;
   const on = s.phase === 'syncing';
-  $('syncRow').hidden = !loaded || targetVideo()?.aiBlocked !== null;
+  $('syncRow').hidden =
+    !loaded || targetVideo()?.aiBlocked !== null || targetVideo()?.live === true;
   $('syncLabel').textContent = t(on ? 'ai.stop' : 'sync.auto');
   $('syncSpin').hidden = !on;
   $('syncText').textContent = on ? lineFor(s).more : syncSaid(s);

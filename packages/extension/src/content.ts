@@ -15,6 +15,7 @@ import { fileName } from './fit.js';
 import { type Found, pageHint } from './hint.js';
 import { languageLabel, t, useMessages } from './i18n.js';
 import { watchKeys } from './keys.js';
+import { isLive, lengthOf, watchLive } from './live.js';
 import { Overlay } from './overlay.js';
 import { nameOnly, type SearchActions } from './searchbox.js';
 import {
@@ -113,7 +114,7 @@ function saveClosed(keys: string[]): void {
 
 /** The next one in the same player has another length or address. */
 const videoKey = (v: HTMLVideoElement) =>
-  `${location.pathname}${location.search} ${Math.round(v.duration) || 0}`;
+  `${location.pathname}${location.search} ${Math.round(lengthOf(v))}`;
 
 function create(): ContentApi {
   const ids = new WeakMap<HTMLVideoElement, number>();
@@ -134,6 +135,7 @@ function create(): ContentApi {
   let film = { src: '', duration: 0, page: '' };
 
   watchStreams();
+  watchLive();
   watchKeys();
   globalThis.__tsdbKeys = (e) => overlay?.key(e) ?? false;
 
@@ -249,7 +251,7 @@ function create(): ContentApi {
       const got = await ask('tsdb-subtitle', {
         hint,
         language,
-        video: { duration: video.duration || 0, ...(file ? { file } : {}) },
+        video: { duration: isLive(video) ? 0 : video.duration || 0, ...(file ? { file } : {}) },
       });
       if (!got) return t('res.noneLang', languageLabel(language));
       // Another video by now.
@@ -267,6 +269,7 @@ function create(): ContentApi {
     overlay.setStatus(
       globalThis.__tsdbAi?.status() ?? { phase: 'idle' },
       !unreadable(overlay.video),
+      isLive(overlay.video),
     );
   };
 
@@ -281,8 +284,11 @@ function create(): ContentApi {
       if (setup) fn({ ...setup, vid });
       refresh();
     };
-    const { currentSrc: src, duration } = video;
-    film = { src, duration: duration || 0, page: location.pathname + location.search };
+    film = {
+      src: video.currentSrc,
+      duration: lengthOf(video),
+      page: location.pathname + location.search,
+    };
     overlay = new Overlay(video, lines, {
       style,
       dual,
@@ -455,7 +461,8 @@ function create(): ContentApi {
           vid: idOf(v),
           width: Math.round(r.width),
           height: Math.round(r.height),
-          duration: Number.isFinite(v.duration) ? v.duration : 0,
+          duration: Number.isFinite(lengthOf(v)) ? lengthOf(v) : 0,
+          live: isLive(v),
           currentTime: v.currentTime,
           paused: v.paused,
           aiBlocked: unreadable(v),

@@ -10,7 +10,9 @@ export interface VideoInfo {
   vid: number;
   width: number;
   height: number;
+  /** 0 when that is not known, or it is `live`: a broadcast. */
   duration: number;
+  live: boolean;
   currentTime: number;
   paused: boolean;
   /** Why this video cannot be listened to, or null when it can. */

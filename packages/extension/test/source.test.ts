@@ -1,5 +1,6 @@
 import type { WorkerLike } from '@subtitledb/subbot';
 import { afterEach, expect, it, vi } from 'vitest';
+import { isLive } from '../src/live.js';
 import { sourceOf } from '../src/source.js';
 
 /** Workers that open any playlist, and ask the page for one piece of it when read from. */
@@ -97,4 +98,44 @@ it('stops the worker of another film, and one that nobody took', async () => {
   expect(film.made[0]?.ended).toBe(false);
   stop.abort();
   expect(film.made[0]?.ended).toBe(true);
+});
+
+/** tap.ts on the page, with a player that feeds its video. */
+const tapped = () =>
+  vi.stubGlobal('window', {
+    postMessage: (_: unknown, __: string, [port]: MessagePort[]) =>
+      port?.postMessage({ is: 'fed' }),
+  });
+
+it('hears a broadcast from its player, without a look at its playlist', async () => {
+  page('https://cdn.test/a.m3u8');
+  tapped();
+  const { made, spawn } = workers(600);
+  const endless = { ...video, duration: Number.POSITIVE_INFINITY } as HTMLVideoElement;
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+  expect(isLive(endless)).toBe(false);
+  now.mockReturnValue(5000);
+  const from = await sourceOf(endless, spawn, new AbortController().signal);
+  now.mockRestore();
+  expect(from).toMatchObject({ asPlayed: true, live: true });
+  expect(made).toHaveLength(0);
+  expect(await from.feed?.()).toMatchObject({ kind: 'fed', live: true });
+});
+
+it('knows a broadcast by its playlist too, where the player has not shown it yet', async () => {
+  page('https://cdn.test/a.m3u8');
+  tapped();
+  const w: WorkerLike = {
+    onmessage: null,
+    onerror: null,
+    postMessage: () =>
+      queueMicrotask(() =>
+        w.onmessage?.({
+          data: { type: 'error', message: 'live HLS streams cannot be transcribed ahead' },
+        }),
+      ),
+    terminate() {},
+  };
+  const from = await sourceOf(video, () => w, new AbortController().signal);
+  expect(from).toMatchObject({ asPlayed: true, live: true });
 });
