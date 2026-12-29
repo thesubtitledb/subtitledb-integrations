@@ -205,7 +205,25 @@ describe('sample table', () => {
     expect(n(4_050_000)()).toHaveLength(4_050_000);
   });
 
-  it('puts the samples of the track together that is listened to, and of no other', () => {
+  it.each([
+    [16, [0, 124, 1, 2]],
+    [8, [124, 2]],
+    [4, [0xc2]],
+  ])('reads sizes of %i bits', (bits, sizes) => {
+    const stbl = box(
+      'stbl',
+      ...[box('stts', u32([0, 1, 2, 1024])), box('stsc', u32([0, 1, 1, 2, 1]))],
+      ...[box('stz2', u32([0, bits, 2]), new Uint8Array(sizes)), box('stco', u32([0, 1, 50]))],
+    );
+    const first = bits === 4 ? 12 : 124;
+    const second = bits === 16 ? 258 : 2;
+    expect(sampleTable(stbl, boxes(stbl)[0] as Box)).toMatchObject([
+      { offset: 50, size: first },
+      { offset: 50 + first, size: second },
+    ]);
+  });
+
+  it('puts the samples of the track together that is listened to, and of no other', async () => {
     const trak = (id: number, kind: string, entry: string, samples: number) => {
       const four = (t: string) => new TextEncoder().encode(t);
       const hdlr = box('hdlr', u32([0, 0]), four(kind), new Uint8Array(13));
@@ -226,6 +244,9 @@ describe('sample table', () => {
         ...[trak(3, 'soun', 'mp4a', all), trak(4, 'soun', 'sowt', all)],
       ),
     );
+    // What no browser decodes is opened all the same, to say which format it is.
+    const call = await openBlob(new Blob([box('moov', trak(1, 'soun', 'in24', all))]));
+    expect(call.codec).toMatchObject({ kind: 'unknown', codec: 'in24' });
     const [picture, sound, other, pcm] = movie.tracks;
     expect(pickAudio(movie)).toBe(sound);
     expect(sound?.samples).toHaveLength(100);

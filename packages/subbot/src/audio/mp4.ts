@@ -175,8 +175,9 @@ function parseTrak(u8: Uint8Array, trak: Box): Mp4Track | null {
     language,
     codec,
     get samples() {
-      // PCM has a sample for each moment, and no browser decodes it by the names it has here.
-      table ??= codec && codec.kind !== 'pcm' ? sampleTable(u8, stbl) : [];
+      // No browser decodes the others, and PCM has a sample for each moment.
+      const read = codec && codec.kind !== 'pcm' && codec.kind !== 'unknown';
+      table ??= read ? sampleTable(u8, stbl) : [];
       return table;
     },
     editOffset,
@@ -341,7 +342,7 @@ export function sampleTable(u8: Uint8Array, stbl: Box): Mp4Sample[] {
       for (let i = 0; i < n; i++) sizes.push(be.u32(u8, body + 8 + i * 4));
     else {
       for (let i = 0; i < n; i++) {
-        const p = body + 4 + Math.floor((i * bits) / 8);
+        const p = body + 8 + Math.floor((i * bits) / 8);
         sizes.push(
           bits === 16
             ? be.u16(u8, p)
