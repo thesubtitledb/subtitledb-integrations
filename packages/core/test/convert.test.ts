@@ -51,22 +51,22 @@ describe('srt to vtt', () => {
     );
   });
 
-  it('keeps WebVTT tags and replaces every other bracket', () => {
+  it('keeps WebVTT tags and replaces every other <', () => {
     const vtt = srtToVtt(SRT);
     expect(vtt).toContain('<i>Neo</i>');
 
     const hostile = srtToVtt('1\n00:00:01,000 --> 00:00:02,000\n<script>alert(1)</script> A & B\n');
-    expect(hostile).toContain('‹script›alert(1)‹/script›');
+    expect(hostile).toContain('‹script>alert(1)‹/script>');
     expect(hostile).not.toContain('<script>');
     expect(hostile).toContain('A &amp; B');
   });
 
-  it('replaces a lone angle bracket and never escapes twice', () => {
+  it('replaces a lone < and never escapes twice', () => {
     expect(toVtt('1\n00:00:01,000 --> 00:00:02,000\na<b & c\n', 'srt')).toContain(
       '\na‹b &amp; c\n',
     );
     const vtt = toVtt('1\n00:00:01,000 --> 00:00:02,000\n<i>x</i> 1 < 2 > 0 &lt; &amp;\n', 'srt');
-    expect(vtt).toContain('<i>x</i> 1 ‹ 2 › 0 ‹ &amp;');
+    expect(vtt).toContain('<i>x</i> 1 ‹ 2 > 0 ‹ &amp;');
     expect(vtt).not.toContain('&amp;lt;');
     expect(vtt).not.toContain('&amp;amp;');
   });
@@ -224,14 +224,14 @@ describe('ass edge cases', () => {
   const events = (format: string, ...dialogue: string[]) =>
     ['[Events]', `Format: ${format}`, ...dialogue.map((d) => `Dialogue: ${d}`)].join('\n');
 
-  it('replaces markup and arrows in dialogue the same way as srt', () => {
+  it('replaces markup and escapes arrows in dialogue the same way as srt', () => {
     const vtt = assToVtt(
       events(
         'Layer, Start, End, Style, Text',
         '0,0:00:01.00,0:00:02.00,Default,go --> 3 > 2 <i>x</i>',
       ),
     );
-    expect(vtt).toContain('go --› 3 › 2 <i>x</i>');
+    expect(vtt).toContain('go --&gt; 3 > 2 <i>x</i>');
     expect(vtt.match(/-->/g)).toHaveLength(1);
   });
 
@@ -287,11 +287,11 @@ describe('cue text a player has to be able to parse', () => {
     expect(vtt).not.toContain('&amp;#39;');
   });
 
-  it('replaces an arrow in the text so it cannot be read as a timestamp', () => {
+  it('escapes an arrow in the text so it cannot be read as a timestamp', () => {
     // A cue whose text contains --> ends the cue early in a strict parser, and the
     // rest of the line is dropped or the file is rejected outright.
     const vtt = srtToVtt('1\n00:00:01,000 --> 00:00:02,000\ngo 1 --> 2\n');
-    expect(vtt).toContain('go 1 --› 2');
+    expect(vtt).toContain('go 1 --&gt; 2');
     expect(vtt.match(/-->/g)).toHaveLength(1);
   });
 

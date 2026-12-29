@@ -75,7 +75,7 @@ function expectPlain(file: string, why: string) {
       .filter((l) => !/^\d\d:\d\d:\d\d[.,]\d{3} --> \d\d:\d\d:\d\d[.,]\d{3}/.test(l))
       .join('\n')
       .replace(PLAIN, '');
-    expect(rest, `${why}, decoded ${i} times`).not.toMatch(/[<>]/);
+    expect(rest, `${why}, decoded ${i} times`).not.toContain('<');
     s = decode(s);
   }
 }
@@ -108,6 +108,15 @@ describe('what a cue may carry into a page', () => {
   });
 });
 
+it('an arrow in the text of a cue starts no other cue', () => {
+  const arrows = (s: string) => s.split('\n').filter((l) => l.includes('-->')).length;
+  for (const t of ['a --> b', 'x 00:03.000 --> 00:04.000', '<v a-->b', '<c.a-->b', '<v a -->b']) {
+    expect(arrows(toVtt(srt(t), 'srt')), t).toBe(1);
+    expect(arrows(toVtt(ass(t), 'ass')), t).toBe(1);
+    expect(arrows(toVtt(vtt(t), 'vtt')), t).toBe(1);
+  }
+});
+
 describe('files as people make them', () => {
   it('a stored WebVTT comes back byte for byte', () => {
     const file =
@@ -116,7 +125,7 @@ describe('files as people make them', () => {
       '1 - intro\r\n00:01.000 --> 01:00:02.500 region:fred position:10%,line-left align:start size:35% line:-1\r\n' +
       '<v.loud Bob Jean-Luc>Hi, <i>you</i>!</v> <b>Bold</b> <u>line</u>\r\n<c.yellow.bg_blue>Tom & Jerry</c>\r\n\r\n' +
       '00:03.000 --> 00:04.000\r\nWe <00:00:03.500><c>light</c> <00:03.700>up &amp; it&#39;s&nbsp;5&#8364; &lrm;caf&eacute;\r\n' +
-      '<lang en-GB>hi</lang> <ruby>漢<rt>kan</rt></ruby>\r\n';
+      '<lang en-GB>hi</lang> <ruby>漢<rt>kan</rt></ruby>\r\n>> JOHN: a > b &gt; c &amp;gt; d\r\n';
     expect(plainFile(file, 'vtt')).toBe(file);
   });
 
@@ -137,6 +146,6 @@ describe('files as people make them', () => {
     expect(toVtt(srt('Tom &amp; Jerry &#39;n&#39; co'), 'srt')).toContain(
       '\nTom &amp; Jerry &#39;n&#39; co\n',
     );
-    expect(toVtt(srt('>> JOHN: 1 < 2'), 'srt')).toContain('\n›› JOHN: 1 ‹ 2\n');
+    expect(toVtt(srt('>> JOHN: 1 < 2'), 'srt')).toContain('\n>> JOHN: 1 ‹ 2\n');
   });
 });

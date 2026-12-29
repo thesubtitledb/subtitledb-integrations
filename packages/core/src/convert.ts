@@ -7,7 +7,7 @@
  *
  * Deliberately small: this is a format shim, not a subtitle engine. It carries cue
  * timing and text, keeps the inline tags WebVTT shares with SubRip, drops the styling
- * markup it cannot express, and replaces every other angle bracket. A player that renders ASS
+ * markup it cannot express, and replaces every other <. A player that renders ASS
  * properly should keep taking the ASS and never call this.
  */
 
@@ -33,8 +33,9 @@ function normaliseNewlines(s: string): string {
 /**
  * What may stay of a cue's markup. A subtitle is third party text, and there are caption
  * renderers that decode a cue and put it into the page as HTML. So the tags of WebVTT stay,
- * rebuilt with nothing in them but a class or a name, and every other < and > becomes ‹ or ›,
- * which mean nothing to any parser however often the text is decoded.
+ * rebuilt with nothing in them but a class or a name, and every other < becomes ‹, which
+ * starts a tag in no parser however often the text is decoded. A > ends nothing then, and
+ * stays: ">> JOHN:" is how many files mark a speaker.
  */
 const TAG = /^(\/?)(v|c|lang|b|i|u|ruby|rt)((?:\.[^\s.]*)*)(?:\s([\s\S]*))?$/i;
 
@@ -46,47 +47,44 @@ const FONT_TAG = /<\/?font(?:\s[^<>]*)?>/gi;
 
 /** References to ASCII characters, in every form a browser reads: the ";" may be missing. */
 const REF =
-  /&(?:#0*([1-9]\d{0,2})(?!\d)|#x0*([1-9a-f][\da-f]?)(?![\da-f])|(amp|lt|gt|quot|(?:apos|num|semi|nvlt|nvgt|tab|newline)(?=;)));?/gi;
+  /&(?:#0*([1-9]\d{0,2})(?!\d)|#x0*([1-9a-f][\da-f]?)(?![\da-f])|(amp|lt|quot|(?:apos|num|semi|nvlt|tab|newline)(?=;)));?/gi;
 
 const NAMED: Record<string, string> = {
   amp: '&',
   lt: '‹',
-  gt: '›',
   quot: '"',
   apos: "'",
   num: '#',
   semi: ';',
   nvlt: '‹',
-  nvgt: '›',
   tab: ' ',
   newline: ' ',
 };
 
-/** One round of what a browser does, with ‹ and › for < and >. Others stay references. */
+/** One round of what a browser does, with ‹ for <. Others stay references. */
 function decodeRefs(s: string): string {
   return s.replace(REF, (whole, dec?: string, hex?: string, name?: string) => {
     if (name) return NAMED[name.toLowerCase()] as string;
     const n = dec ? Number(dec) : Number.parseInt(hex as string, 16);
     if (n > 127) return whole;
     if (n === 60) return '‹';
-    return n === 62 ? '›' : n < 32 ? ' ' : String.fromCharCode(n);
+    return n < 32 ? ' ' : String.fromCharCode(n);
   });
 }
 
-/** No reference left that is a < or >, or becomes one when it is decoded more than once. */
+/** No reference left that is a <, or becomes one when it is decoded more than once. */
 function plainRefs(s: string): string {
   if (!s.includes('&')) return s;
-  const out = s.replace(REF, (whole) =>
-    /^[‹›]$/.test(decodeRefs(whole)) ? decodeRefs(whole) : whole,
-  );
-  let now = decodeRefs(out);
+  const out = s.replace(REF, (whole) => (decodeRefs(whole) === '‹' ? '‹' : whole));
+  let now = out;
   let next = decodeRefs(now);
-  if (next === now) return out;
-  for (let i = 0; i < 5 && next !== now; i++) {
+  for (let i = 0; i < 6 && next !== now; i++) {
     now = next;
     next = decodeRefs(now);
   }
-  return next === now ? now : now.replaceAll('&', '');
+  if (next !== now) return now.replaceAll('&', '');
+  // A decoded text only when another < came out of it: the file's own references stay.
+  return now.split('‹').length === out.split('‹').length ? out : now;
 }
 
 /** Letters, digits and what joins them. A dash only inside a word, so no tag ends in "-->". */
@@ -101,7 +99,7 @@ function plainName(s: string): string {
 function plainTag(inner: string): string {
   if (TIME_TAG.test(inner)) return `<${inner}>`;
   const m = TAG.exec(inner);
-  if (!m) return `‹${inner}›`;
+  if (!m) return `‹${inner}>`;
   const tag = (m[2] as string).toLowerCase();
   if (m[1]) return `</${tag}>`;
   const cls = plainName(m[3] as string).replace(/[ ’]/g, '');
@@ -109,12 +107,13 @@ function plainTag(inner: string): string {
   return `<${tag}${cls}${name ? ` ${name}` : ''}>`;
 }
 
+/** A "-->" in the text would end the cue. */
 function plainMarkup(s: string): string {
-  return plainRefs(s.replace(FONT_TAG, '')).replace(
-    /<([^<>]*)>|[<>]/g,
-    (whole, inner: string | undefined) =>
-      inner === undefined ? (whole === '<' ? '‹' : '›') : plainTag(inner),
-  );
+  return plainRefs(s.replace(FONT_TAG, ''))
+    .replace(/<([^<>]*)>|</g, (_, inner: string | undefined) =>
+      inner === undefined ? '‹' : plainTag(inner),
+    )
+    .replace(/-->/g, '--&gt;');
 }
 
 /**

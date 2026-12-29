@@ -258,7 +258,7 @@ describe('vtt', () => {
   it('formats timestamps and leaves no markup', () => {
     expect(formatTimestamp(3723.456)).toBe('01:02:03.456');
     const vtt = cuesToVtt([cue(0.5, 2, 'a <b> & c'), cue(3, 3, 'empty')]);
-    expect(vtt).toBe('WEBVTT\n\n00:00:00.500 --> 00:00:02.000\na ‹b› &amp; c\n\n');
+    expect(vtt).toBe('WEBVTT\n\n00:00:00.500 --> 00:00:02.000\na ‹b&gt; &amp; c\n\n');
   });
   const cue = (start: number, end: number, text: string): Cue => ({
     start,

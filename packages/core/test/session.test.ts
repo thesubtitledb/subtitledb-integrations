@@ -348,7 +348,7 @@ describe('client side conversion', () => {
     });
     const pick = (await s.resolve({ imdbId: 'tt0133093' })).candidates[0];
     if (!pick) throw new Error('expected a candidate');
-    expect((await s.load(pick))?.text).toBe(`${SRT_TEXT}<i>a</i> ‹img src=x onerror="b"›\n`);
+    expect((await s.load(pick))?.text).toBe(`${SRT_TEXT}<i>a</i> ‹img src=x onerror="b">\n`);
   });
 
   it('matches the declared format regardless of case on either side', async () => {
