@@ -40,9 +40,14 @@ function keyOf(a: AsrAssets): string {
 
 /**
  * Start, or keep, the warm worker for these assets. Resolves once it is as ready as it
- * can get without a download: `true` with the model loaded, null when a run is on.
+ * can get without a download: `true` with the model loaded, null when a run is on. `kept`
+ * tells whether the model is on this device, for a host whose workers have a cache of their own.
  */
-export async function warmUp(spawn: Spawn, assets: AsrAssets): Promise<boolean | null> {
+export async function warmUp(
+  spawn: Spawn,
+  assets: AsrAssets,
+  kept = isCached,
+): Promise<boolean | null> {
   if (runs) return null;
   const key = keyOf(assets);
   if (warm && (warm.key !== key || warm.worker.dead)) dropWarm();
@@ -62,7 +67,7 @@ export async function warmUp(spawn: Spawn, assets: AsrAssets): Promise<boolean |
     warm.timer = setTimeout(dropWarm, WARM_TTL_MS);
   }
   const w = warm.worker;
-  if (!assets.modelUrl || !(await isCached(assets.modelUrl, assets.cacheName))) return false;
+  if (!assets.modelUrl || !(await kept(assets.modelUrl, assets.cacheName))) return false;
   w.load();
   return w.ready.then(
     () => true,

@@ -23,8 +23,10 @@ vi.mock('../src/overlay.js', () => ({
     }
     here = () => true;
     setBar() {}
+    setTranslation() {}
     setStatus() {}
     setSecond() {}
+    setPair() {}
     setOffset() {}
     setHidden() {}
     setStyle() {}
@@ -73,6 +75,7 @@ beforeEach(() => {
   const none = { getItem: () => null, setItem() {} };
   const page = Object.assign(new EventTarget(), {
     title: 'Film',
+    querySelector: () => null,
     querySelectorAll: () => [video],
     createTreeWalker: () => ({ nextNode: () => null }),
   });
@@ -83,10 +86,12 @@ beforeEach(() => {
     location: { pathname: '/w', search: '', hostname: 'x', href: 'https://x/w' },
     sessionStorage: none,
     innerWidth: 1200,
+    addEventListener() {},
+    removeEventListener() {},
     window: { top: 1 },
     document: page,
     chrome: {
-      runtime: { getURL: (p: string) => `chrome-extension://abc/${p}` },
+      runtime: { id: 'abc', getURL: (p: string) => `chrome-extension://abc/${p}` },
       storage: {
         sync: { get: async () => ({}), set: async () => {} },
         onChanged: { addListener() {} },
@@ -105,7 +110,7 @@ const LINES = [
 ];
 
 it('tells how a run ended, and keeps its lines', async () => {
-  await import('../src/content.js');
+  (await import('../src/content.js')).start();
   await import('../src/ai.js');
   const page = globalThis.__tsdb;
   const ai = globalThis.__tsdbAi;
@@ -117,7 +122,8 @@ it('tells how a run ended, and keeps its lines', async () => {
     quality: 'fast',
     spoken: 'en',
   } as const;
-  page.film(say as never);
+  page.prepare(say as never);
+  expect(page.look(video as never)).toBe(true);
   const vid = page.scan().videos[0]?.vid ?? 0;
   const begin = async () => {
     const before = h.runs.length;

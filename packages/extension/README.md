@@ -11,18 +11,31 @@ posters; a show then offers its seasons and episodes. Each file gets a match sco
 name. Pick a file and it is drawn over the video, in
 fullscreen too. A file from the computer works the same way.
 
-A bar at the top of the video, shown while the mouse moves over it, does the same without the
-popup. It comes by itself when there is a film, playing or not: a video of two minutes or more that takes up a
-good part of the window. Until then there are only two small scripts on a page. Without a subtitle it
-offers "Auto identify video" and "AI transcription", and tells how far either is. With one it
-moves the lines in half-second steps, puts them in time ("Auto sync"), resizes them, and hides
-or removes them. It fades 2.5 s after the mouse stops and 0.6 s after it leaves the video. Its
-cross closes it for that video, for as long as the tab is open; Settings turns it off for all,
+At the left edge of the player there is a small label while the mouse moves over the video: one or
+two words on what is going on, "AI transcription" say, or "First line at 0:29". Where the player has
+black beside the picture it stands there. Pointed at, or pressed on a touch screen, it opens a menu that
+does the same as the popup, with a word on every button. It is there by itself when there is a film, playing or not:
+a video of two minutes or more that takes up a good part of the window. Until then there are only two
+small scripts on a page. The menu has "Search", "Auto identify video", "AI transcription" and "AI
+translation", what runs with "Stop", the subtitle style, and with a subtitle on its timing in half-second
+steps, "Auto sync", its size, and hiding or removing it. All of it fades 2.5 s after the mouse stops and
+0.6 s after it leaves the video. While something runs, a mouse that rests on the menu keeps it for 8 s.
+The popup says the same as the label, and follows what is done on the video.
+"Details", while something runs, opens how far it is under that: the film as a strip with what was
+listened to and where somebody speaks, each model, how soon the first line came, the speed and the
+language, each only where it is known. "Close and remove subtitles" and "Close for this
+video" are for as long as the tab is open; Settings turns the label off for all,
 and turned on again it is back everywhere. The style page has
 presets, font, weight, size, text and background colour, text edge, background opacity
 and height; they apply on every site. Settings has the theme (dark by default, light, or
 following the system), the interface language, hearing-impaired text (shown or removed)
-and the bar.
+and the label.
+
+"Search" opens a field in the menu's place, with the titles and their posters under it, and the language
+to look in at its end, as in the popup. Another language there gets the subtitle that is on in that one. A film's
+best fitting file goes on at once; a show asks for its season and episode first. Arrow keys, Enter
+and Escape work, and nothing that is typed there reaches the player. It closes by itself when the
+player is pressed. The other files of a title are in the popup.
 
 The interface is in 23 languages: en ar de es fr he hi id it ja ko nl pl pt_BR pt_PT ro
 ru sr tr uk vi zh_CN zh_TW, Arabic and Hebrew right to left. It follows the browser's
@@ -35,7 +48,7 @@ that matches, trying three at most. The language is remembered: the next film ge
 second subtitle as soon as the first is picked. The second one has its own sync, hide and
 remove, and its own position (below or above the first, or at the top of the video), size
 and colour on the style page. It can be blurred until the mouse points at it or the video
-is paused. The bar on the video swaps the two, hides the second one, and goes back to the
+is paused. The menu on the video has the same choice of a second language. It swaps the two, hides the second one, and goes back to the
 start of the line being said, or of the one before when pressed again. A
 protected player may stop when it is seeked from outside, so that last button is left out there. AI subtitles
 cannot be paired: starting them takes both off.
@@ -50,11 +63,15 @@ video in the same player, nothing is drawn, and what was running for the one bef
 length, on the same page address. A file picked while an ad plays is for the film after it.
 
 "Auto identify video" names a film the page does not: SubBot's small model (44 MB, downloaded
-once) writes down what is said on the device, and `/v1/by-cues` tells which film
+once for all sites) writes down what is said on the device, and `/v1/by-cues` tells which film
 begins like that. Only the written lines are sent, never the sound. The file is then
 put on the video, in time, in the viewer's language when there is one. The corpus is
-indexed by how films begin, so it listens from the start, for ten minutes at most. An episode
-is taken only once its later lines fit too, as a show's episodes open alike.
+indexed by how films begin, so it listens from the start, for ten minutes at most. It asks after
+a line or two and again with more words, eight times at most, until the API is confident enough
+and the file says at least half of what was heard at that moment. An episode is put on at once
+too, but as a show's episodes may open alike it goes on listening, and takes the subtitle off
+again when the later lines are others. The limits and what they were measured on are in
+[match.ts](../subbot/src/match.ts).
 
 The player is never touched to be listened to: no jump, no other speed, no silence. The sound is
 read from the file, or from the playlist the page has fetched. For a player that feeds the video
@@ -67,8 +84,17 @@ opens, as a browser lists only its first 250 files, and those read for the film 
 tried first.
 
 While it runs, the popup lists the steps: the model and its download, how far it has listened,
-the words so far with the lines it heard and when, and the lookups. On the video there is a small
-line at the top with the last words, with more and Stop when the pointer moves. Closing the bar stops what runs.
+the words so far with the lines it heard and when, and the lookups. On the video the label
+says what runs, and once it is known when the first line comes; its menu has how far it is, the
+last words and Stop. Closing it stops what runs.
+
+The model is downloaded when the extension is installed (44 MB), and made ready when the menu on
+the video is opened, so that listening starts within a second. The pieces of a stream are asked
+for by the page, as its player does: the browser then keeps them for both, and none is downloaded
+twice where they are the same. Where the picture and the sound come in one and in several
+qualities, the smallest is read, which the player may not use. A plain file is loaded a second
+time, picture and all, as the sound in it lies in too many small pieces: AI transcription stays
+60 seconds ahead of the viewer there, and does not go through the whole film.
 
 "Auto sync" puts the subtitle on screen in time with the sound, with the engine of the CDN
 loader: [auto sync](../autosync/README.md) hears where somebody speaks in a few short
@@ -84,6 +110,26 @@ the film comes again in another quality, it goes on, and what was written before
 done or failed, its lines stay on the video as a subtitle like any other. When nobody speaks in
 the whole film it says so. The model and the
 spoken language are in Settings.
+
+Settings also keeps two choices for later, both on: `diagnostics` and `helpTranslate`. Nothing reads
+them yet: no diagnostics are sent, and nothing is translated for others.
+
+"AI translation" puts the lines on screen into another language on the device, from a subtitle or from
+what AI transcription writes. It starts when a language is picked, and "Stop" brings back the original.
+Where there is a subtitle of the film in that language, it asks whether to use that. The engine is
+Mozilla's Bergamot, which is in the package (`vendor/`); its models, about 25 MB for a pair with
+English, come from Mozilla's public store and are checked against their hash. Between two other languages it goes by way of English. The model for the
+viewer's own language is downloaded when the extension is installed, as the speech model is.
+
+It works on a broadcast too, of a player that feeds the video itself: from where the viewer is, for
+as long as it goes on. On a computer that is fast enough the lines are written word by word: a sentence
+is listened to again about every second while it is said, so a word may still be corrected
+in the last row. The rows begin at a fixed left edge, words are only added at the end, and a full row
+moves up (`src/roll.ts`). Otherwise whole lines come, a second or so after the words where the player
+loads less than six seconds ahead, and stay for as long as it takes to read them. What was heard is let go of, so a long evening takes no more memory than a
+short one. No file is known for a broadcast, so "Auto identify video" and "Auto sync" are not
+offered there. A video whose address is a live playlist, which the browser plays by itself, cannot
+be heard, nor can a call or a camera.
 
 ## Install
 
@@ -105,33 +151,44 @@ From a release (`extension-v*` on the releases page):
 sound a player loads, and tells of a video inside a component, whose events do not leave it. The
 second notes the playlists the page fetches, waits until there is a film, and then has
 `background.js` inject `content.js` and `ai.js` into that frame. The popup injects them into
-every frame of the tab, and calls them through `scripting.executeScript`. Nothing is sent
-anywhere before the viewer asks for something, and no website is named in the code.
+every frame of the tab, and calls them through `scripting.executeScript`, always at once: by itself
+the browser waits for each frame to have loaded, and one endless ad would hold up everything. Nothing
+of a page is sent anywhere before the viewer asks for something, and no website is named in the
+code.
 The content script lives in the extension's isolated world, so the page cannot see or
 call it.
 
-| File                          | Does                                                                                                                                                |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/popup.ts`                | the popup: video picker, search and suggestions, seasons and episodes, results, sync, style, settings, AI subtitles                                 |
-| `src/titles.ts`               | suggestions (`/app/search/suggest`), a show's seasons (`/v1/by-imdb`), poster addresses                                                             |
-| `src/fit.ts`                  | the match score; pure                                                                                                                               |
-| `src/hi.ts`                   | hearing-impaired text out of a line; pure                                                                                                           |
-| `src/i18n.ts`                 | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
-| `src/content.ts`              | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
-| `src/overlay.ts`              | a closed shadow root over the video's rectangle, with the bar; a text track when the video itself is fullscreen                                     |
-| `src/spot.ts`, `src/film.ts`  | waits until there is a film, and what counts as one                                                                                                 |
-| `src/background.ts`           | puts the bar on that film                                                                                                                           |
-| `src/names.ts`, `src/hint.ts` | title, season and episode from the player, then page metadata, then the tab title                                                                   |
-| `src/ai.ts`                   | SubBot through a core session, as the loader runs it                                                                                                |
-| `src/find.ts`                 | names a film by its first lines                                                                                                                     |
-| `src/tap.ts`                  | in the page: keeps the sound its player loads                                                                                                       |
-| `src/source.ts`               | where the sound of a video can be read: file, playlist, or what `tap.ts` has                                                                        |
-| `src/sound.ts`                | reads it in stretches, and waits where the player has not loaded more yet                                                                           |
-| `src/streams.ts`              | the playlists the page has fetched                                                                                                                  |
-| `src/stretches.ts`            | which of the loaded parts auto sync hears next                                                                                                      |
-| `src/worker-host.ts`          | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin                                                                  |
-| `src/near.ts`, `src/guard.ts` | what the workers may read in the viewer's own network                                                                                               |
-| `src/api.ts`                  | client name `chrome-extension` or `firefox-extension`, and a User-Agent naming the extension                                                        |
+| File                                   | Does                                                                                                                                                |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/popup.ts`                         | the popup: video picker, search and suggestions, seasons and episodes, results, sync, style, settings, AI subtitles                                 |
+| `src/titles.ts`                        | suggestions (`/app/search/suggest`), a show's seasons (`/v1/by-imdb`), poster addresses                                                             |
+| `src/fit.ts`                           | the match score; pure                                                                                                                               |
+| `src/hi.ts`                            | hearing-impaired text out of a line; pure                                                                                                           |
+| `src/i18n.ts`                          | `static/locales/<lang>.json`, read by the popup itself so Settings can switch language; `static/_locales` holds only the store name and description |
+| `src/content.ts`                       | per frame: lists the videos, guesses the title, draws the overlay                                                                                   |
+| `src/overlay.ts`                       | a closed shadow root over the video's rectangle, with the label and its menu; a text track when the video itself is fullscreen                      |
+| `src/progress.ts`                      | what "Details" in the menu shows of a run                                                                                                           |
+| `src/spot.ts`, `src/film.ts`           | waits until there is a film, and what counts as one                                                                                                 |
+| `src/background.ts`                    | puts the bar on that film, looks things up for the search on it, and downloads the model at install                                                 |
+| `src/searchbox.ts`                     | the search on the video                                                                                                                             |
+| `src/keys.ts`                          | keeps what is typed there from the page                                                                                                             |
+| `src/files.ts`                         | the files of a title, and the one that fits best                                                                                                    |
+| `src/names.ts`, `src/hint.ts`          | title, season and episode from the player, then page metadata, then the tab title                                                                   |
+| `src/ai.ts`                            | SubBot through a core session, as the loader runs it                                                                                                |
+| `src/find.ts`                          | names a film by its first lines                                                                                                                     |
+| `src/tap.ts`                           | in the page: keeps the sound its player loads                                                                                                       |
+| `src/source.ts`                        | where the sound of a video can be read: file, playlist, or what `tap.ts` has                                                                        |
+| `src/sound.ts`                         | reads it in stretches, and waits where the player has not loaded more yet                                                                           |
+| `src/live.ts`                          | tells a broadcast from a film                                                                                                                       |
+| `src/roll.ts`                          | the lines of a broadcast, word by word in rows that do not move sideways; pure                                                                      |
+| `src/translated.ts`, `src/mt-lines.ts` | the lines in another language, what is about to be said first                                                                                       |
+| `src/mt-files.ts`, `src/mt-worker.ts`  | the translation models and the engine that runs them                                                                                                |
+| `src/logo.ts`                          | our logo, drawn for the popup and the menu                                                                                                          |
+| `src/streams.ts`                       | the playlists the page has fetched                                                                                                                  |
+| `src/stretches.ts`                     | which of the loaded parts auto sync hears next                                                                                                      |
+| `src/worker-host.ts`                   | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin                                                                  |
+| `src/near.ts`, `src/guard.ts`          | what the workers may read in the viewer's own network                                                                                               |
+| `src/api.ts`                           | client name `chrome-extension` or `firefox-extension`, and a User-Agent naming the extension                                                        |
 
 SubBot's workers run in `worker.html` so their fetches carry the extension's host
 access and its model cache is shared by every site. The frame is in the page, so it

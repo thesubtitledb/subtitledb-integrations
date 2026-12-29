@@ -6,7 +6,7 @@
  *   node e2e/server.mjs [port]   default 4180
  */
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,9 @@ const TYPES = {
   '.srt': 'text/plain; charset=utf-8',
 };
 
+/** How often each piece of a stream was asked for, by the page that did, for /asked. */
+const asked = {};
+
 export function serve(port = 4180) {
   const server = createServer(async (req, res) => {
     const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname);
@@ -30,6 +33,23 @@ export function serve(port = 4180) {
     const rel = normalize(path.slice(prefix.length) || 'index.html');
     if (rel.startsWith('..')) return void res.writeHead(403).end();
     const file = join(dir, rel);
+    // An ad that begins and never ends, as a slow one on a page does.
+    if (rel === 'endless.html') {
+      res.writeHead(200, { 'content-type': TYPES['.html'] });
+      return void res.write('<!doctype html><p>ad');
+    }
+    if (rel === 'asked') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return void res.end(
+        JSON.stringify(asked[new URL(req.url, 'http://x').searchParams.get('by')] ?? {}),
+      );
+    }
+    // A page that wants to know has a name in its address, which the pieces it asks for then have.
+    const by = new URL(req.url ?? '/', 'http://x').searchParams.get('by');
+    if (by && path.startsWith('/media/')) {
+      asked[by] ??= {};
+      asked[by][rel] = (asked[by][rel] ?? 0) + 1;
+    }
     let size = 0;
     try {
       size = (await stat(file)).size;
@@ -39,7 +59,8 @@ export function serve(port = 4180) {
     const headers = {
       'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
       'accept-ranges': 'bytes',
-      'cache-control': 'no-store',
+      // As a host of films has it: what a browser has already it does not ask for again.
+      'cache-control': by ? 'max-age=600' : 'no-store',
       // SubBot fetches the clip from the page's own origin and from the iframe's.
       'access-control-allow-origin': '*',
       // As on a site whose player shares memory between threads: what it embeds has to agree.
@@ -50,6 +71,11 @@ export function serve(port = 4180) {
           }
         : {}),
     };
+    if (by && rel.endsWith('.m3u8')) {
+      const text = (await readFile(file, 'utf8')).replace(/\.(m4s|mp4)/g, `.$1?by=${by}`);
+      res.writeHead(200, headers);
+      return void res.end(text);
+    }
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
     if (range) {
       const start = range[1] ? Number(range[1]) : size - Number(range[2]);

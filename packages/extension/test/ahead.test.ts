@@ -1,0 +1,78 @@
+import { RATE } from '@subtitledb/subbot/server';
+import { describe, expect, it, vi } from 'vitest';
+import { Ahead } from '../src/ahead.js';
+import type { Heard } from '../src/sound.js';
+
+/** A film whose every second is its own number. `short`: a read ends so many samples early. */
+const film = (seconds: number, short = 0) =>
+  vi.fn(async (at: number, size: number): Promise<Heard | null> => {
+    const n = Math.round(Math.min(size, seconds - at) * RATE);
+    if (n <= 0) return null;
+    const last = at + size >= seconds;
+    const pcm = Int16Array.from({ length: last ? n : n - short }, (_, i) =>
+      Math.floor(at + i / RATE),
+    );
+    return { at, pcm, last };
+  });
+const seconds = (h: Heard | null) => [...new Set(h?.pcm)];
+
+describe('Ahead', () => {
+  it('gives any part of what it fetched, over the seams too, and reads nothing twice', async () => {
+    const read = film(100);
+    const a = new Ahead({ read, close() {} });
+    a.fetch(0, 600);
+    expect(read).toHaveBeenCalledTimes(3);
+    const got = await a.read(13, 5);
+    expect(got).toMatchObject({ at: 13, last: false });
+    expect(got?.pcm.length).toBe(5 * RATE);
+    expect(seconds(got)).toEqual([13, 14, 15, 16, 17]);
+    expect(read).toHaveBeenCalledTimes(3);
+    // Back into one that was read to its end.
+    expect(seconds(await a.read(0, 15))).toHaveLength(15);
+    expect(seconds(await a.read(11, 5))).toEqual([11, 12, 13, 14, 15]);
+    expect(read).toHaveBeenCalledTimes(3);
+    // The first stretch is let go of, and one more is under way.
+    a.fetch(18, 600);
+    expect(read.mock.calls.map(([at]) => at)).toEqual([0, 15, 30, 45]);
+  });
+
+  it('reads on by itself where nothing was fetched, and to the end of the film', async () => {
+    const read = film(50);
+    const a = new Ahead({ read, close() {} });
+    a.fetch(0, 600);
+    expect(seconds(await a.read(43, 5))).toEqual([43, 44, 45, 46, 47]);
+    expect(await a.read(48, 5)).toMatchObject({ at: 48, last: true });
+    expect(await a.read(50, 5)).toBeNull();
+  });
+
+  it('reads nothing twice from a place that is a fraction off a seam', async () => {
+    const read = film(100);
+    const a = new Ahead({ read, close() {} });
+    a.fetch(0, 600);
+    expect((await a.read(14.999999999999996, 5))?.pcm.length).toBe(5 * RATE);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not wait for the next stretch when it has enough', async () => {
+    const read = film(100);
+    const slow = (at: number, size: number) =>
+      at < 15 ? read(at, size) : new Promise<null>(() => {});
+    const a = new Ahead({ read: slow, close() {} });
+    a.fetch(0, 600);
+    expect(seconds(await a.read(12, 15, 1))).toEqual([12, 13, 14]);
+  });
+
+  it('leaves out nothing where a stretch comes a little short', async () => {
+    const a = new Ahead({ read: film(100, 800), close() {} });
+    a.fetch(0, 600);
+    const got = await a.read(12, 6);
+    expect(got?.pcm.length).toBeGreaterThan(5.9 * RATE);
+    expect(seconds(got)).toEqual([12, 13, 14, 15, 16, 17]);
+  });
+
+  it('says so when the film cannot be read', async () => {
+    const a = new Ahead({ read: async () => Promise.reject(new Error('gone')), close() {} });
+    a.fetch(0, 600);
+    await expect(a.read(0, 15)).rejects.toThrow('gone');
+  });
+});

@@ -115,6 +115,8 @@ describe('styles and settings', () => {
       bar: false,
       quality: 'best',
       spoken: 'ja',
+      diagnostics: false,
+      helpTranslate: false,
     };
     expect(readSettings({ ...kept, more: 1 })).toEqual(kept);
     expect(readSettings({ theme: 'neon', ui: '../x', quality: 'x', spoken: '<b>' })).toEqual(

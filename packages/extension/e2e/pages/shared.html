@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>zzqx player qqzx</title></head>
+<body style="margin:0;background:#fff">
+<!-- A player that reads a playlist piece by piece, with black at both sides of its picture. -->
+<div id="player" style="width:900px;height:360px;background:#000;margin:40px 0 0 30px;text-align:center">
+  <video id="v" width="640" height="360" playsinline muted style="display:inline-block;vertical-align:top"></video>
+</div>
+<script>
+  const by = new URLSearchParams(location.search).get('by');
+  const v = document.querySelector('video');
+  const dir = '/media/hls-opus/';
+  const names = ['init.mp4', ...Array.from({ length: 16 }, (_, i) => `seg${String(i).padStart(3, '0')}.m4s`)];
+  (async () => {
+    await (await fetch(`${dir}audio.m3u8?by=${by}`)).text();
+    const ms = new MediaSource();
+    ms.onsourceopen = async () => {
+      const sb = ms.addSourceBuffer('audio/mp4; codecs="opus"');
+      for (const n of names) {
+        sb.appendBuffer(await (await fetch(`${dir}${n}?by=${by}`)).arrayBuffer());
+        await new Promise((ok) => sb.addEventListener('updateend', ok, { once: true }));
+      }
+      ms.endOfStream();
+      document.body.dataset.fed = 'all';
+      v.play();
+    };
+    v.src = URL.createObjectURL(ms);
+  })();
+</script>
+</body>
+</html>

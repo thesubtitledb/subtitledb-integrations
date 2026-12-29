@@ -1,6 +1,6 @@
 {
   "appName": { "message": "SubtitleDB - Her videoya altyazı ekleyin" },
   "appDescription": {
-    "message": "İzlediğiniz her videoda TheSubtitleDB altyazıları; altyazı yoksa aygıtınızda oluşturulan yapay zekâ altyazıları."
+    "message": "İzlediğiniz her videoda TheSubtitleDB altyazıları ve aygıtınızda oluşturulan yapay zekâ altyazıları (çevrimdışı)!"
   }
 }

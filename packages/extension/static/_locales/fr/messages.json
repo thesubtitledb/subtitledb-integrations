@@ -1,6 +1,6 @@
 {
   "appName": { "message": "SubtitleDB - Ajoutez des sous-titres à toutes vos vidéos" },
   "appDescription": {
-    "message": "Les sous-titres de TheSubtitleDB sur vos vidéos, et des sous-titres IA créés sur votre appareil quand il n’y en a pas."
+    "message": "Les sous-titres de TheSubtitleDB sur toutes vos vidéos, et des sous-titres IA créés sur votre appareil (hors ligne) !"
   }
 }

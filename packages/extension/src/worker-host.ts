@@ -19,12 +19,19 @@ chrome.runtime.onMessage.addListener((m, _sender, reply) => {
 });
 
 addEventListener('message', (e: MessageEvent) => {
-  const d = e.data as { tsdb?: unknown; token?: unknown; near?: unknown } | null;
+  const d = e.data as {
+    tsdb?: unknown;
+    token?: unknown;
+    near?: unknown;
+    translates?: unknown;
+  } | null;
   const port = e.ports[0];
   if (d?.tsdb !== 'spawn' || typeof d.token !== 'string' || !tokens.has(d.token) || !port) return;
   // What it may read in the viewer's own network: guard.ts.
   const name = typeof d.near === 'string' ? d.near : '';
-  const worker = new Worker('subbot-worker.js', { type: 'module', name });
+  const worker = d.translates
+    ? new Worker('mt-worker.js')
+    : new Worker('subbot-worker.js', { type: 'module', name });
   worker.onmessage = (ev) => port.postMessage({ k: 'm', m: ev.data });
   worker.onerror = (ev) => {
     ev.preventDefault();

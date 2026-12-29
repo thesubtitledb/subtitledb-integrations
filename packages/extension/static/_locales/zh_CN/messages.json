@@ -1,6 +1,6 @@
 {
   "appName": { "message": "SubtitleDB - 为任何视频添加字幕" },
   "appDescription": {
-    "message": "在你观看的任何视频上显示 TheSubtitleDB 字幕；没有字幕时，在你的设备上生成 AI 字幕。"
+    "message": "在你观看的任何视频上显示 TheSubtitleDB 字幕，还有在你的设备上生成的 AI 字幕（离线）！"
   }
 }

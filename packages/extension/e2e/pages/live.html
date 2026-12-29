@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>zzqx live qqzx</title></head>
+<body style="margin:0;background:#111">
+<video id="v" width="640" height="360" playsinline muted></video>
+<script>
+  // A broadcast: a piece of four seconds comes every four seconds, and the minute of sound there
+  // is starts over. ?ahead= is how many seconds before it is played a piece comes, ?at= what its
+  // clock starts at, ?before= how much of it there is already, ?grows= gives it a new length with
+  // each piece in place of none, ?keep= lets go of what was played so long ago, ?hole= leaves
+  // three pieces out after that many, ?stall= has the next one come ten seconds late, and ?end=
+  // ends it. An advert in the same player is put on by ad().
+  const q = new URLSearchParams(location.search);
+  const num = (k, or = 0) => Number(q.get(k) ?? or);
+  const v = document.querySelector('video');
+  const SIZE = 4;
+  const LOOP = 15;
+  const ahead = num('ahead', 12);
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const get = (n) => fetch(`/media/hls-opus/${n}`).then((r) => r.arrayBuffer());
+  const done = (sb) => new Promise((ok) => sb.addEventListener('updateend', ok, { once: true }));
+  const opened = () =>
+    new Promise((ok) => {
+      const ms = new MediaSource();
+      ms.onsourceopen = () => ok([ms, ms.addSourceBuffer('audio/mp4; codecs="opus"')]);
+      v.src = URL.createObjectURL(ms);
+    });
+  const put = async (sb, n, at) => {
+    sb.timestampOffset = at;
+    sb.appendBuffer(await get(n));
+    await done(sb);
+  };
+  const piece = (sb, i) =>
+    put(sb, `seg${String(i % LOOP).padStart(3, '0')}.m4s`, num('at') + (i - (i % LOOP)) * SIZE);
+
+  // It goes on whatever the viewer does.
+  let began = 0;
+  const now = () => num('before') + (performance.now() - began) / 1000;
+  let turn = 0;
+  async function live() {
+    const mine = ++turn;
+    const first = began ? Math.floor(now() / SIZE) : 0;
+    began ||= performance.now();
+    const [ms, sb] = await opened();
+    await put(sb, 'init.mp4', 0);
+    if (!q.has('grows')) ms.duration = Number.POSITIVE_INFINITY;
+    const from = num('at') + (first || num('before') / SIZE) * SIZE;
+    for (let i = first; !q.has('end') || i < num('end'); i++) {
+      const starts = num('at') + i * SIZE;
+      while (i * SIZE - ahead > now() && mine === turn) await wait(100);
+      if (i === num('stall', -1)) await wait(10_000);
+      if (mine !== turn) return;
+      if (i >= num('hole', 1e9) && i < num('hole') + 3) continue;
+      await piece(sb, i);
+      if (q.has('grows')) ms.duration = starts + SIZE;
+      if (q.has('keep') && v.currentTime - num('keep') > num('at')) {
+        sb.remove(0, v.currentTime - num('keep'));
+        await done(sb);
+      }
+      if (v.paused && starts + SIZE >= from + SIZE && !v.dataset.held) {
+        if (v.currentTime < from) v.currentTime = from;
+        v.play();
+      }
+    }
+    ms.endOfStream();
+  }
+  // As players do where nothing comes any more, but later.
+  setInterval(() => {
+    const b = v.buffered;
+    for (let i = 0; i < b.length && !v.paused; i++)
+      if (b.start(i) > v.currentTime && b.start(i) - v.currentTime < 20 && v.readyState < 3)
+        v.currentTime = b.start(i);
+  }, 500);
+  window.ad = async (seconds) => {
+    turn++;
+    const [ms, sb] = await opened();
+    await put(sb, 'init.mp4', 0);
+    for (let i = 0; i < seconds / SIZE; i++) await put(sb, `seg00${i + 5}.m4s`, -20);
+    ms.endOfStream();
+    v.play();
+    v.addEventListener('ended', live, { once: true });
+  };
+  live();
+</script>
+</body>
+</html>

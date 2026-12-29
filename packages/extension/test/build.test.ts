@@ -72,7 +72,8 @@ describe('unreadable', () => {
     expect(unreadable(v('https://example.org/film.mp4'))).toBeNull();
     expect(unreadable(v('blob:https://example.org/0b8e'))).toBeNull();
     expect(unreadable(v('blob:https://example.org/0b8e', { mediaKeys: {} }))).toBe('ai.err.sound');
-    expect(unreadable(v(''))).toBe('ai.why.notStarted');
+    // Its player gives it something once it is played.
+    expect(unreadable(v(''))).toBeNull();
     expect(unreadable(v('file:///x.mp4'))).toBe('ai.err.sound');
   });
 });

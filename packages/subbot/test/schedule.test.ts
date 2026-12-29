@@ -47,6 +47,12 @@ describe('Intervals', () => {
 });
 
 describe('nextWindow', () => {
+  it('starts no window past the lead, and ends one that starts before it in a pause', () => {
+    const plan = { ...LIVE, lead: 60 };
+    expect(nextWindow(10, taken([0, 69]), 600, plan)).toEqual({ t0: 69, t1: 84 });
+    expect(nextWindow(10, taken([0, 70]), 600, plan)).toBeNull();
+    expect(nextWindow(11, taken([0, 70]), 600, plan)?.t0).toBe(70);
+  });
   it('starts a little before the playhead, for the line being said there', () => {
     expect(nextWindow(10, taken(), 600, LIVE)).toEqual({
       t0: 10 - BACK,

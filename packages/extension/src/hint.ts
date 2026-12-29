@@ -14,12 +14,36 @@ export interface Found {
   also?: string[];
 }
 
+/** What a page said of itself, and the address and the title it had when it first did. */
+const first = new Map<string, { page: string; title: string }>();
+
+/**
+ * Whether what the page says of itself is of the film before: some sites go on to the next one
+ * with a new address and title, and leave the rest as it was.
+ */
+export function outdated(doc: Document): boolean {
+  const said = Array.from(
+    doc.querySelectorAll('meta[property^="og:"], script[type="application/ld+json"]'),
+    (n) => (n as HTMLMetaElement).content || n.textContent || '',
+  ).join('\n');
+  if (!said) return false;
+  const { pathname = '', search = '' } = doc.location ?? {};
+  const now = { page: pathname + search, title: doc.title };
+  const had = first.get(said);
+  if (!had) first.set(said, now);
+  return Boolean(had && had.page !== now.page && had.title !== now.title);
+}
+
 export function pageHint(doc: Document, video: HTMLVideoElement | null, host: string): Found {
   const site = siteNames(doc, host);
   const src = video?.currentSrc || video?.src || '';
   // A blob: or data: address is a stream handle, not a file name.
   const named = src && !/^(blob|data|mediasource):/i.test(src) ? src : undefined;
-  const raw = identify({ doc, element: video, ...(named ? { src: named } : { src: '' }) });
+  const raw = identify({
+    doc: outdated(doc) ? null : doc,
+    element: video,
+    ...(named ? { src: named } : { src: '' }),
+  });
   const meta = tidy(raw, site);
   if (meta.imdbId || meta.seriesImdbId || meta.tmdbId) return { hint: meta, strength: 3 };
 

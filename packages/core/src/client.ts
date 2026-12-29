@@ -497,10 +497,11 @@ export class SubtitleDbClient {
   /**
    * Which film or episode these words are from, its files that hold them, and how far to
    * move each to sit on the video. `lang` is the spoken language, `cues` 1 to 80 lines with
-   * their times. No key.
+   * their times. `min_hits`, 4 to 10, is how many word trigrams have to match: 10 when left
+   * out. With fewer it names a video sooner, and `confidence` says how sure that is. No key.
    */
   byCues(
-    body: { lang: string; cues: SpeechCue[] },
+    body: { lang: string; cues: SpeechCue[]; min_hits?: number },
     opts: RequestOptions = {},
   ): Promise<CueMatchResponse> {
     return this.request<CueMatchResponse>(this.url('/v1/by-cues'), opts.signal, body);

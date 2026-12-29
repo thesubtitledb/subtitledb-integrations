@@ -86,17 +86,31 @@ export class AudioRole {
   private async init({ source: spec, ask }: Extract<ToAudio, { type: 'init' }>): Promise<void> {
     // fetch is a method of the global: handed over bare and called as a property of
     // a source it throws "Illegal invocation". A wrapper keeps the receiver.
+    /** Hosts that let no page have what they send. */
+    const closed = new Set<string>();
+    const first: Fetch = async (url, init, what) => {
+      const host = /^\w+:\/\/[^/]*/.exec(url)?.[0] ?? '';
+      if (!closed.has(host)) {
+        const res = await this.ask(url, init, what).catch(() => null);
+        if (res && res.status !== 401 && res.status !== 403) return res;
+        closed.add(host);
+      }
+      return limitedFetch(url, init);
+    };
+    const get: Fetch =
+      ask === 'first' ? first : ask ? this.ask.bind(this) : (url, init) => limitedFetch(url, init);
     const fetchFn: Fetch = async (url, init, what) => {
-      const res = await (ask ? this.ask(url, init, what) : limitedFetch(url, init));
+      const res = await get(url, init, what);
       if (spec.parts && new Headers(init?.headers).has('range')) await partOnly(res);
       return res;
     };
     if (spec.kind === 'blob') this.source = await openBlob(spec.blob, spec.sound);
     else if (spec.kind === 'url') this.source = await openUrl(spec.url, spec.sound, fetchFn);
     else if (spec.kind === 'fed')
-      this.source = await new FedSource((spans) => this.post({ type: 'has', spans })).open(
-        spec.port,
-      );
+      this.source = await new FedSource(
+        (spans) => this.post({ type: 'has', spans }),
+        spec.live,
+      ).open(spec.port);
     else if (spec.kind === 'hls')
       this.source = await new SegmentedSource('hls', fetchFn, spec.sound).openHls(spec.url);
     else this.source = await new SegmentedSource('dash', fetchFn, spec.sound).openDash(spec.url);

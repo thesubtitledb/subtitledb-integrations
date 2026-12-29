@@ -26,7 +26,7 @@ export function isNear(hostname: string): boolean {
 }
 
 /** Not for a blob:, which has no host. */
-const near = (url: string) => {
+export const near = (url: string): boolean => {
   const host = URL.canParse(url) ? new URL(url).hostname : '';
   return host !== '' && isNear(host);
 };

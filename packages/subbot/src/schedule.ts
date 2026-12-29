@@ -111,6 +111,20 @@ const WRITE = 2;
  * for more than that is written after its words were said.
  */
 export const within = (lead: number): number => Math.max(NEAR, Math.min(LIVE.size, lead - WRITE));
+/** To load a piece of a broadcast and to write it, in seconds: so early it has to be begun. */
+export const EARLY = 6;
+/** A sentence of a broadcast is written again and again for so many seconds, until a pause. */
+export const ROLL = 8;
+/** So many seconds more of it are worth writing it again. */
+export const STEP = 1;
+
+/**
+ * Where a window of a broadcast from `t0` on ends, with the player loaded up to `edge`. It comes no
+ * faster than it is played: more of it is waited for only where the viewer, at `t`, is far enough
+ * from it.
+ */
+export const soFar = (t0: number, t: number, edge: number, least = NEAR): number =>
+  Math.max(t0 + least, edge + Math.max(0, t0 - t - EARLY));
 /** The least a first line is cut to, in seconds. A word alone gives the model little to go on. */
 export const LEAST = 1.5;
 /** A window at the playhead is read from this far before it: a viewer lands in the middle of a line. */
@@ -139,12 +153,13 @@ export function nextWindow(
   first: readonly Span[] = [],
 ): Window | null {
   const end = duration || Number.POSITIVE_INFINITY;
-  const until = Math.min(end, playhead + plan.lead);
+  // One that starts within the lead is whole: it is cut in a pause, not where the lead ends.
+  const near = (gap: Span) => work(gap) && gap[0] < playhead + plan.lead;
   // The second time with the playhead's own: it may cut that into two that are no work.
   const gap =
     first.flatMap(([a, b]) => done.gaps(a, b)).find(work) ??
-    done.gaps(playhead, until).find(work) ??
-    (behind ? done.gaps(0, until).find(work) : undefined);
+    done.gaps(playhead, end).find(near) ??
+    (behind ? done.gaps(0, end).find(near) : undefined);
   if (!gap) return null;
   const t0 = gap[0] === playhead ? Math.max(done.since(playhead), playhead - BACK) : gap[0];
   const full = gap[0] + plan.size;

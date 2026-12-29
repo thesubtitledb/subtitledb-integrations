@@ -8,10 +8,10 @@
  * is the fullscreen element nothing can sit over it, so the same cues go on a native
  * text track for exactly that time.
  *
- * The box also holds the control bar: a small pill at the top of the video that
- * appears while the pointer moves over it. With a subtitle it moves the lines, puts them in
- * time with the sound, resizes them, hides them or takes them off. Without one it names the
- * film by its sound or has SubBot write what is said, and tells how far that is.
+ * At the left edge of the player is one small label, seen while the pointer moves: what is going
+ * on, in a word or two. Pointed at, it opens the one menu there is, with a word on every button:
+ * what can be started, what runs, or what can be done with the subtitle that is on. A title can
+ * be searched for with or without one: searchbox.ts then takes the menu's place, and looks alike.
  *
  * A second subtitle, in another language, is drawn as a block of its own under or over
  * the first, or at the top of the video.
@@ -19,16 +19,27 @@
 import type { Cue } from '@subtitledb/core';
 import { cueLines, cuesAt, formatOffset, repeatFrom, stacked } from './cues.js';
 import { withoutHearingImpaired } from './hi.js';
-import { isRtl, t } from './i18n.js';
+import { isRtl, languageLabel, t } from './i18n.js';
+import { HOST } from './keys.js';
+import { asLong, lengthOf } from './live.js';
+import { logo } from './logo.js';
+import { Look } from './look.js';
+import { sameLanguage } from './mt-files.js';
+import { marks, type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
+import { Roll } from './roll.js';
+import { SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
 import {
   type AiStatus,
+  COMMON,
+  DEFAULT_STYLE,
   type Dual,
   type Edge,
   type Font,
   type Style,
   secondColor,
+  type Translation,
 } from './shared.js';
-import { lineFor } from './steps.js';
+import { labelFor } from './steps.js';
 
 const CSS = `
 :host{all:initial}
@@ -39,53 +50,101 @@ const CSS = `
 .sub.blur{filter:blur(.3em)}
 .line{padding:.04em .34em;border-radius:.14em;text-align:center;white-space:pre-wrap;
   -webkit-box-decoration-break:clone;box-decoration-break:clone}
-.bar{position:absolute;top:12px;left:50%;transform:translate(-50%,-6px);display:flex;align-items:center;
-  gap:2px;padding:4px;border-radius:999px;background:rgba(44,44,46,.86);color:#fff;
-  -webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);
-  box-shadow:0 0 0 .5px rgba(255,255,255,.12),0 6px 20px rgba(0,0,0,.35);
-  font:500 13px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
-  opacity:0;pointer-events:none;transition:opacity .35s ease,transform .35s ease;white-space:nowrap;
-  font-variant-numeric:tabular-nums;max-width:calc(100% - 16px);box-sizing:border-box}
-.bar.on{opacity:1;transform:translate(-50%,0);pointer-events:auto;transition-duration:.15s}
-.bar button{all:unset;box-sizing:border-box;height:30px;min-width:30px;padding:0 10px;border-radius:999px;
-  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:inherit}
-.bar button:hover{background:rgba(255,255,255,.14)}
-.bar button[aria-pressed=true]{color:rgba(235,235,245,.45)}
-.bar .part{display:flex;align-items:center;gap:2px;min-width:0}
-.bar .text{gap:6px;min-width:0;flex:0 1 auto}
-.bar .text span,.bar .say b,.bar .say small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  line-height:1.35}
-.bar .say{display:flex;flex-direction:column;min-width:0;max-width:44ch;padding:0 6px}
-.bar .say b{font-weight:500}
-.bar .say small{font-size:11px;color:rgba(235,235,245,.6)}
-.bar .msg{padding:0 8px;color:rgba(235,235,245,.6)}
-.bar .spin{flex:none;width:14px;height:14px;margin-inline-start:8px;box-sizing:border-box;border-radius:50%;
-  border:2px solid rgba(255,255,255,.25);border-top-color:#64b5ff;animation:spin .8s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-.bar button:active{background:rgba(255,255,255,.24)}
+.sub.roll{align-items:flex-start;width:21em}
+.sub.roll .line{white-space:pre;text-align:start}
+.pic{position:absolute;inset:0;overflow:hidden}
+.bar{position:absolute;display:flex;flex-direction:column;align-items:flex-start;gap:4px;color:#fff;
+  font:500 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+  opacity:0;pointer-events:none;transition:opacity 1.5s ease;white-space:nowrap;
+  font-variant-numeric:tabular-nums;box-sizing:border-box;
+  --dim:rgba(235,235,245,.6);--line:rgba(255,255,255,.14);--mark:rgba(255,255,255,.85);--tint:#0a84ff}
+.bar.on{opacity:1;pointer-events:auto;transition-duration:.15s}
+.bar button{all:unset;box-sizing:border-box;cursor:pointer;color:inherit}
 .bar button:focus-visible{outline:2px solid #0a84ff;outline-offset:1px}
-.bar output{min-width:52px;padding:0 6px;text-align:center;color:rgba(235,235,245,.6)}
-.bar i{width:1px;height:16px;background:rgba(255,255,255,.18);margin:0 3px}
-.bar svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.bar.mini .text,.bar.mini>i,.bar.mini>button,.bar.mini small,.bar.mini .words b{display:none}
-.bar.mini .words small{display:block;font-size:12px;color:inherit}
-.bar.mini{opacity:.8;padding:5px 8px 5px 0;font-size:12px}
-.bar.small .text svg{display:none}
+.bar svg{flex:none;width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;
+  stroke-linejoin:round}
+.bar .chip{display:flex;align-items:center;gap:6px;height:24px;max-width:100%;padding:0 9px;
+  border-radius:8px;background:rgba(28,28,30,.8)}
+.bar.open .chip,.bar .chip:hover{background:rgba(28,28,30,.92)}
+.bar .chip span:last-child{overflow:hidden;text-overflow:ellipsis;line-height:1.4}
+.bar .spin{flex:none;width:14px;height:14px;box-sizing:border-box;border-radius:50%;
+  border:2px solid rgba(255,255,255,.3);border-top-color:#64b5ff;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bar .menu{width:216px;max-width:100%;padding:4px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.35) transparent}
+.bar .menu button.row{display:flex;align-items:center;gap:9px;width:100%;height:30px;padding:0 8px;border-radius:7px}
+.bar .menu button:hover{background:rgba(255,255,255,.13)}
+.bar .menu button:active{background:rgba(255,255,255,.22)}
+.bar .row span{overflow:hidden;text-overflow:ellipsis;line-height:1.4}
+.bar .menu button.long{height:auto;min-height:30px;padding-block:5px;white-space:normal}
+.bar .pair{display:flex;align-items:center;height:30px;padding-inline-start:8px}
+.bar .pair>span{flex:1;overflow:hidden;text-overflow:ellipsis;line-height:1.4;color:rgba(235,235,245,.6)}
+.bar .pair button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border-radius:7px}
+.bar .pair select{all:unset;box-sizing:border-box;field-sizing:content;flex:none;max-width:118px;height:24px;margin-inline-end:4px;padding:0 8px;border-radius:7px;
+  background:rgba(255,255,255,.12);line-height:24px;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.bar .pair select:hover{background:rgba(255,255,255,.2)}
+.bar .pair select:focus-visible{outline:2px solid #0a84ff}
+.bar .pair option{color:#fff;background:#2c2c2e}
+.bar .menu:not([data-page=look])>.look,.bar .menu:not([data-page=trans])>.trans,
+.bar .menu[data-page=look]>:not(.look),.bar .menu[data-page=trans]>:not(.trans){display:none!important}
+.bar .trans .pair>span{color:inherit}
+.bar .trans p{margin:0;padding:4px 8px 6px;line-height:1.4;overflow:hidden;text-overflow:ellipsis}
+.bar .trans p small{display:block;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--dim)}
+.bar .look .pair button{width:24px;font-size:15px}
+.bar .look output{min-width:42px}
+.bar .look .pair>span{color:inherit}
+.bar .site{all:unset;display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 8px 6px;border-radius:7px;
+  color:var(--dim);font-size:12px;cursor:pointer}
+.bar .site:hover{color:#fff}
+.bar .site:focus-visible{outline:2px solid #0a84ff;outline-offset:-2px}
+.bar .site svg{width:38px;height:16px;flex:none;fill:initial;stroke:none}
+.bar .row small{margin-inline-start:auto;padding-inline-start:12px;font:inherit;line-height:1.5;color:var(--dim);
+  max-width:96px;overflow:hidden;text-overflow:ellipsis}
+.bar .into{position:relative;border-radius:7px}
+.bar .into .x{position:absolute;top:2px;inset-inline-end:3px;width:26px;height:26px;display:flex;align-items:center;
+  justify-content:center;border-radius:6px;color:#ff8a80}
+.bar .into .x[hidden]{display:none}
+.bar .into .x svg{width:13px;height:13px;stroke-width:2.4}
+.bar .menu .into .x:hover{background:rgba(255,69,58,.35);color:#fff}
+.bar .into.on>.row{background:rgba(255,69,58,.16);padding-inline-end:34px}
+.bar .menu .into.on>button.row:not(:disabled):hover{background:rgba(255,69,58,.24)}
+.bar .into.on>.row small{color:#ffb4ae}
+.bar .trans .on select{background:rgba(255,69,58,.28)}
+.bar .trans .on select:hover{background:rgba(255,69,58,.38)}
+.bar .menu .trans button.stop{background:rgba(255,69,58,.16);color:#ff8a80}
+.bar .menu .trans button.stop:hover{background:rgba(255,69,58,.28);color:#fff}
+.bar output{min-width:50px;text-align:center}
+.bar .found,.bar .none{display:flex;flex:none;color:#30d158}
+.bar .none{color:#ff453a}
+.bar .found[hidden],.bar .none[hidden]{display:none}
+.bar .found svg,.bar .none svg{stroke-width:2.6}
+.bar .menu button.row:disabled{color:rgba(235,235,245,.42);background:none;cursor:default}
+.bar .row .spin{width:15px;height:15px}
+.bar .row.busy svg{display:none}
+.bar .now{margin:1px 4px 5px;border-radius:8px;background:rgba(255,255,255,.08);overflow:hidden}
+.bar .now .two{display:flex;border-top:1px solid rgba(255,255,255,.08)}
+.bar .now button.row{border-radius:0;flex:1;width:auto;min-width:0;justify-content:center;gap:6px}
+.bar .now .run{padding:8px 10px 9px}
+.bar .prog:not([hidden]){padding:8px 10px 10px}
+.bar hr{all:unset;display:block;height:1px;margin:4px 8px;background:rgba(255,255,255,.12)}
 @media (prefers-reduced-motion:reduce){.bar{transition:none}}
-`;
+${RUN_CSS}
+${SEARCH_CSS}`;
 
-/** The bar fades this long after the pointer last moved over the video. */
+/** The label fades this long after the pointer last moved over the video, also while something runs. */
 const BAR_IDLE_MS = 2500;
-/** And this long after the pointer leaves the bar or the video. */
+/** And this long after the pointer leaves the video. */
 const BAR_LEAVE_MS = 600;
-/** The top of the video the bar takes, in px. */
-const BAR_ROOM = 58;
-/** A video narrower than this has no room for the second subtitle's buttons. */
-const BAR_WIDE = 640;
-/** Nor, narrower than this, for AI transcription beside a subtitle's own. */
-const BAR_FULL = 860;
-/** Nor, narrower than this, for the text size. */
-const BAR_MIN = 470;
+/** The menu closes this long after the pointer leaves it: it may cut a corner. */
+const MENU_LEAVE_MS = 300;
+/** Characters in a line of a broadcast, as on television. */
+const ROLL_CHARS = 38;
+/** A page of the menu may be so short that the pointer is no longer over it. */
+const PAGE_LEAVE_MS = 5000;
+/** So long it can be read how something goes, with the mouse on it and still. */
+const READ_MS = 8000;
+/** From the player's edge to the label, in px, and the label's own height. */
+const EDGE = 8;
+const LABEL = 24;
 /** How long what a run came to stays up by itself. */
 const SAY_MS = 5000;
 
@@ -145,6 +204,8 @@ export interface OverlayOptions {
   /** Whether there is a bar. */
   bar: boolean;
   dual: Dual;
+  /** The language that subtitles are looked for in. */
+  wanted: string;
   /** What the bar's buttons do; the content script owns the state. */
   actions: {
     shift(deltaMs: number): void;
@@ -158,14 +219,36 @@ export interface OverlayOptions {
     sync(): void;
     /** Ends what runs, and takes off what it wrote. */
     stop(): void;
+    /** Shows the lines in another language, or as they were. */
+    translate(to: string): void;
+    original(): void;
+    /** There is a subtitle in that language: whether to use it. */
+    answer(use: boolean | null): void;
+    /** Something may be translated into this language soon. */
+    translator(to: string): void;
+    /** The menu is open: something may be started from it. */
+    open(): void;
     /** No more bar on this video. */
     close(): void;
+    /** Nor any subtitle. */
+    closeAll(): void;
+    search: SearchActions;
     /** Left out on a site whose player breaks when it is seeked from outside. */
+    restyle(next: Partial<Style>): void;
+    /** A second subtitle in this language, or none any more. */
+    second(code: string): void;
+    /** Subtitles are wanted in this language from now on. */
+    language(code: string): void;
     repeat?: () => void;
   };
 }
 
 type IconName =
+  | 'lang'
+  | 'trans'
+  | 'look'
+  | 'none'
+  | 'found'
   | 'earlier'
   | 'later'
   | 'hide'
@@ -176,12 +259,31 @@ type IconName =
   | 'repeat'
   | 'sound'
   | 'write'
-  | 'sync';
+  | 'sync'
+  | 'search'
+  | 'back'
+  | 'more'
+  | 'less'
+  | 'stop';
 
 /** Icon paths; built with createElementNS, as pages with Trusted Types refuse innerHTML. */
 const ICON: Record<IconName, string[]> = {
-  swap: ['M6.5 16V4M3 7.5 6.5 4 10 7.5', 'M13.5 4v12M10 12.5l3.5 3.5 3.5-3.5'],
+  found: ['M4 10.5 8.2 15 16 5.5'],
   repeat: ['M4 10a6 6 0 1 0 2-4.5L4 7.3', 'M4 3.5v3.8h3.8'],
+  none: ['M5 5l10 10M15 5 5 15'],
+  lang: [
+    'M10 17.2a7.2 7.2 0 1 0 0-14.4 7.2 7.2 0 0 0 0 14.4Z',
+    'M3 10h14M10 2.8c2.2 2 3.2 4.4 3.2 7.2s-1 5.2-3.2 7.2c-2.2-2-3.2-4.4-3.2-7.2s1-5.2 3.2-7.2Z',
+  ],
+  trans: [
+    'M2.5 5h8.5M6.750 3v2M9.5 5c-.6 3.2-3 5.7-6.2 7M4.7 8c.8 1.9 2.2 3.2 4 4',
+    'M9.8 17l3.7-8.7L17.2 17M11.2 14h4.6',
+  ],
+  look: [
+    'M10 2.8a7.2 7.2 0 1 0 0 14.4c1.4 0 1.8-.9 1.4-1.8-.5-1.2.3-2.2 1.6-2.2h1.6a2.6 2.6 0 0 0 2.6-2.6c0-4.4-3.2-7.8-7.2-7.8Z',
+    'M6.3 11h.01M7 7.3h.01M10.3 5.9h.01M13.6 7.6h.01',
+  ],
+  swap: ['M6.5 16V4M3 7.5 6.5 4 10 7.5', 'M13.5 4v12M10 12.5l3.5 3.5 3.5-3.5'],
   earlier: ['M8 5 3 10l5 5M3 10h11'],
   later: ['M12 5l5 5-5 5M17 10H6'],
   hide: ['M2 10s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6Z', 'M12.5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z'],
@@ -194,6 +296,11 @@ const ICON: Record<IconName, string[]> = {
   close: ['M5 5l10 10M15 5 5 15'],
   sound: ['M3 8.5v3M6.5 6v8M10 3.5v13M13.5 6v8M17 8.5v3'],
   write: ['M3 5h14v10H3zM6 11.5h3M11 11.5h3M6 8.5h8'],
+  search: ['M14 8.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z', 'M12.6 12.6 17 17'],
+  back: ['M12.5 4 6.5 10l6 6'],
+  more: ['M5 8l5 5 5-5'],
+  less: ['M5 12l5-5 5 5'],
+  stop: ['M5.5 5.5h9v9h-9z'],
   sync: [
     'M4 9a6 6 0 0 1 10.5-3L16 7.5M16 4v3.5h-3.5',
     'M16 11a6 6 0 0 1-10.5 3L4 12.5M4 16v-3.5h3.5',
@@ -220,10 +327,40 @@ function part(): HTMLDivElement {
   return el;
 }
 
+/** Our logo and our address, at the end of the menu. */
+function site(): HTMLAnchorElement {
+  const a = document.createElement('a');
+  a.className = 'site';
+  a.href = 'https://thesubtitledb.org';
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.append(logo(), 'thesubtitledb.org');
+  return a;
+}
+
 /** Text that is not there takes no room. */
 function write(el: HTMLElement, text: string): void {
   el.hidden = !text;
   if (el.textContent !== text) el.textContent = text;
+}
+
+/**
+ * The player around the picture: it may be wider, with black at both sides, and there the label
+ * is in nobody's way. Its background tells it from a page that has the video in its middle.
+ */
+export function playerRect(video: Element, r: DOMRect): DOMRect {
+  let best = r;
+  let e: Element | null = video;
+  for (let i = 0; i < 8 && e; i++) {
+    e = e.parentElement ?? ((e.getRootNode() as ShadowRoot).host as Element | undefined) ?? null;
+    if (!e || e === document.body) break;
+    const p = e.getBoundingClientRect();
+    const high = Math.abs(p.top - r.top) <= 2 && Math.abs(p.bottom - r.bottom) <= 2;
+    const middle = Math.abs(r.left - p.left - (p.right - r.right)) <= 4;
+    if (!high || !middle || p.width <= best.width || p.left < 0) continue;
+    if (!/^(transparent|rgba\(.*, 0\))$/.test(getComputedStyle(e).backgroundColor)) best = p;
+  }
+  return best;
 }
 
 /** One subtitle's lines. */
@@ -243,6 +380,14 @@ function block(): Block {
 }
 
 /** "A" with a small minus or plus. */
+const options = (of: Array<[string, string]>) =>
+  of.map(([value, text]) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    return o;
+  });
+
 function letter(sign: string): HTMLSpanElement {
   const s = document.createElement('span');
   const small = document.createElement('small');
@@ -262,43 +407,77 @@ export class Overlay {
   private hidden2 = false;
   private dual: Dual;
   private pointer: { x: number; y: number } | null = null;
-  /** The bar's buttons for the second subtitle. */
+  /** The menu's buttons for the second subtitle. */
   private readonly extra: HTMLElement[] = [];
+  /** The language of the second subtitle. */
+  private readonly lang2: HTMLSelectElement;
+  private readonly pairRow: HTMLElement;
   private readonly hide2Btn: HTMLButtonElement;
-  private readonly bar: HTMLDivElement;
+  /** The label and its menu. */
+  private readonly bar = document.createElement('div');
+  private readonly chip = document.createElement('button');
+  private readonly spin = document.createElement('span');
+  private readonly lang = document.createElement('small');
+  private readonly look: Look;
+  private readonly lookEl = part();
+  /** Into which language, and what there is in it already. */
+  private readonly trans = part();
+  private readonly toLang: HTMLSelectElement;
+  private readonly stopTr: HTMLButtonElement;
+  /** The language of the translation, beside its name in the menu. */
+  private readonly into = document.createElement('small');
+  private readonly choose = part();
+  private readonly either = part();
+  private readonly there = document.createElement('p');
+  private readonly transBtn: HTMLButtonElement;
+  private readonly transRow = document.createElement('div');
+  /** Ends the translation from the menu's first page. */
+  private readonly endTr: HTMLButtonElement;
+  private translation: Translation | null = null;
+  private asking = false;
+  private missed = '';
+  private readonly check = document.createElement('span');
+  private readonly cross = document.createElement('span');
+  private readonly label = document.createElement('span');
+  private readonly menu = document.createElement('div');
+  private menuOpen = false;
+  private folding: ReturnType<typeof setTimeout> | undefined;
   private readonly readout: HTMLOutputElement;
   private readonly hideBtn: HTMLButtonElement;
-  /** The three things the bar can be: what can be started, what runs, and a subtitle's buttons. */
-  private readonly ask = part();
+  /** What the menu has: what runs, a subtitle's own, and what can be started. */
   private readonly run = part();
   private readonly subs = part();
-  private readonly size = part();
-  private readonly msg = document.createElement('span');
-  private readonly say = document.createElement('b');
-  private readonly sayBox = document.createElement('div');
-  private readonly saySmall = document.createElement('small');
-  private readonly spin = document.createElement('span');
-  private readonly stopBtn: HTMLButtonElement;
+  private readonly ask = part();
+  private readonly runView = new RunView();
+  /** Turns in the button that was pressed, as the one in the label does. */
+  private readonly turning = document.createElement('span');
   private readonly identifyBtn: HTMLButtonElement;
   private readonly writeBtn: HTMLButtonElement;
-  private readonly againBtn: HTMLButtonElement;
-  /** What a run came to, before a subtitle's buttons. */
-  private readonly news = document.createElement('span');
+  private readonly closeAllBtn: HTMLButtonElement;
+  /** How far a run is, when that is asked for. It stays open from one run to the next. */
+  private readonly progress = new ProgressView();
+  private readonly moreBtn: HTMLButtonElement;
+  private more = false;
   private newsUntil = 0;
+  /** The title that was picked in the search. */
+  private told = '';
+  private readonly search: SearchBox;
+  private readonly root: ShadowRoot;
   private readonly syncBtn: HTMLButtonElement;
+  private readonly opened: () => void;
   private barOn: boolean;
   private status: AiStatus = { phase: 'idle' };
   /** Its sound can be listened to. */
   private can = false;
-  /** The bar has something to say, and stays up for it. */
-  private telling = false;
+  /** It is a broadcast: no file is known for it, nor when its first line comes. */
+  private live = false;
   private raf = 0;
   private placed = '';
   private track: TextTrack | null = null;
   private trackBuilt = false;
   private barUntil = 0;
-  private overBar = false;
-  private rect: DOMRect | null = null;
+  /** The picture and what the player has beside it. */
+  private player: DOMRect | null = null;
   /** The video that the subtitle is on, and the page it started on. */
   private film = { src: '', duration: 0, page: '' };
   private style: Style;
@@ -319,22 +498,23 @@ export class Overlay {
     this.removeHi = o.removeHi ?? false;
     this.barOn = o.bar;
     this.language = o.language ?? '';
-    this.host = document.createElement('tsdb-subtitles');
+    this.host = document.createElement(HOST);
     const root = this.host.attachShadow({ mode: 'closed' });
+    this.root = root;
     const sheet = document.createElement('style');
     sheet.textContent = CSS;
     this.wrap = document.createElement('div');
     this.wrap.className = 'wrap';
     this.top = document.createElement('div');
     this.top.className = 'wrap';
-    root.append(sheet, this.top, this.wrap);
+    const pic = document.createElement('div');
+    pic.className = 'pic';
+    pic.append(this.top, this.wrap);
+    root.append(sheet, pic);
     this.arrange();
     const a = o.actions;
-    const bar = document.createElement('div');
-    this.bar = bar;
+    const { bar, chip, menu } = this;
     bar.className = 'bar';
-    bar.setAttribute('role', 'toolbar');
-    bar.setAttribute('aria-label', t('bar.label'));
     if (isRtl()) bar.dir = 'rtl';
     const btn = (label: string, face: Node, fn: () => void) => {
       const b = document.createElement('button');
@@ -348,80 +528,233 @@ export class Overlay {
       });
       return b;
     };
-    /** A button that says what it does. */
-    const named = (label: string, face: Node, fn: () => void) => {
-      const b = btn(label, face, fn);
+    /** A row of the menu. `stays`: it may be pressed again, and the menu stays open. */
+    const row = (label: string, face: IconName, fn: () => void, stays = false) => {
+      const b = btn(label, icon(ICON[face]), () => {
+        if (!stays) this.fold();
+        fn();
+      });
       const s = document.createElement('span');
       s.textContent = label;
-      b.className = 'text';
+      b.className = 'row';
       b.append(s);
       return b;
     };
-    const sep = () => document.createElement('i');
+    /** Less and more of something, with its name before them. */
+    const pair = (label: string, ...kids: Node[]) => {
+      const e = document.createElement('div');
+      e.className = 'pair';
+      const s = document.createElement('span');
+      s.textContent = label;
+      e.append(s, ...kids);
+      return e;
+    };
+    const line = () => document.createElement('hr');
+    /** Its list lies over the page, where the mouse is beside the menu. */
+    const choice = (label: string, of: Array<[string, string]>, fn: (v: string) => void) => {
+      const s = document.createElement('select');
+      s.setAttribute('aria-label', label);
+      s.append(...options(of));
+      s.addEventListener('change', () => {
+        s.blur();
+        fn(s.value);
+      });
+      s.addEventListener('blur', () => {
+        if (!this.bar.matches(':hover')) this.fold();
+      });
+      s.addEventListener('keydown', (e) => e.stopPropagation());
+      return s;
+    };
 
-    this.msg.className = 'msg';
-    this.identifyBtn = named(t('find.sound'), icon(ICON.sound), () => a.identify());
-    this.writeBtn = named(t('ai.title'), icon(ICON.write), () => a.transcribe());
-    this.ask.append(this.msg, this.identifyBtn, this.writeBtn);
-
+    chip.type = 'button';
+    chip.className = 'chip';
+    chip.setAttribute('aria-expanded', 'false');
+    this.label.setAttribute('aria-live', 'polite');
     this.spin.className = 'spin';
-    const said = this.sayBox;
-    said.className = 'say';
-    this.saySmall.dir = 'auto';
-    said.append(this.say, this.saySmall);
-    this.stopBtn = named(t('ai.stop'), document.createTextNode(''), () => a.stop());
-    this.run.append(this.spin, said, this.stopBtn);
-    for (const e of [this.msg, this.news]) e.setAttribute('role', 'status');
-    this.news.className = 'msg';
-    this.againBtn = named(t('ai.title'), icon(ICON.write), () => a.transcribe());
+    this.cross.className = 'none';
+    this.cross.append(icon(ICON.none));
+    this.check.className = 'found';
+    this.check.append(icon(ICON.found));
+    chip.append(this.spin, this.check, this.cross, this.label);
+    // A finger has no way to point: it opens and closes the menu by a press.
+    chip.addEventListener('pointerenter', (e) => e.pointerType !== 'touch' && this.unfold());
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!this.cross.hidden) {
+        this.fold();
+        this.search.start();
+      } else if (this.menuOpen && (e as PointerEvent).pointerType !== 'mouse') this.fold();
+      else this.unfold();
+    });
+    bar.addEventListener('pointerenter', () => clearTimeout(this.folding));
+    bar.addEventListener('pointerleave', () => {
+      clearTimeout(this.folding);
+      if (this.root.activeElement instanceof HTMLSelectElement) return;
+      const turned = performance.now() - this.turnedAt < MENU_LEAVE_MS;
+      this.folding = setTimeout(() => this.fold(), turned ? PAGE_LEAVE_MS : MENU_LEAVE_MS);
+    });
+    menu.className = 'menu panel';
+    menu.setAttribute('role', 'toolbar');
+    menu.setAttribute('aria-label', t('bar.label'));
+
+    this.moreBtn = row(
+      t('bar.details'),
+      'more',
+      () => {
+        this.more = !this.more;
+        // They may be under the edge of the menu on a small player.
+        requestAnimationFrame(() => {
+          const { menu, moreBtn } = this;
+          if (this.more) menu.scrollTop += moreBtn.offsetTop - menu.scrollTop - 8;
+        });
+        this.syncBar();
+      },
+      true,
+    );
+    // Under the button that was pressed, whichever that is.
+    this.run.className = 'now';
+    this.turning.className = 'spin';
+    const two = document.createElement('div');
+    two.className = 'two';
+    two.append(
+      row(t('ai.stop'), 'stop', () => a.stop()),
+      this.moreBtn,
+    );
+    this.run.append(this.runView.el, two, this.progress.el);
 
     this.readout = document.createElement('output');
     this.readout.dir = 'ltr';
-    this.hideBtn = btn(t('bar.hide'), icon(ICON.hide), () => a.hide());
-    this.syncBtn = named(t('sync.auto'), icon(ICON.sync), () => a.sync());
-    this.size.append(
-      sep(),
-      btn(t('bar.smaller'), letter('−'), () => a.size(-0.4)),
-      btn(t('bar.bigger'), letter('+'), () => a.size(0.4)),
-    );
-    this.hide2Btn = btn(t('dual.hide'), document.createTextNode('2'), () => a.hideSecond());
+    this.hideBtn = row(t('bar.hide'), 'hide', () => a.hide(), true);
+    this.hide2Btn = row(t('dual.hide'), 'hide', () => a.hideSecond(), true);
     this.extra.push(
-      sep(),
-      btn(t('bar.swap'), icon(ICON.swap), () => a.swap()),
+      row(t('bar.swap'), 'swap', () => a.swap(), true),
       this.hide2Btn,
     );
-    if (a.repeat) this.extra.push(btn(t('bar.repeat'), icon(ICON.repeat), a.repeat));
+    this.lang2 = choice(t('dual.add'), [], (code) => a.second(code));
+    this.pairRow = pair(t('dual.add'), this.lang2);
+    if (a.repeat) this.extra.push(row(t('bar.repeat'), 'repeat', a.repeat, true));
+    this.syncBtn = row(t('sync.auto'), 'sync', () => a.sync());
     this.subs.append(
-      this.news,
-      btn(t('bar.earlier'), icon(ICON.earlier), () => a.shift(-500)),
-      this.readout,
-      btn(t('bar.later'), icon(ICON.later), () => a.shift(500)),
+      pair(
+        t('now.sync'),
+        btn(t('bar.earlier'), icon(ICON.earlier), () => a.shift(-500)),
+        this.readout,
+        btn(t('bar.later'), icon(ICON.later), () => a.shift(500)),
+      ),
       this.syncBtn,
-      this.againBtn,
-      this.size,
-      sep(),
-      this.hideBtn,
+      pair(
+        t('style.size'),
+        btn(t('bar.smaller'), letter('−'), () => a.size(-0.4)),
+        btn(t('bar.bigger'), letter('+'), () => a.size(0.4)),
+      ),
+      this.pairRow,
       ...this.extra,
-      btn(t('bar.remove'), icon(ICON.remove), () => a.remove()),
+      this.hideBtn,
+      row(t('bar.remove'), 'remove', () => a.remove()),
+      line(),
     );
-    bar.append(
-      this.ask,
-      this.run,
+
+    const sign = (label: string, text: string, fn: () => void) => {
+      const s = document.createElement('span');
+      s.textContent = text;
+      return btn(label, s, fn);
+    };
+    this.look = new Look({ pair, choice, press: sign }, (next) => a.restyle(next));
+    this.look.show(o.style);
+
+    this.lookEl.append(
+      row(t('style.open'), 'back', () => this.turnTo(), true),
+      ...this.look.rows,
+      row(t('style.reset'), 'repeat', () => a.restyle(DEFAULT_STYLE), true),
+    );
+    this.lookEl.classList.add('look');
+
+    this.toLang = choice(t('tr.to'), [], (code) => (code ? a.translate(code) : a.original()));
+    this.stopTr = row(t('ai.stop'), 'none', () => a.original(), true);
+    this.stopTr.hidden = true;
+    this.stopTr.classList.add('stop');
+    this.choose.append(pair(t('tr.to'), this.toLang), this.stopTr);
+    const said = (use: boolean) => () => {
+      this.turnTo();
+      a.answer(use);
+    };
+    this.either.append(
+      this.there,
+      row(t('tr.use'), 'found', said(true), true),
+      row(t('tr.anyway'), 'trans', said(false), true),
+    );
+    this.trans.classList.add('trans');
+    this.trans.append(
+      row(
+        t('tr.title'),
+        'back',
+        () => {
+          this.turnTo();
+          if (this.translation?.question) a.answer(null);
+        },
+        true,
+      ),
+      this.choose,
+      this.either,
+    );
+    this.transBtn = row(
+      t('tr.title'),
+      'trans',
+      () => {
+        this.turnTo('trans');
+        const n = this.translation;
+        // What is likely to be picked is there by then.
+        if (n && !n.to) a.translator(n.next);
+      },
+      true,
+    );
+    this.transBtn.append(this.into);
+    this.endTr = btn(`${t('tr.title')}: ${t('ai.stop')}`, icon(ICON.none), () => a.original());
+    this.endTr.className = 'x';
+    this.endTr.hidden = true;
+    this.transRow.className = 'into';
+    this.transRow.append(this.transBtn, this.endTr);
+
+    this.search = new SearchBox(
+      a.search,
+      { back: icon(ICON.back), language: icon(ICON.lang) },
+      () => this.peek(BAR_IDLE_MS),
+      (code) => a.language(code),
+    );
+    const find = row(t('search.go'), 'search', () => this.search.start());
+    find.append(this.lang);
+    this.setLanguage(o.wanted);
+    if (isRtl()) this.search.el.dir = 'rtl';
+    this.identifyBtn = row(t('find.sound'), 'sound', () => a.identify());
+    this.writeBtn = row(t('ai.title'), 'write', () => a.transcribe());
+    this.ask.append(
+      find,
+      this.identifyBtn,
+      this.writeBtn,
+      this.transRow,
+      row(t('style.open'), 'look', () => this.turnTo('look'), true),
+    );
+    this.closeAllBtn = row(t('bar.closeAll'), 'remove', () => a.closeAll());
+    this.closeAllBtn.classList.add('long');
+    menu.append(
+      this.lookEl,
+      this.trans,
       this.subs,
-      sep(),
-      btn(t('bar.close'), icon(ICON.close), () => a.close()),
+      this.ask,
+      line(),
+      this.closeAllBtn,
+      row(t('bar.close'), 'close', () => a.close()),
+      site(),
     );
+    menu.hidden = true;
+    this.opened = a.open;
+    bar.append(chip, menu);
     quiet(bar);
-    bar.addEventListener('pointerenter', () => {
-      this.overBar = true;
-    });
-    bar.addEventListener('pointerleave', () => {
-      this.overBar = false;
-      this.barUntil = performance.now() + BAR_LEAVE_MS;
-    });
-    root.append(bar);
+    quiet(this.search.el);
+    root.append(bar, this.search.el);
     this.syncBar();
     document.addEventListener('pointermove', this.moved, { capture: true, passive: true });
+    document.addEventListener('pointerdown', this.elsewhere, true);
     this.tick();
   }
 
@@ -433,6 +766,7 @@ export class Overlay {
 
   setStyle(s: Style): void {
     this.style = s;
+    this.look.show(s);
     this.redraw();
   }
 
@@ -472,16 +806,139 @@ export class Overlay {
     this.barUntil = Math.max(this.barUntil, performance.now() + ms);
   }
 
-  /** What runs on this video, and what could. */
-  setStatus(s: AiStatus, can: boolean): void {
-    const ended = /^(unknown|error|synced|complete|identified)$/.test(s.phase);
-    if (ended && s.phase !== this.status.phase) {
-      this.newsUntil = performance.now() + SAY_MS;
+  /** The language that is looked for in. It is chosen in the search, and named beside that. */
+  setLanguage(code: string): void {
+    this.lang.textContent = languageLabel(code);
+    this.search.setLanguage(code);
+  }
+
+  /** Something is looked up, or what came of it: `null` once it is over. */
+  asks(on: boolean, none = ''): void {
+    this.asking = on;
+    this.missed = none;
+    if (this.search.open) this.search.asks(on, none);
+    this.told = '';
+    this.newsUntil = none ? performance.now() + SAY_MS : 0;
+    this.peek(SAY_MS);
+    this.syncBar();
+  }
+
+  /** Says which title a subtitle is for. */
+  tell(name: string): void {
+    this.told = name;
+    this.asking = false;
+    this.missed = '';
+    this.newsUntil = performance.now() + SAY_MS;
+    this.peek(SAY_MS);
+    this.syncBar();
+  }
+
+  private unfold(): void {
+    clearTimeout(this.folding);
+    if (this.menuOpen) return;
+    this.menuOpen = true;
+    this.placed = '';
+    this.peek(BAR_IDLE_MS);
+    if (this.more) this.drawProgress();
+    this.opened();
+  }
+
+  private fold(): void {
+    clearTimeout(this.folding);
+    this.menuOpen = false;
+  }
+
+  /** A key pressed in our box: whether it is for the search. */
+  key(e: KeyboardEvent): boolean {
+    if (!this.search.open || !this.search.el.contains(this.root.activeElement)) return false;
+    this.search.key(e);
+    return true;
+  }
+
+  private turnedAt = Number.NEGATIVE_INFINITY;
+  private movedAt = Number.NEGATIVE_INFINITY;
+  private readonly roll = new Roll();
+
+  /** A page of the menu, or its first. */
+  private turnTo(page?: 'look' | 'trans'): void {
+    if (page) this.menu.dataset.page = page;
+    else delete this.menu.dataset.page;
+    this.menu.scrollTop = 0;
+    // It goes back to the first page as it closes too, and that is nothing to see.
+    if (!this.menuOpen) return;
+    this.turnedAt = performance.now();
+    this.peek(PAGE_LEAVE_MS);
+  }
+
+  /** What the lines are in, and can be put into. */
+  setTranslation(n: Translation): void {
+    const was = this.translation;
+    this.translation = n;
+    if (!was || was.from !== n.from || was.next !== n.next) {
+      const codes = [...new Set([n.next, ...COMMON])].filter((c) => !sameLanguage(c, n.from));
+      codes.sort((x, y) => COMMON.indexOf(x) - COMMON.indexOf(y));
+      this.toLang.replaceChildren(
+        ...options([
+          ['', t('dual.none')],
+          ...codes.map((c): [string, string] => [c, languageLabel(c)]),
+        ]),
+      );
+    }
+    this.toLang.value = n.to ?? '';
+    this.stopTr.hidden = !n.to;
+    this.endTr.hidden = !n.to;
+    this.transRow.classList.toggle('on', Boolean(n.to));
+    this.toLang.parentElement?.classList.toggle('on', Boolean(n.to));
+    this.into.textContent = n.to ? languageLabel(n.to) : '';
+    const q = n.question;
+    this.choose.hidden = Boolean(q);
+    this.either.hidden = !q;
+    if (q && !was?.question) {
+      const title = document.createElement('small');
+      title.textContent = q.title;
+      title.title = q.title;
+      this.there.replaceChildren(t('tr.has', languageLabel(q.to)), title);
+      this.turnTo('trans');
       this.peek(SAY_MS);
     }
+    if (!n.can && this.menu.dataset.page === 'trans') this.turnTo();
+  }
+
+  /** What runs on this video, and what could. */
+  setStatus(s: AiStatus, can: boolean, live: boolean): void {
+    const ended = /^(unknown|error|synced|complete|identified|translated)$/.test(s.phase);
+    if (ended && s.phase !== this.status.phase) {
+      this.newsUntil = performance.now() + SAY_MS;
+      this.told = '';
+    }
+    // What starts or ends is seen, also when it was started from the popup.
+    if (ended ? s.phase !== this.status.phase : this.status.phase === 'idle' && s.phase !== 'idle')
+      this.peek(SAY_MS);
     this.status = s;
     this.can = can;
+    this.live = live;
     this.syncBar();
+  }
+
+  /**
+   * Which language is second, or is looked for: '' for none, null where there can be none. Of a
+   * file from disk nobody said which it is in: 'file'.
+   */
+  setPair(first: string, second: string | null): void {
+    this.pairRow.hidden = second === null;
+    const extra = second && second !== 'file' && !COMMON.includes(second) ? [second] : [];
+    const codes = [...extra, ...COMMON].filter((c) => c === second || !sameLanguage(c, first));
+    const all: [string, string][] = [
+      ['', t('dual.none')],
+      ...(second === 'file' ? ([['file', t('now.fromFile')]] as [string, string][]) : []),
+      ...codes.map((c): [string, string] => [c, languageLabel(c)]),
+    ];
+    const key = all.map(([c]) => c).join();
+    if (this.lang2.dataset.of !== key) {
+      this.lang2.dataset.of = key;
+      this.lang2.replaceChildren(...options(all));
+    }
+    if (this.lang2.value !== (second ?? '')) this.lang2.value = second ?? '';
   }
 
   /** The second subtitle, already on the first one's clock; none when empty. */
@@ -541,7 +998,9 @@ export class Overlay {
 
   destroy(): void {
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.folding);
     document.removeEventListener('pointermove', this.moved, { capture: true });
+    document.removeEventListener('pointerdown', this.elsewhere, true);
     this.host.remove();
     if (this.track) {
       this.track.mode = 'disabled';
@@ -551,8 +1010,11 @@ export class Overlay {
 
   private readonly moved = (e: PointerEvent) => {
     this.pointer = { x: e.clientX, y: e.clientY };
-    const r = this.rect;
-    if (!r) return;
+    this.movedAt = performance.now();
+    if (!this.player) return;
+    // As it is now: a player may grow around a video that stays as it is.
+    const r = playerRect(this.video, this.video.getBoundingClientRect());
+    this.player = r;
     if (
       e.clientX >= r.left &&
       e.clientX <= r.right &&
@@ -566,57 +1028,120 @@ export class Overlay {
     }
   };
 
+  /** A press on the player ends the search. */
+  private readonly elsewhere = (e: Event) => {
+    if (e.composedPath().includes(this.host)) return;
+    this.search.close();
+    this.fold();
+  };
+
   private syncBar(): void {
     this.readout.textContent = formatOffset(this.offsetMs);
-    const label = t(this.hidden ? 'bar.show' : 'bar.hide');
-    this.hideBtn.title = label;
-    this.hideBtn.setAttribute('aria-label', label);
-    this.hideBtn.setAttribute('aria-pressed', String(this.hidden));
-    this.hideBtn.replaceChildren(icon(this.hidden ? ICON.show : ICON.hide));
-    const label2 = t(this.hidden2 ? 'dual.show' : 'dual.hide');
-    this.hide2Btn.title = label2;
-    this.hide2Btn.setAttribute('aria-label', label2);
-    this.hide2Btn.setAttribute('aria-pressed', String(this.hidden2));
+    const toggle = (b: HTMLButtonElement, hidden: boolean, label: string) => {
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.setAttribute('aria-pressed', String(hidden));
+      b.querySelector('svg')?.replaceWith(icon(hidden ? ICON.show : ICON.hide));
+      const s = b.querySelector('span');
+      if (s) s.textContent = label;
+    };
+    toggle(this.hideBtn, this.hidden, t(this.hidden ? 'bar.show' : 'bar.hide'));
+    toggle(this.hide2Btn, this.hidden2, t(this.hidden2 ? 'dual.show' : 'dual.hide'));
 
     const s = this.status;
-    const line = lineFor(s);
-    const runs = Boolean(line.text);
-    this.run.hidden = !runs;
-    this.subs.hidden = runs || !this.cues.length;
-    this.ask.hidden = runs || this.cues.length > 0;
-    // SubBot's lines are on the video once it is live: no need to hold the bar over them.
-    this.telling = runs && s.phase !== 'live' && s.phase !== 'paused';
+    const runs = Boolean(this.runView.show(s));
+    const some = this.cues.length > 0;
+    const pressed = runs ? this.pressed(s) : null;
+    this.showRun(pressed);
+    this.subs.hidden = !some || (runs && s.phase !== 'syncing' && s.phase !== 'translating');
+    for (const e of this.extra) e.hidden = !this.cues2.length;
+    for (const b of [this.syncBtn, this.identifyBtn, this.writeBtn]) {
+      // Of a broadcast no file is known.
+      b.hidden = !this.can || (this.live && b !== this.writeBtn);
+      b.disabled = b === pressed;
+    }
+    const n = this.translation;
+    this.transRow.hidden = !n?.can;
+    this.transBtn.disabled = this.transBtn === pressed;
+    // What runs is about to write some.
+    this.closeAllBtn.hidden = !some && !runs;
+    const far = progressOf(s);
+    this.moreBtn.hidden = !far;
+    this.progress.el.hidden = !far || !this.more;
+    if (this.moreBtn.getAttribute('aria-expanded') !== String(this.more)) {
+      this.moreBtn.setAttribute('aria-expanded', String(this.more));
+      this.moreBtn.querySelector('svg')?.replaceWith(icon(this.more ? ICON.less : ICON.more));
+    }
+    if (far && this.more && this.menuOpen) this.drawProgress();
 
-    write(this.say, line.text);
-    write(this.saySmall, line.more);
-    // Then they are all there is of it while the viewer watches.
-    this.sayBox.classList.toggle('words', line.said === true);
-    const failed =
-      s.phase === 'unknown'
-        ? s.late
-          ? 'find.late'
-          : 'find.none'
-        : s.phase === 'error'
-          ? s.message
-          : '';
-    write(this.msg, failed ? t(failed) : s.phase === 'complete' ? t('ai.done') : '');
-    const news =
-      s.phase === 'identified'
-        ? s.title?.name
-        : s.phase === 'synced' || s.phase === 'error'
-          ? t(s.message)
-          : s.phase === 'complete' && t('ai.done');
-    write(this.news, (performance.now() < this.newsUntil && news) || '');
-    this.identifyBtn.hidden = !this.can;
-    this.writeBtn.hidden = !this.can;
-
-    this.syncBtn.hidden = !this.can;
+    const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
+    const missed = performance.now() < this.newsUntil && this.missed;
+    const q = this.translation?.question;
+    const { text, busy, found, none } = q
+      ? { text: t('tr.has', languageLabel(q.to)), busy: false, found: true, none: false }
+      : this.asking
+        ? { text: t('step.search'), busy: true, found: false, none: false }
+        : missed
+          ? { text: missed, busy: false, found: false, none: true }
+          : labelFor(s, {
+              told: performance.now() < this.newsUntil ? this.told : '',
+              fresh: performance.now() < this.newsUntil,
+              lines: some,
+              first: !this.live && first - this.video.currentTime > 1 ? first : null,
+            });
+    write(this.label, text);
+    this.spin.hidden = !busy;
+    this.check.hidden = !found;
+    this.cross.hidden = !none;
     this.placed = '';
+  }
+
+  /** The button that what runs was started with. */
+  private pressed(s: AiStatus): HTMLButtonElement {
+    if (s.phase === 'syncing') return this.syncBtn;
+    if (s.phase === 'translating') return this.transBtn;
+    return s.find ? this.identifyBtn : this.writeBtn;
+  }
+
+  /**
+   * What happens is told under its button, which turns and cannot be pressed meanwhile. The
+   * others can: the one ends the other.
+   */
+  private showRun(at: HTMLButtonElement | null): void {
+    this.run.hidden = !at;
+    if (at && this.run.previousSibling !== at) at.after(this.run);
+    if (this.turning.parentNode !== at) {
+      this.turning.parentElement?.classList.remove('busy');
+      this.turning.remove();
+      at?.prepend(this.turning);
+      at?.classList.add('busy');
+    }
+  }
+
+  private drawProgress(): void {
+    const far = progressOf(this.status);
+    if (far) this.progress.show(far, this.near());
+  }
+
+  /** The popup shows the same of the video as the menu does. */
+  near(): Near {
+    const { currentTime, duration } = this.video;
+    return {
+      translation: this.translation,
+      label: this.label.textContent ?? '',
+      lines: marks(this.cues, duration),
+      at: duration > 0 ? Math.min(1, currentTime / duration) : 0,
+    };
+  }
+
+  /** The style of the subtitles is being set. */
+  private get looking(): boolean {
+    return this.menuOpen && this.menu.dataset.page === 'look';
   }
 
   /** Whether the bar has anything to offer on this video. */
   private get useful(): boolean {
-    return this.barOn && (Boolean(this.ask.hidden) || this.can);
+    return this.barOn;
   }
 
   /**
@@ -628,12 +1153,13 @@ export class Overlay {
     const { film, cues } = this;
     // No subtitle, so nothing that belongs to one film.
     if (!cues.length) return true;
-    const { currentSrc: src, duration } = this.video;
+    const { currentSrc: src } = this.video;
+    const duration = lengthOf(this.video);
     const page = location.pathname + location.search;
     const here =
       src === film.src ||
       film.duration * 1000 <= (cues[cues.length >> 1]?.start ?? 0) ||
-      (page === film.page && Math.abs(duration - film.duration) < 0.5);
+      (page === film.page && asLong(duration, film.duration));
     // Without a length it is between two videos, and may still have the address of the first.
     if (here && duration) {
       this.film = { src, duration, page: src === film.src ? film.page : page };
@@ -655,19 +1181,28 @@ export class Overlay {
       rect.width > 1 &&
       rect.height > 1 &&
       (!fs || contains(fs, this.video));
-    // A button reached with the keyboard keeps the bar up while it has focus.
-    const asked =
-      this.overBar || performance.now() < this.barUntil || this.bar.matches(':focus-within');
-    const up = this.useful && (this.telling || asked);
-    // While the viewer watches, a run shows no more than the last words, or how far it is.
-    this.bar.classList.toggle('mini', !asked);
-    if (!up) this.bar.classList.remove('on');
-    if (visible) this.rect = rect;
+    // A button reached with the keyboard keeps the bar up while it has focus; one that was
+    // clicked has it too, and does not.
+    // The same while something runs and somebody points at it, to read how it goes. A mouse that
+    // was only left there is not in the way of the film for long, unless the details are open.
+    const read =
+      this.menuOpen &&
+      (Boolean(this.menu.dataset.page) ||
+        (!this.run.hidden && (this.more || performance.now() - this.movedAt < READ_MS))) &&
+      this.bar.matches(':hover');
+    const up =
+      this.useful &&
+      (performance.now() < this.barUntil ||
+        read ||
+        this.bar.querySelector(':focus-visible') !== null);
+    if (!up) {
+      this.bar.classList.remove('on');
+      this.fold();
+    }
     // Hidden subtitles keep the box while there is a bar to bring them back. Without any it is
     // there for the bar alone, which the keyboard finds also when it is not seen.
     if (!visible || (this.hidden && !this.barOn) || (!this.cues.length && !this.useful)) {
-      if (!visible) this.rect = null;
-      this.overBar = false;
+      if (!visible) this.player = null;
       if (this.host.isConnected) this.host.remove();
       return;
     }
@@ -675,7 +1210,13 @@ export class Overlay {
     if (this.host.parentNode !== parent) parent.appendChild(this.host);
     this.place(rect);
     this.paint();
-    this.bar.hidden = !this.useful;
+    if (!this.useful) this.search.close();
+    if (this.menu.hidden === this.menuOpen) {
+      this.menu.hidden = !this.menuOpen;
+      this.bar.classList.toggle('open', this.menuOpen);
+      this.chip.setAttribute('aria-expanded', String(this.menuOpen));
+    }
+    this.bar.hidden = !this.useful || this.search.open;
     this.bar.classList.toggle('on', up);
   };
 
@@ -694,33 +1235,47 @@ export class Overlay {
       'pointer-events:none',
       'z-index:2147483647',
       'display:block',
-      'overflow:hidden',
       `font-size:${fs.toFixed(1)}px`,
     ].join(';');
     const edge = (r.height * this.style.bottom) / 100;
     this.wrap.style.bottom = `${edge.toFixed(1)}px`;
-    // Clear of the control bar, which is up there too.
-    this.top.style.top = `${Math.max(edge, this.barOn ? BAR_ROOM : 0).toFixed(1)}px`;
+    const player = playerRect(this.video, r);
+    this.player = player;
+    const left = `${player.left - r.left + EDGE}px`;
+    for (const e of [this.bar, this.search.el]) {
+      e.style.left = left;
+      e.style.top = `${EDGE}px`;
+      e.style.maxWidth = `${player.width - 2 * EDGE}px`;
+    }
+    // Clear of the label, which is up there too, where the two would meet.
+    this.top.style.top = `${Math.max(edge, this.barOn ? EDGE + LABEL + 4 : 0).toFixed(1)}px`;
     for (const w of [this.wrap, this.top]) {
       w.style.fontFamily = FAMILY[this.style.font];
       w.style.fontWeight = String(this.style.weight);
     }
     this.second.el.style.fontSize = `${this.dual.size}em`;
-    for (const e of this.extra) e.hidden = !this.cues2.length || r.width < BAR_WIDE;
-    this.size.hidden = r.width < BAR_MIN;
-    this.againBtn.hidden = !this.can || r.width < BAR_FULL;
-    this.bar.classList.toggle('small', r.width < BAR_MIN);
+    // As much of a list as there is room for over the lines.
+    const room = (part: number) => `${Math.max(110, r.height * part - EDGE).toFixed(0)}px`;
+    this.menu.style.maxHeight = room(0.9 - LABEL / r.height);
+    this.search.el.style.maxHeight = `min(380px, ${room(0.75)})`;
   }
 
   private paint(): void {
     const ms = this.video.currentTime * 1000;
     const { first, second } = this;
-    const one = this.hidden ? [] : cuesAt(this.cues, ms, this.offsetMs);
+    const now = this.hidden ? [] : cuesAt(this.cues, ms, this.offsetMs);
+    // There is something to see it on, also where nobody speaks.
+    const one =
+      now.length || !this.looking ? now : [{ start: -1, end: -1, text: t('style.sample') }];
     const two =
       this.hidden || this.hidden2 ? [] : cuesAt(this.cues2, ms, this.offsetMs + this.offset2);
     const [upper, lower] = this.order() as [Block, Block];
     const lowerWasUp = !lower.el.hidden;
-    const drawn1 = this.draw(first, one, this.style.color);
+    const rolls = this.live && one === now;
+    first.el.classList.toggle('roll', rolls);
+    const drawn1 = rolls
+      ? this.drawRoll(first, ms - this.offsetMs)
+      : this.draw(first, one, this.style.color);
     const drawn2 = this.draw(second, two, secondColor(this.style, this.dual));
     const upperDrawn = upper === first ? drawn1 : drawn2;
     // When the lower line ends first it keeps its place, unseen, so the upper one does
@@ -732,9 +1287,26 @@ export class Overlay {
     second.el.classList.toggle('blur', blur && !this.pointed(second.el));
   }
 
+  /** The lines of a broadcast, word by word. */
+  private drawRoll(b: Block, ms: number): boolean {
+    const wide = this.host.clientWidth * 0.9;
+    const em = Number.parseFloat(this.host.style.fontSize) || 20;
+    b.el.style.width = `${Math.min(21, wide / em).toFixed(1)}em`;
+    const most = Math.max(16, Math.min(ROLL_CHARS, Math.floor(wide / em / 0.52)));
+    const lines = this.hidden
+      ? []
+      : this.roll.step(this.cues, ms, performance.now(), most).map((l) => this.said(l));
+    const text = lines.join('\n');
+    return this.draw(b, text ? [{ start: 0, end: 0, text }] : [], this.style.color, text);
+  }
+
   /** Draws the cues in their block. False when they are what is there already. */
-  private draw(b: Block, active: Cue[], color: string): boolean {
-    const key = active.map((c) => `${c.start}-${c.end}`).join(',');
+  private draw(
+    b: Block,
+    active: Cue[],
+    color: string,
+    key = active.map((c) => `${c.start}-${c.end}`).join(','),
+  ): boolean {
     if (key === b.shown) return false;
     b.shown = key;
     this.hold(b, false);
