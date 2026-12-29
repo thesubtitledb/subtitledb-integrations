@@ -154,4 +154,21 @@ export const OTHER = { speech: 3, odds: 500, known: 20, film: 1e6 };
 export const oddsOf = (odds: number, speech: number): number =>
   speech < OTHER.speech ? odds ** (speech / OTHER.speech) : odds;
 
+/** What films are mostly in, and the models know well. */
+const COMMON = new Set(
+  `ar bg ca cs da de el en es et fa fi fr gl he hi hr hu id it ja ko lt lv ms nl no pl pt ro ru sk
+  sl sr sv ta te th tl tr uk ur vi zh`.split(/\s+/),
+);
+/** So many times less is one of the others believed: English in a hall is Welsh, or Javanese. */
+const RARE = 50;
+export const trust = (lang: string, odds: number): number =>
+  COMMON.has(lang) ? odds : odds / RARE;
+
+/**
+ * With no language known yet, a window is English unless another is so many times likelier.
+ * Measured on 50 talks and films in 25 languages: where it was right it was 13 times or more,
+ * and where it was wrong up to 10.
+ */
+export const FOREIGN = 10;
+
 export const together = (odds: number[]): number => odds.reduce((n, x) => n * x, 1);

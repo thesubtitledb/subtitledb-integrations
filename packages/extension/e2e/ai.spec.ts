@@ -14,7 +14,7 @@ import {
 /**
  * AI subtitles end to end: the popup starts SubBot on the Sintel clip, the workers run
  * in the extension's frame, the 44 MB model comes from HuggingFace, and lines land on
- * the video's own track as SubBot's renderer puts them there on the site.
+ * the video as they are written.
  */
 
 test.describe.configure({ timeout: 300_000 });
@@ -52,14 +52,10 @@ test('SubBot writes subtitles for a video on the page', async ({ open, context }
   // subtitle on the video once it is over.
   await expect(popup.locator('#main')).toContainText(/Done|\d \/ \d/, { timeout: 240_000 });
   await expect(popup.locator('#aiText')).not.toHaveClass(/bad/);
-  // Lines land on the track SubBot's renderer adds, named as on the site.
-  const cues = () =>
-    page.evaluate(() => {
-      const v = document.getElementById('v') as HTMLVideoElement;
-      const t = Array.from(v.textTracks).find((x) => x.label === 'AI subtitles (English)');
-      return t?.cues?.length ?? 0;
-    });
-  await expect.poll(cues, { timeout: 120_000 }).toBeGreaterThan(0);
+  // Until they are, they are listed as they come.
+  const there = async () =>
+    (await popup.locator('.said p').count()) > 0 || (await popup.locator('#now').isVisible());
+  await expect.poll(there, { timeout: 120_000 }).toBe(true);
 
   const stop = popup.locator('#aiStop');
   if (await stop.isVisible()) await stop.click();
@@ -236,20 +232,24 @@ test('subtitles are written for a player that feeds the video itself', async ({
       json: { title: null, subtitles: [] },
     }),
   );
-  const { page } = await open('/player.html');
+  const { page, popup } = await open('/player.html');
   await page.bringToFront();
   await watch(page);
+  // A player that turns off every track that is not its own.
+  await page.evaluate(() => {
+    const { textTracks } = document.querySelector('video') as HTMLVideoElement;
+    const off = () => {
+      for (const t of Array.from(textTracks)) if (t.mode !== 'disabled') t.mode = 'disabled';
+    };
+    textTracks.addEventListener('change', off);
+    textTracks.addEventListener('addtrack', off);
+  });
   await page.mouse.move(200, 200);
   await page.mouse.move(210, 210);
   await expect.poll(() => barButtons(page)).toContain('AI transcription');
   await barButton(page, 'AI transcription');
-  const cues = () =>
-    page.evaluate(() =>
-      Array.from(document.querySelector('video')?.textTracks ?? [])
-        .filter((t) => t.label.startsWith('AI subtitles') && t.mode === 'showing')
-        .reduce((n, t) => n + (t.cues?.length ?? 0), 0),
-    );
-  await expect.poll(cues, { timeout: 240_000 }).toBeGreaterThan(0);
+  await page.evaluate(() => document.querySelector('video')?.setAttribute('loop', ''));
+  await expect.poll(() => showing(popup), { timeout: 240_000, intervals: [200] }).not.toBe('');
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
 });
 

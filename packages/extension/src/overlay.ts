@@ -305,11 +305,12 @@ export class Overlay {
   private offsetMs: number;
   private hidden: boolean;
   private removeHi: boolean;
+  private language: string;
 
   constructor(
     readonly video: HTMLVideoElement,
     private cues: Cue[],
-    private readonly o: OverlayOptions,
+    o: OverlayOptions,
   ) {
     this.style = o.style;
     this.dual = o.dual;
@@ -317,6 +318,7 @@ export class Overlay {
     this.hidden = o.hidden ?? false;
     this.removeHi = o.removeHi ?? false;
     this.barOn = o.bar;
+    this.language = o.language ?? '';
     this.host = document.createElement('tsdb-subtitles');
     const root = this.host.attachShadow({ mode: 'closed' });
     const sheet = document.createElement('style');
@@ -445,9 +447,12 @@ export class Overlay {
     this.redraw();
   }
 
-  /** The same subtitle, its lines moved. */
-  setCues(cues: Cue[]): void {
+  /** Its lines moved, or more of them. */
+  setCues(cues: Cue[], language = this.language): void {
+    const some = Boolean(this.cues.length) !== Boolean(cues.length);
     this.cues = cues;
+    this.language = language;
+    if (some) this.syncBar();
     this.redraw();
   }
 
@@ -788,8 +793,7 @@ export class Overlay {
       if (this.track && this.track.mode !== 'disabled') this.track.mode = 'disabled';
       return;
     }
-    if (!this.track)
-      this.track = this.video.addTextTrack('subtitles', 'SubtitleDB', this.o.language ?? '');
+    if (!this.track) this.track = this.video.addTextTrack('subtitles', 'SubtitleDB', this.language);
     if (!this.trackBuilt) {
       for (const c of Array.from(this.track.cues ?? [])) this.track.removeCue(c);
       const add = (cues: Cue[], line?: number) => {

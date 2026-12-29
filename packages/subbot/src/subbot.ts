@@ -42,7 +42,7 @@ import {
   type TierModels,
 } from './asr/models.js';
 import { RATE } from './audio/resample.js';
-import { CueStore, held, type Tier } from './cues.js';
+import { type Cue, CueStore, held, type Tier } from './cues.js';
 import { SubbotError, UNPLAYABLE } from './errors.js';
 import { goesOn, IDENTIFY_WORDS, toAsk, wordCount } from './match.js';
 import { type Plan, planFor, sourceOf } from './players.js';
@@ -69,6 +69,7 @@ import { running, takeWarm, warmUp } from './warm.js';
 import {
   cutWindow,
   divides,
+  FOREIGN,
   halves,
   lengthOf,
   linesFrom,
@@ -78,6 +79,7 @@ import {
   type Stretch,
   speechIn,
   together,
+  trust,
 } from './window.js';
 import {
   type Ask,
@@ -98,10 +100,10 @@ export interface RunDeps {
   spawn?: Spawn;
   cacheName?: string;
   /**
-   * No adapter takes over the finished file, so the run's own track keeps showing it
-   * until the signal aborts or the source changes.
+   * Draws the lines, each time there are others: all of them, as long as they stay on screen.
+   * With it nothing is added to the video, whose player may turn off a track that is not its own.
    */
-  keepTrack?: boolean;
+  draw?: (cues: Cue[]) => void;
 }
 
 export type SubbotState = TranscribeState;
@@ -195,7 +197,8 @@ export class Subbot {
   private readonly signal: AbortSignal | undefined;
   private readonly spawn: Spawn;
   private readonly store = new CueStore();
-  private readonly renderer: TrackRenderer;
+  /** Null: the host draws the lines. */
+  private readonly renderer: TrackRenderer | null;
   private readonly covered = new Intervals(SEAM);
   private readonly qualityCovered = new Intervals(SEAM);
   private inflight: Job[] = [];
@@ -306,15 +309,19 @@ export class Subbot {
     this.poolSize = this.turns ? 1 : pool;
     if (!this.poolSize) this.models.quality = null;
     const row = syntheticCandidate(this.cfg.language);
-    this.renderer = new TrackRenderer(
-      this.media,
-      candidateLabel(row),
-      row.subtitle.language,
-      this.cfg.status !== false,
-      (off) => this.setPaused(off),
-    );
+    const { draw } = this.deps;
+    this.renderer = draw
+      ? null
+      : new TrackRenderer(
+          this.media,
+          candidateLabel(row),
+          row.subtitle.language,
+          this.cfg.status !== false,
+          (off) => this.setPaused(off),
+        );
     this.store.listen((added, removed) => {
-      this.renderer.apply(added, removed);
+      this.renderer?.apply(added, removed);
+      draw?.(held(this.store.cues));
       if (added.length && this.firstCueAt === null) {
         this.firstCueAt = performance.now() - this.startedAt;
       }
@@ -404,12 +411,11 @@ export class Subbot {
 
   /** The run is over: an adapter shows the file from here, or the run's track does. */
   private finish(word: string, source: string): void {
-    if (this.deps.keepTrack) this.renderer.finish(word);
-    else this.renderer.handover(word);
+    this.renderer?.handover(word);
     const leave = () => {
       clearInterval(this.looking);
       for (const w of this.opening) w.terminate();
-      this.renderer.dispose();
+      this.renderer?.dispose();
       this.signal?.removeEventListener('abort', leave);
       this.media.removeEventListener('loadstart', onSource);
     };
@@ -446,7 +452,7 @@ export class Subbot {
     if (Object.values(this.loaded).some(([, b]) => !b)) t = 0;
     const step = what === 'wasm' ? 'engine' : 'model';
     this.emit({ state: 'loading', step, loaded: l, total: t });
-    this.renderer.status('Downloading', t > 0 ? Math.min(0.99, l / t) : 0);
+    this.renderer?.status('Downloading', t > 0 ? Math.min(0.99, l / t) : 0);
   }
 
   private assets(model: string): AsrAssets {
@@ -493,7 +499,7 @@ export class Subbot {
     if (this.stopped || paused === this.paused) return;
     this.paused = paused;
     if (paused) {
-      this.renderer.status(null);
+      this.renderer?.status(null);
       this.emit({ state: 'paused' });
       return;
     }
@@ -635,7 +641,7 @@ export class Subbot {
     this.rejected.clear();
     this.store.clear();
     if (!this.paused && this.live?.up) {
-      this.renderer.status('Listening');
+      this.renderer?.status('Listening');
       this.emit({ state: 'listening' });
     }
     this.takeBack();
@@ -700,7 +706,7 @@ export class Subbot {
         for (const [a, b] of this.rough.splice(0)) this.covered.remove(a, b);
         this.wake();
         if (this.stopped || this.firstCueAt !== null) return;
-        this.renderer.status('Listening');
+        this.renderer?.status('Listening');
         this.emit({ state: 'listening' });
       },
       () => {},
@@ -1032,14 +1038,21 @@ export class Subbot {
       const opts = optionsFor(heard, told, this.cfg.task === 'translate');
       // Beside another one it takes longer than it would alone.
       const two = this.turns && tier === 'live' && this.pool.some((w) => w.up);
-      const r = await worker.transcribe(heard.pcm, heard.at, t1, opts, job.drop.signal);
+      let r = await worker.transcribe(heard.pcm, heard.at, t1, opts, job.drop.signal);
+      if (told === 'auto' && r.lang !== 'en' && !this.stopped) {
+        // What it takes a few words for is often wrong. Asked for English it tells how sure it is.
+        const en = { ...opts, language: 'en' };
+        const as = await worker.transcribe(heard.pcm, heard.at, t1, en, job.drop.signal);
+        if (as.likely && trust(...as.likely) < FOREIGN) r = as;
+      }
       if (tier === this.front && !two) {
         const rate = r.ms / len / (tier === 'live' ? 1 : this.times());
         this.rate = this.rate ? 0.7 * this.rate + 0.3 * rate : rate;
       }
       if (this.stopped || job.track !== this.track) return;
       const { cues, end, lost } = linesFrom(r, heard, t1, tier);
-      const [lang, odds] = r.likely ?? [r.lang, 1];
+      const [lang, times] = r.likely ?? [r.lang, 1];
+      const odds = trust(lang, times);
       const auto = this.cfg.language === 'auto';
       const free = auto && !job.lang && !r.early;
       if (free && this.other(tier, [t0, end], lang, odds, speech))
@@ -1061,7 +1074,8 @@ export class Subbot {
       if (known && cues.length > 0 && !(english && this.doubt)) {
         this.tongues = this.tongues.filter(([t]) => t < t0 || t >= end);
         this.tongues.push([(t0 + end) / 2, r.lang]);
-        if (this.written(r.lang) > Math.max(1, this.written(this.language))) this.language = r.lang;
+        for (const l of new Set(this.tongues.map(([, x]) => x)))
+          if (this.written(l) > Math.max(1, this.written(this.language))) this.language = l;
       }
       // A window the bigger model got lost in is left to the small one.
       if (!lost) this.store.replace(t0, end, cues, tier);
@@ -1200,7 +1214,7 @@ export class Subbot {
     // How far to the complete file: over it once, and again with the larger model.
     if (this.duration) {
       const done = by.reduce((n, one) => n + one.total(), 0) / by.length;
-      this.renderer.status('Transcribing', Math.min(0.99, done / this.duration));
+      this.renderer?.status('Transcribing', Math.min(0.99, done / this.duration));
     }
     this.emit({
       state: 'live',
@@ -1286,7 +1300,7 @@ export class Subbot {
     };
     this.media.addEventListener('loadstart', onSource);
     try {
-      this.renderer.status('Starting');
+      this.renderer?.status('Starting');
       // The model download and the audio open overlap; whichever is slower sets the
       // first cue.
       this.live = this.adoptWarm() ?? this.spawnAsr(this.models.live, true);
@@ -1312,7 +1326,7 @@ export class Subbot {
       const err =
         this.failure ?? (e instanceof Error ? e : new SubbotError(String(e), 'worker_failed'));
       clearInterval(this.looking);
-      this.renderer.dispose();
+      this.renderer?.dispose();
       this.emit({ state: 'error', error: err });
       throw err;
     } finally {

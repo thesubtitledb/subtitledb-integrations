@@ -46,14 +46,14 @@ export interface ContentApi {
   film(s: Omit<Setup, 'vid'>): boolean;
   /** The playlists the page has fetched. */
   streams(): string[];
-  /** Whether this video has the bar. */
-  barFor(vid: number): boolean;
   /** The lines on this video, on its own clock. */
   cues(vid: number): Cue[];
   /** The lines on screen, put in time: they are its own clock from here on. */
   retime(cues: Cue[]): void;
   load(req: LoadRequest): Promise<Loaded | null>;
-  /** What AI transcription has written becomes the subtitle. */
+  /** What AI transcription has written so far is drawn. None: it goes. */
+  write(vid: number, cues: Cue[], language: string): void;
+  /** And now it becomes the subtitle. */
   keep(vid: number, cues: Cue[], language: string): Promise<Loaded | null>;
   /** The bar is wanted again on a video it was closed on. */
   reopen(): void;
@@ -442,11 +442,6 @@ function create(): ContentApi {
 
     streams,
 
-    barFor: (vid) => {
-      const v = byId.get(vid)?.deref();
-      return Boolean(setup && v && barOn(v));
-    },
-
     cues: (vid) => (loaded?.vid === vid ? cues : []),
 
     retime(moved) {
@@ -456,6 +451,15 @@ function create(): ContentApi {
       overlay.setCues(moved);
       offset(0);
       if (second) void loadSecond(second);
+    },
+
+    write(vid, lines, language) {
+      const video = byId.get(vid)?.deref();
+      if (loaded || !video?.isConnected) return;
+      if (overlay?.video === video) return overlay.setCues(lines, language);
+      if (!lines.length) return;
+      drop();
+      draw(video, lines, language);
     },
 
     keep(vid, lines, language) {

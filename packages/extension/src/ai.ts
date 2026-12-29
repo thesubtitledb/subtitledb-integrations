@@ -56,7 +56,6 @@ import {
   type FoundTitle,
   lastSaid,
   type Waits,
-  type Written,
 } from './shared.js';
 import { open, type Played } from './sound.js';
 import { type Feed, type From, sourceOf } from './source.js';
@@ -91,6 +90,8 @@ function create(): AiApi {
   let writes: number | null = null;
   /** The language it hears there. */
   let tongue = '';
+  /** What it wrote so far. */
+  let lines: Cue[] = [];
   let session: SubtitleSession | null = null;
   let status: AiStatus = { phase: 'idle' };
   let run = 0;
@@ -106,27 +107,19 @@ function create(): AiApi {
     session = null;
     job?.stop();
     job = null;
+    if (writes !== null) globalThis.__tsdb?.write(writes, [], '');
     writes = null;
-    for (const t of Array.from(document.querySelectorAll('video'))) {
-      for (const track of Array.from(t.textTracks)) {
-        if (track.label.startsWith(LABEL)) track.mode = 'disabled';
-      }
-    }
+    lines = [];
     if (status.phase !== 'idle') set({ phase: 'idle' });
   };
 
   const finish = async () => {
     const vid = writes;
     const language = tongue;
-    const track = vid === null ? null : aiTrack();
-    const lines = Array.from(track?.cues ?? [], (c) => ({
-      start: Math.round(c.startTime * 1000),
-      end: Math.round(c.endTime * 1000),
-      text: (c as VTTCue).text,
-    }));
+    const all = lines;
     stop();
-    if (vid === null || !lines.length) return;
-    await globalThis.__tsdb?.keep(vid, sortCues(lines), language);
+    if (vid === null || !all.length) return;
+    await globalThis.__tsdb?.keep(vid, all, language);
     set({ phase: 'complete' });
   };
 
@@ -350,8 +343,6 @@ function create(): AiApi {
         identify: false,
         quality: req.quality as TranscribeQuality,
         language: req.spoken || 'auto',
-        // The bar on the video says the same.
-        status: !globalThis.__tsdb?.barFor(req.vid),
         onState: (s: SubbotState) => live(fromState(s, req.quality)),
       },
       transcriber: (t) =>
@@ -359,7 +350,15 @@ function create(): AiApi {
           workerUrl: chrome.runtime.getURL('subbot-worker.js'),
           wasmUrl: chrome.runtime.getURL('subbot.wasm'),
           spawn: bridge(from.feed),
-          keepTrack: true,
+          draw(cues) {
+            if (mine !== run) return;
+            lines = cues.map((c) => ({
+              start: Math.round(c.start * 1000),
+              end: Math.round(c.end * 1000),
+              text: c.text,
+            }));
+            globalThis.__tsdb?.write(req.vid, lines, tongue);
+          },
           cacheName: CACHE,
         }),
       onError: (err) => live({ phase: 'error', message: explain(err) }),
@@ -411,7 +410,10 @@ function create(): AiApi {
     stop,
     finish,
     status() {
-      if (status.phase === 'live') return { ...status, ...written() };
+      if (status.phase === 'live') {
+        const said = lines.map((c) => ({ start: c.start / 1000, text: c.text }));
+        return { ...status, words: wordCount(said), said: lastSaid(said) };
+      }
       if (status.phase === 'hearing' || status.phase === 'syncing')
         return { ...status, waits: job?.waits?.() ?? null };
       return { ...status };
@@ -421,9 +423,6 @@ function create(): AiApi {
 
 /** Why nothing more is loaded. */
 const stuck = (video: HTMLVideoElement): Waits => (video.paused ? 'play' : 'load');
-
-/** The label SubBot's track carries, as its renderer names it. */
-const LABEL = 'AI subtitles';
 
 /** The most of a film that is listened to for auto sync as it plays, in stretches. */
 const MOST = 24;
@@ -478,21 +477,6 @@ const placeOf = (
     undefined,
     { ...LIMITS, most: 0, closer: 0 },
   );
-
-/** SubBot's track. */
-const aiTrack = () =>
-  Array.from(document.querySelectorAll('video'))
-    .flatMap((v) => Array.from(v.textTracks))
-    .find((x) => x.label.startsWith(LABEL) && x.mode !== 'disabled' && x.cues?.length);
-
-/** What is on it so far. */
-function written(): Pick<Written, 'words' | 'said'> {
-  const cues = Array.from(aiTrack()?.cues ?? [], (c) => ({
-    start: c.startTime,
-    text: (c as VTTCue).text,
-  }));
-  return { words: wordCount(cues), said: lastSaid(cues) };
-}
 
 function fromState(s: SubbotState, quality: AiStart['quality']): AiStatus {
   switch (s.state) {
