@@ -31,45 +31,85 @@ const near = (url: string) => {
   return host !== '' && isNear(host);
 };
 
+/** Longest that a host may take to answer, in ms. */
+const ANSWER_MS = 10_000;
+/** The hosts that let the page read them. */
+const open = new Set<string>();
+
 /**
- * What a video's worker may read there. "*": all, for a page that is there itself. "": nothing.
- * Else the page's origin and, with their ports, the hosts its player reads from already, as
- * Stremio's does from this computer: the video's own, and those of `read`, playlists whose
- * answer the page got to see.
+ * Whether the host lets the page read it. To be asked by the content script: there the request
+ * carries the page's origin, the browser checks the answer as it does for the page, and the
+ * page's service worker, which can answer in the name of any host, does not get to see it.
  */
-export function allowedNear(origin: string, video: HTMLVideoElement, read: string[]): string {
-  if (near(origin)) return '*';
-  const from = video.readyState > 0 ? [video.currentSrc, ...read] : read;
-  const hosts = new Set(from.filter(near).map((url) => new URL(url).host));
-  return hosts.size ? [origin, ...hosts].join(' ') : '';
+async function lets(url: string, ask: typeof fetch): Promise<boolean> {
+  const { host } = new URL(url);
+  if (open.has(host)) return true;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), ANSWER_MS);
+  try {
+    await ask(url, {
+      mode: 'cors',
+      credentials: 'omit',
+      headers: { range: 'bytes=0-0' },
+      signal: stop.signal,
+    });
+    open.add(host);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    // It is enough that it answered.
+    stop.abort();
+  }
 }
 
 /**
- * `ask`, but for what is in the viewer's network and not `allowed`. A page's service worker can
- * answer in the name of any host, so a host is also to say itself that the page may read it.
- *
- * It goes by the name: a public one that leads to a private address is not noticed.
+ * What a video's worker may read there. "*": all, for a page that is there itself. "": nothing.
+ * Else the hosts, with their ports, that its player reads from already, as Stremio's does from
+ * this computer, and that let the page do so: the video's own, and those of `read`, playlists
+ * whose answer the page got to see.
+ */
+export async function allowedNear(
+  origin: string,
+  video: Pick<HTMLVideoElement, 'currentSrc' | 'readyState'>,
+  read: string[],
+  ask: typeof fetch = fetch,
+): Promise<string> {
+  if (near(origin)) return '*';
+  const from = video.readyState > 0 ? [video.currentSrc, ...read] : read;
+  const urls = new Map(from.filter(near).map((url) => [new URL(url).host, url]));
+  const hosts = await Promise.all(
+    [...urls].map(async ([host, url]) => ((await lets(url, ask)) ? host : '')),
+  );
+  return hosts.filter(Boolean).join(' ');
+}
+
+/**
+ * `ask`, but for what is in the viewer's network and not `allowed`. It goes by the name: a public
+ * one that leads to a private address is not noticed.
  */
 export function farFetch(allowed: string, ask: typeof fetch): typeof fetch {
-  const [page, ...hosts] = allowed.split(' ');
-  const guarded = (url: string) => /^https?:/.test(url) && allowed !== '*' && near(url);
+  const hosts = allowed.split(' ');
   const refuse = (url: string) => {
-    throw new TypeError(`${new URL(url).host} is in the viewer's own network`);
+    if (!/^https?:/.test(url) || allowed === '*' || !near(url)) return;
+    const { host } = new URL(url);
+    if (!hosts.includes(host)) throw new TypeError(`${host} is in the viewer's own network`);
   };
   return async (input, init) => {
-    const to =
-      input instanceof Request ? input.url : String(new URL(input, globalThis.location?.href));
-    if (guarded(to) && !hosts.includes(new URL(to).host)) refuse(to);
+    refuse(
+      input instanceof Request ? input.url : String(new URL(input, globalThis.location?.href)),
+    );
     const res = await ask(input, init);
-    // It may have been sent on. Where to is known only now, but at least nothing of it is read.
-    const from = res.url || to;
-    if (!guarded(from)) return res;
-    const who = res.headers.get('access-control-allow-origin') ?? '';
-    // With host access the browser does not ask that itself, and shows the header. Where it did ask,
-    // the answer is of type "cors" and the header is left out.
-    const open = res.type === 'cors' || ['*', page, globalThis.location?.origin].includes(who);
-    if (open && hosts.includes(new URL(from).host)) return res;
-    void res.body?.cancel();
-    return refuse(from);
+    // It was sent on. Where to is known only now, but at least nothing of it is read.
+    if (res.redirected) {
+      try {
+        refuse(res.url);
+      } catch (err) {
+        void res.body?.cancel();
+        throw err;
+      }
+    }
+    return res;
   };
 }

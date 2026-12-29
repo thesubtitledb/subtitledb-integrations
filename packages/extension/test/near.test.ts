@@ -48,19 +48,36 @@ describe('what is in the viewer’s network', () => {
   ])('%s is not', (url) => expect(isNear(host(url))).toBe(false));
 });
 
-it('allows all to a page that is there, and to another only the hosts its player reads from', () => {
+it('allows all to a page that is there, and to another only the hosts its player reads from', async () => {
   const local = 'http://127.0.0.1:11470/a.mp4';
   const page = 'https://example.com';
-  expect(allowedNear('http://192.168.1.5:8096', playing(''), [])).toBe('*');
-  expect(allowedNear(page, playing(local), [])).toBe(`${page} 127.0.0.1:11470`);
-  expect(allowedNear(page, playing(local, 0), [])).toBe('');
-  expect(allowedNear(page, playing('https://cdn.example/a.mp4'), [])).toBe('');
-  expect(allowedNear('null', playing('blob:https://example.com/1'), [])).toBe('');
+  const ask = vi.fn(async (_: unknown, init?: RequestInit) => {
+    expect(init).toMatchObject({ mode: 'cors', headers: { range: 'bytes=0-0' } });
+    return new Response();
+  });
+  const allowed = (origin: string, video: HTMLVideoElement, read: string[] = []) =>
+    allowedNear(origin, video, read, ask as typeof fetch);
+  expect(await allowed('http://192.168.1.5:8096', playing(''))).toBe('*');
+  expect(await allowed(page, playing(local, 0))).toBe('');
+  expect(await allowed(page, playing('https://cdn.example/a.mp4'))).toBe('');
+  expect(await allowed('null', playing('blob:https://example.com/1'))).toBe('');
+  expect(ask).not.toHaveBeenCalled();
+  expect(await allowed(page, playing(local))).toBe('127.0.0.1:11470');
   // A player that feeds the video itself.
   const fed = playing('blob:https://example.com/1');
-  expect(allowedNear(page, fed, ['https://cdn.example/a.m3u8', 'http://nas:8096/a.m3u8'])).toBe(
-    `${page} nas:8096`,
-  );
+  const read = ['https://cdn.example/a.m3u8', 'http://nas:8096/a.m3u8', 'http://nas:8096/b.m3u8'];
+  expect(await allowed(page, fed, read)).toBe('nas:8096');
+  expect(await allowed(page, fed, read)).toBe('nas:8096');
+  // Each is asked once.
+  expect(ask).toHaveBeenCalledTimes(2);
+});
+
+it('does not allow a host that does not let the page read it', async () => {
+  const ask = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  const video = playing('http://192.168.1.1/a.mp4');
+  expect(await allowedNear('https://example.com', video, [], ask)).toBe('');
 });
 
 it('counts a playlist only when the page got to see its answer', () => {
@@ -89,20 +106,12 @@ it('counts a playlist only when the page got to see its answer', () => {
 });
 
 describe('a request', () => {
-  const page = 'https://example.com';
-  const answers = (who?: string, more: object = {}) =>
-    vi.fn(
-      async () =>
-        ({
-          url: '',
-          headers: new Headers(who ? { 'access-control-allow-origin': who } : {}),
-          ...more,
-        }) as Response,
-    );
+  const answers = (res: object) => vi.fn(async () => res as Response);
 
   it('goes out to the internet, to the extension’s own files and to what is allowed', async () => {
-    const ask = answers('*');
-    const far = farFetch(`${page} 127.0.0.1:11470`, ask);
+    // Without a header that says who may read it: Chrome asks for that in the name of nobody.
+    const ask = answers(new Response());
+    const far = farFetch('nas:8096 127.0.0.1:11470', ask);
     for (const url of [
       'https://cdn.example/a.ts',
       'chrome-extension://abcdefgh/subbot.wasm',
@@ -112,24 +121,14 @@ describe('a request', () => {
     expect(ask).toHaveBeenCalledTimes(3);
     await expect(far('http://127.0.0.2:11470/')).rejects.toThrow(TypeError);
     await expect(far('http://127.0.0.1/')).rejects.toThrow(TypeError);
-    await farFetch('*', answers())('http://192.168.1.1/');
     expect(ask).toHaveBeenCalledTimes(3);
-  });
-
-  it('is read from an allowed host only when that lets the page read it', async () => {
-    const ask = (who?: string, more?: object) =>
-      farFetch(`${page} nas:8096`, answers(who, more))('http://nas:8096/a.m3u8');
-    await ask('*');
-    await ask(page);
-    // The browser asked it.
-    await ask(undefined, { type: 'cors' });
-    await expect(ask()).rejects.toThrow('own network');
-    await expect(ask('https://other.example')).rejects.toThrow('own network');
+    await farFetch('*', ask)('http://192.168.1.1/');
+    expect(ask).toHaveBeenCalledTimes(4);
   });
 
   it('is not read when it was sent on into the viewer’s network', async () => {
     const cancel = vi.fn(async () => {});
-    const ask = answers('*', { url: 'http://192.168.1.1/', body: { cancel } });
+    const ask = answers({ redirected: true, url: 'http://192.168.1.1/', body: { cancel } });
     await expect(farFetch('', ask)('https://example.com/')).rejects.toThrow('own network');
     expect(cancel).toHaveBeenCalled();
   });

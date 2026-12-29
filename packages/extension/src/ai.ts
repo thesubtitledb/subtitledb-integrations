@@ -659,8 +659,8 @@ function bridge(video: HTMLVideoElement, feed: Feed | null = null): Spawn {
       else if (d.k === 'e') w.onerror?.({ message: d.message });
     };
     frameHost()
-      .then(({ win, token }) => {
-        const near = allowedNear(self.origin, video, readPlaylists());
+      .then(async ({ win, token }) => {
+        const near = await allowedNear(self.origin, video, readPlaylists());
         win.postMessage({ tsdb: 'spawn', token, near }, origin, [ch.port2]);
       })
       .catch((err) => w.onerror?.({ message: String(err?.message ?? err) }));
