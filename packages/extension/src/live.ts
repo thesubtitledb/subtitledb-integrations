@@ -41,7 +41,9 @@ function look(v: HTMLVideoElement): Seen {
       s.first ??= { at: now, duration };
       const by = duration - s.first.duration;
       const took = (now - s.first.at) / 1000;
-      if (by >= GROWN && by < 2 * took && by > took / 2) s.grows = true;
+      // What is there already comes at once.
+      if (by >= 2 * took) s.first = { at: now, duration };
+      else if (by >= GROWN && by > took / 2) s.grows = true;
     }
   }
   return s;

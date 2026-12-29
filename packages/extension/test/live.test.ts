@@ -43,6 +43,12 @@ it('takes one that gets longer as it plays for a broadcast', () => {
   expect(grows(6, 6).at(-1)).toBe(true);
   expect(grows(6, 6).indexOf(true)).toBeLessThanOrEqual(12);
   expect(grows(2, 2).at(-1)).toBe(true);
+  // With a minute of it there at first, that comes in a second or two.
+  const [burst, after] = [
+    [4, 30],
+    [64, 64, 64, 64, 68, 68, 68, 68, 72, 72, 72, 72, 76],
+  ];
+  expect(watched([...burst, ...after]).at(-1)).toBe(true);
   // A film that loads, and one whose length is put right by a little.
   expect(grows(30, 1)).not.toContain(true);
   expect(grows(0.2, 4)).not.toContain(true);
