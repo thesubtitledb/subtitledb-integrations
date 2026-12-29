@@ -482,3 +482,48 @@ test('goes on after an ad in the same player', async ({ context }) => {
   await expect.poll(() => said.count(), { timeout: 60_000 }).toBeGreaterThan(1);
   await expect(popup.locator('#aiStop')).toBeVisible();
 });
+
+test('a broadcast is written as it goes on, with an ad in it, until it ends', async ({ open }) => {
+  // Its clock began ten hours ago, and it ends after a minute and a half.
+  const { page, popup } = await open('/live.html?at=36000&ahead=8&end=24');
+  await page.bringToFront();
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
+  // No file is known for it.
+  await expect.poll(() => barButtons(page)).not.toContain('Auto identify video');
+  await watch(page);
+  await popup.locator('#aiStart').click();
+  await page.bringToFront();
+  await expect.poll(() => showing(popup), { timeout: 60_000, intervals: [200] }).not.toBe('');
+  await barButton(page, 'Details');
+  await expect.poll(() => said(page)).toMatch(/Listening \d+:\d\d \|/);
+  expect(await said(page)).not.toMatch(/Infinity|NaN|%|\d:\d\d \/|First line at/);
+  expect(await page.getAttribute('body', 'data-touched')).toBeNull();
+
+  await page.evaluate(() => (globalThis as unknown as { ad(s: number): void }).ad(8));
+  await expect(popup.locator('#aiSteps')).toContainText('Paused');
+  await expect(popup.locator('#aiSteps')).not.toContainText('Paused', { timeout: 30_000 });
+  await expect.poll(() => showing(popup), { timeout: 60_000, intervals: [200] }).not.toBe('');
+
+  // The lines stay, as a subtitle like any other.
+  await expect(popup.locator('#aiStop')).toBeHidden({ timeout: 120_000 });
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page)).toContain('Remove subtitles');
+  expect((await cuesOn(popup)).every((c) => c.start > 36_000_000)).toBe(true);
+});
+
+test('a broadcast that only gets longer is known as one', async ({ open }) => {
+  const { page, popup } = await open('/live.html?grows=1&before=120&ahead=8');
+  await page.bringToFront();
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
+  await expect
+    .poll(() => barButtons(page), { timeout: 30_000 })
+    .not.toContain('Auto identify video');
+  await popup.reload();
+  await expect(popup.locator('#aiStart')).toBeVisible({ timeout: 20_000 });
+  await expect(popup.locator('#findBtn')).toBeHidden();
+});
