@@ -198,9 +198,14 @@ function create(): ContentApi {
   const turn = () => {
     if (!overlay) return;
     const { currentSrc: src, duration } = overlay.video;
+    const page = location.pathname + location.search;
+    // A broadcast has a new address after an ad, and a length once it ends.
+    if (page === film.page && isLive(overlay.video)) {
+      film = { src, duration: Number.POSITIVE_INFINITY, page };
+      return;
+    }
     // Not known yet: a player that feeds the video itself may say it is without an end at first.
     if (!duration || !Number.isFinite(duration)) return;
-    const page = location.pathname + location.search;
     const same = src === film.src || !film.duration || Math.abs(duration - film.duration) < 0.5;
     if (same && (src === film.src || page === film.page || !film.duration)) {
       film = { src, duration, page: src === film.src ? film.page : page };
