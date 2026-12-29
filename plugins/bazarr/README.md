@@ -37,6 +37,9 @@ Set these in Bazarr's environment, for Docker with `-e`:
 | `SUBTITLEDB_PER_LANGUAGE` | 500 subtitles per language, from 100 to 2000, 100 per request |
 | `SUBTITLEDB_API_BASE`     | `https://api.thesubtitledb.org`                               |
 
+With another address set, subtitles are downloaded from that host only, so a mirror has to
+serve the files itself.
+
 ## Search
 
 Each language is searched on its own. The provider looks a film up by its IMDb id, and

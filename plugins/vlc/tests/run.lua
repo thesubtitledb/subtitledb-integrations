@@ -590,6 +590,19 @@ test("only the API's own hosts are downloaded from", function()
                          "file:///etc/passwd", "", nil }) do
     ok(not S.ours(url), "took " .. tostring(url))
   end
+  ok(not S.ours("http://files.thesubtitledb.org/x.srt"), "plain http")
+end)
+
+test("a mirror has the one host its address names", function()
+  local saved = S.API_BASE
+  S.API_BASE = "https://subs.example.co.uk"
+  ok(S.ours("https://subs.example.co.uk/get/7"), "the mirror")
+  ok(not S.ours("http://subs.example.co.uk/get/7"), "plain http")
+  ok(not S.ours("https://other.co.uk/get/7"), "another host")
+  ok(not S.ours("https://files.thesubtitledb.org/x.srt"), "not the mirror's")
+  S.API_BASE = "http://192.168.1.5:8080"
+  ok(S.ours("http://192.168.1.5:8080/get/7"), "a mirror on http")
+  S.API_BASE = saved
 end)
 
 test("a web page or an empty body is not a subtitle", function()
@@ -656,6 +669,18 @@ test("a request that throws still puts VLC's User-Agent back", function()
   vlc = net.vlc
   local ok = pcall(S.fetch, "https://api.thesubtitledb.org/v1/by-imdb/1")
   equal(ok, false)
+  equal(net.vars["http-user-agent"], "VLC/3.0.20 LibVLC/3.0.20")
+  vlc = nil
+end)
+
+test("an answer is read up to a limit", function()
+  local net, saved = fake_net({}, "body"), S.MAX_BODY
+  vlc = net.vlc
+  S.MAX_BODY = 3
+  local body, err = S.fetch("https://api.thesubtitledb.org/v1/by-imdb/1")
+  S.MAX_BODY = saved
+  equal(body, nil)
+  equal(err, "The answer is too large")
   equal(net.vars["http-user-agent"], "VLC/3.0.20 LibVLC/3.0.20")
   vlc = nil
 end)
