@@ -68,6 +68,19 @@ describe('matroska header', () => {
 });
 
 describe('clusters', () => {
+  it('reads no more of a number than its 8 bytes, whatever size it has', () => {
+    // A cluster whose timestamp says that it is 2^40 bytes long.
+    const u8 = new Uint8Array([
+      ...[0x1f, 0x43, 0xb6, 0x75, 0x8c, 0xe7, 0x01, 0, 0x01, 0, 0, 0, 0, 0],
+      ...[0, 0, 0, 0, 0, 0, 0, 5],
+    ]);
+    const e = element(u8, 0);
+    if (!e) throw new Error('no cluster');
+    const t0 = performance.now();
+    parseCluster(u8, e);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  }, 20_000);
+
   it('reads the blocks of the first cluster as timed opus packets', async () => {
     const { u8, h } = await header('sintel-opus.webm');
     const t = pickAudio(h);

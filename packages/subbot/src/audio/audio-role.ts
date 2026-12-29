@@ -196,6 +196,8 @@ export class AudioRole {
         // From its start to its end.
         t0 = chunks[0].ts;
         t1 = (chunks[chunks.length - 1] as EncodedChunk).ts + 1;
+        // No packet has 10 s of sound. An end that is further off is wrong.
+        t1 = Math.min(t1, t0 + 10 * chunks.length);
         on = this.stretch(t0, whole);
       }
       const more = () => {

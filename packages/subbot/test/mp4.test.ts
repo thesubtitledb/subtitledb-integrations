@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type Box,
   boxes,
   chunksOf,
   extents,
@@ -177,5 +178,40 @@ describe('sample table', () => {
     expect(s.slice(0, 4).map((x) => x.offset)).toEqual([0, 1000, 1010, 2000]);
     expect(s[3]?.dts).toBe(3 * 1024);
     expect(s.at(-1)?.offset).toBe((chunks - 1) * 1000 + 10);
+  });
+
+  const table = (stts: number[], stsc: number[], stsz: number[], stco: number[]) => {
+    const parts = Object.entries({ stts, stsc, stsz, stco });
+    const stbl = box('stbl', ...parts.map(([type, n]) => box(type, u32([0, ...n]))));
+    return sampleTable(stbl, boxes(stbl)[0] as Box);
+  };
+  const all = 0xffffffff;
+
+  it('reads no more rows than a table has, whatever number it gives', () => {
+    const s = table([all, all, 1024], [all, 1, 3, 1], [0, all, 10, 20, 30], [all, 500]);
+    expect(s.map((x) => [x.offset, x.size, x.dts, x.dur])).toEqual([
+      [500, 10, 0, 1024],
+      [510, 20, 1024, 1024],
+      [530, 30, 2048, 1024],
+    ]);
+  });
+
+  it('refuses more samples of one size than any film has', () => {
+    expect(() => table([1, all, 1], [1, 1, all, 1], [4, all], [1, 0])).toThrow(/more samples/);
+  });
+
+  it('reads no more samples of a fragment than it has bytes', () => {
+    // Size and duration of all samples in the tfhd, so that none has a row of its own.
+    const tfhd = box('tfhd', u32([0x18, 1, 1024, 1]));
+    const moof = (n: number) => box('moof', box('traf', tfhd, box('trun', u32([0, n]))));
+    const read = (n: number, data: number) => {
+      const u8 = new Uint8Array(moof(n).length + data);
+      u8.set(moof(n));
+      return parseMoof(u8, boxes(u8)[0] as Box, new Map())[0]?.samples ?? [];
+    };
+    expect(read(200_000, 200_000)).toHaveLength(200_000);
+    expect(read(all, 1000).length).toBeLessThan(1100);
+    // The index is made of the moof alone, and asks for the time of the first.
+    expect(read(200_000, 0)[0]).toMatchObject({ dts: 0, dur: 1024 });
   });
 });

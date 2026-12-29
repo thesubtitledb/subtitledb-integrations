@@ -145,6 +145,20 @@ describe('AudioRole', () => {
     expect(long.pcm.length).toBe(90 * 16000);
   });
 
+  it('does not go on to an end that the file cannot have', async () => {
+    const said: FromAudio[] = [];
+    const role = new AudioRole((m) => said.push(m));
+    const codec = { kind: 'aac', codec: 'mp4a.40.2', sampleRate: 44100, channels: 1 };
+    const dur = 1024 / 44100;
+    const row = Array.from({ length: 40 }, (_, i) => ({ ts: i * dur, dur, codec }));
+    const chunks = async () => [...row, { ts: 20_000, dur, codec }];
+    Object.assign(role, { source: { duration: 60, codec, chunks } });
+    await role.handle({ type: 'read', id: 1, t0: 0, t1: 30, whole: true });
+    const pcm = said.at(-1) as Extract<FromAudio, { type: 'pcm' }>;
+    expect(pcm).toMatchObject({ type: 'pcm', id: 1, t0: 0 });
+    expect(pcm.pcm.length).toBeLessThanOrEqual(410 * 16000);
+  });
+
   it('has the page make every request, when it is told to', async () => {
     vi.stubGlobal('fetch', () => Promise.reject(new Error('asked by the worker')));
     const said: FromAudio[] = [];

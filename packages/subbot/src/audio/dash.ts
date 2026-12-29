@@ -6,6 +6,7 @@
  * Static manifests only. A live MPD has no end and no fixed segment list to read.
  */
 import type { Sound } from '../asr/protocol.js';
+import { SubbotError } from '../errors.js';
 import { pickSound } from './soundtrack.js';
 import { find, findAll, parseXml, type XmlNode } from './xml.js';
 
@@ -59,6 +60,9 @@ function range(v: string | undefined): [number, number] | null {
   return m ? [Number(m[1]), Number(m[2]) + 1] : null;
 }
 
+/** Segments of all periods together: a week of 2 s each is 300,000. */
+const MOST = 500_000;
+
 /** How many of `d` cover `all`. A hair more than ten is ten: the sum is not exact. */
 const times = (all: number, d: number) => Math.ceil(all / d - 1e-6);
 
@@ -68,7 +72,7 @@ export function fillTemplate(
   v: { id: string; number?: number; time?: number; bandwidth?: number },
 ): string {
   return t.replace(
-    /\$\$|\$(RepresentationID|Number|Time|Bandwidth)(%0(\d+)d)?\$/g,
+    /\$\$|\$(RepresentationID|Number|Time|Bandwidth)(%0(\d{1,2})d)?\$/g,
     (m, name: string | undefined, _f, width) => {
       if (m === '$$' || !name) return '$';
       const value =
@@ -99,13 +103,15 @@ export function parseMpd(text: string, mpdUrl: string, want?: Sound): DashAudio[
   const periods = findAll(mpd, 'Period');
   const out: DashAudio[] = [];
   let end = 0;
+  let room = MOST;
   periods.forEach((p, i) => {
     const start = p.attrs.start ? isoDuration(p.attrs.start) : end;
     const next = isoDuration(periods[i + 1]?.attrs.start) || total;
     const duration = isoDuration(p.attrs.duration) || next - start;
     end = start + duration;
-    const audio = periodAudio(p, baseUrlOf(p, base), start, duration, want);
+    const audio = periodAudio(p, baseUrlOf(p, base), start, duration, room, want);
     if (audio) out.push(audio);
+    room -= audio?.segments?.length ?? 0;
   });
   return out;
 }
@@ -115,6 +121,7 @@ function periodAudio(
   periodBase: string,
   periodStart: number,
   periodDuration: number,
+  room: number,
   want?: Sound,
 ): DashAudio | null {
   const sets = findAll(period, 'AdaptationSet').filter((s) => {
@@ -183,6 +190,13 @@ function periodAudio(
       };
     }
     const segments: DashSegment[] = [];
+    const more = (n: number) => {
+      if (segments.length + n > room)
+        throw new SubbotError(
+          'the MPD lists more segments than can be read',
+          'unsupported_container',
+        );
+    };
     if (timeline) {
       let t = 0;
       let n = startNumber;
@@ -192,6 +206,7 @@ function periodAudio(
         const r = Number(s.attrs.r ?? 0);
         const left = periodDuration + periodStart + out.ahead - t / timescale;
         const repeats = r < 0 ? times(left * timescale, d) - 1 : r;
+        more(repeats + 1);
         for (let i = 0; i <= repeats; i++) {
           segments.push({
             uri: resolve(
@@ -210,6 +225,7 @@ function periodAudio(
       const d = Number(tmplAttrs.duration ?? 0) / timescale;
       if (d <= 0) return null;
       const count = times(periodDuration, d);
+      more(count);
       for (let i = 0; i < count; i++) {
         segments.push({
           uri: resolve(
