@@ -74,6 +74,15 @@ describe('what is shown of a run', () => {
   it('that a paused video has to play', () => {
     const none = { ...hearing, said: [] };
     expect(lineFor({ ...none, waits: 'play' }).more).toBe('Press play first');
+    // Pressed before the player had loaded anything.
+    const early = {
+      phase: 'loading',
+      step: 'engine',
+      loaded: 0,
+      total: 9,
+      quality: 'fast',
+    } as const;
+    expect(lineFor({ ...early, waits: 'play' }).more).toBe('Press play first');
     expect(lineFor({ ...none, waits: 'load' }).more).toBe('Waiting for the video');
     // What it heard stays.
     expect(lineFor({ ...hearing, waits: 'load' }).more).toBe('Said last');

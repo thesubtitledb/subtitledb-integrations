@@ -424,9 +424,9 @@ test('a typed search with no match says so', async ({ open }) => {
   await typeSearch(popup, 'zzqx no such film qqzx');
   await popup.locator('#go').click();
   await expect(popup.locator('#rstate')).toHaveText('No match', { timeout: 20_000 });
-  // No src yet on these videos: SubBot cannot start, and the popup says why.
-  await expect(popup.locator('#aiStart')).toBeDisabled();
-  await expect(popup.locator('#aiText')).toHaveText('Press play first');
+  // No src yet on these videos: it can be asked for, and says what it waits for.
+  await popup.locator('#aiStart').click();
+  await expect(popup.locator('#aiSteps')).toContainText('Press play first');
 });
 
 test('the worker frame refuses to start a worker without the extension’s token', async ({

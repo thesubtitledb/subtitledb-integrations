@@ -83,6 +83,7 @@ type AiPhase =
       loaded: number;
       total: number;
       quality: AiStart['quality'];
+      waits?: Waits;
     }
   | { phase: 'listening' }
   | ({ phase: 'live'; covered: number; duration: number } & Written & Pace)
@@ -163,6 +164,7 @@ export interface LoadRequest {
 /** What the page's scripts ask the background script for, and what each comes back with. */
 export interface Asks {
   /** Puts the bar on the film in this frame: whether it is there. */
+  'tsdb-near': { ask: object; got: boolean };
   'tsdb-film': { ask: object; got: boolean };
   /** Has a speech model on this device for the next time, when a run ended before it was kept. */
   'tsdb-model': { ask: { model: string }; got: boolean };
@@ -190,6 +192,13 @@ export async function ask<K extends keyof Asks>(
   if (!got) throw new Error(`no answer to ${type}`);
   return got.ok;
 }
+
+/** One that never comes is told of too: a script may be stopped at any time, and a frame hang. */
+export const within = <T>(answer: Promise<T>, secs: number): Promise<T> =>
+  Promise.race([
+    answer,
+    new Promise<never>((_, fail) => setTimeout(fail, secs * 1000, new Error('no answer'))),
+  ]);
 
 export type SecondRequest = Pick<LoadRequest, 'vid' | 'cues' | 'label' | 'language' | 'id'>;
 

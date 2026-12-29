@@ -23,9 +23,8 @@ type From = { tab?: { id?: number }; frameId?: number };
 type Does = { [K in keyof Asks]: (m: Asks[K]['ask'], from: From) => Promise<Asks[K]['got']> };
 
 const does: Does = {
-  async 'tsdb-film'(_, { tab, frameId }) {
-    return tab?.id === undefined ? false : offer({ tabId: tab.id, frameIds: [frameId ?? 0] });
-  },
+  'tsdb-near': async (_, from) => near(place(from)),
+  'tsdb-film': async (_, from) => put(place(from), 'ai.js'),
   'tsdb-model': ({ model }) => keepModel(model),
   async 'tsdb-has-model'({ model }) {
     return Boolean(await (await caches.open(MODEL_CACHE)).match(modelUrl(model)));
@@ -51,6 +50,28 @@ chrome.runtime.onMessage.addListener((m, from, answer: (got: { ok: unknown } | n
   return true;
 });
 
+/**
+ * The pages that are open already get what the others have from their start: Chrome does not do
+ * that by itself, neither for a new extension nor for an update. Without it nothing works on
+ * them until they are loaded again.
+ */
+async function openPages(fresh: boolean): Promise<void> {
+  const put = (tabId: number, file: string, world: 'ISOLATED' | 'MAIN') =>
+    chrome.scripting
+      .executeScript({ ...NOW, target: { tabId, allFrames: true }, files: [file], world })
+      // One of the browser's own pages.
+      .catch(() => {});
+  for (const { id, discarded, url } of await chrome.tabs.query({})) {
+    if (id === undefined || discarded || !/^https?:/.test(url ?? '')) continue;
+    // The one of the last version is part of the page, and goes on.
+    if (fresh) await put(id, 'tap.js', 'MAIN');
+    await put(id, 'spot.js', 'ISOLATED');
+  }
+}
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === 'install' || reason === 'update') void openPages(reason === 'install');
+});
+
 // The model that both start with is here before it is first wanted. A browser that was not
 // online then has it after its next start.
 for (const on of [chrome.runtime.onInstalled, chrome.runtime.onStartup])
@@ -58,26 +79,42 @@ for (const on of [chrome.runtime.onInstalled, chrome.runtime.onStartup])
     keepModel(MODELS.fast.live).catch((err) => console.info('SubtitleDB: no model yet', err));
   });
 
-async function offer(target: { tabId: number; frameIds: number[] }): Promise<boolean> {
+type Place = { tabId: number; frameIds: number[] };
+
+const place = ({ tab, frameId }: From): Place => {
+  if (tab?.id === undefined) throw new Error('not from a page');
+  return { tabId: tab.id, frameIds: [frameId ?? 0] };
+};
+
+async function put(target: Place, file: string): Promise<boolean> {
+  await chrome.scripting.executeScript({ ...NOW, target, files: [file] });
+  return true;
+}
+
+/** There is a video: the bar is made ready to be put on it. */
+async function near(target: Place): Promise<boolean> {
+  const [setup] = await Promise.all([setupNow(), put(target, 'content.js')]);
+  await chrome.scripting.executeScript({
+    ...NOW,
+    target,
+    func: (s: Omit<Setup, 'vid'>) => globalThis.__tsdb?.prepare(s),
+    args: [setup],
+  });
+  return true;
+}
+
+async function setupNow(): Promise<Omit<Setup, 'vid'>> {
   const saved = await chrome.storage.sync.get([KEY_LANG, KEY_SETTINGS]);
   const { ui, quality, spoken } = readSettings(saved[KEY_SETTINGS]);
   await loadMessages(ui || pickLocale(chrome.i18n.getUILanguage()));
   const lang = saved[KEY_LANG];
-  const setup: Omit<Setup, 'vid'> = {
+  return {
     locale: locale(),
     words: messages(),
     languages: [typeof lang === 'string' ? lang : (localeLanguages()[0] ?? 'en')],
     quality,
     spoken,
   };
-  await chrome.scripting.executeScript({ ...NOW, target, files: ['content.js', 'ai.js'] });
-  const [got] = await chrome.scripting.executeScript({
-    ...NOW,
-    target,
-    func: (s: Omit<Setup, 'vid'>) => globalThis.__tsdb?.film(s),
-    args: [setup],
-  });
-  return got?.result === true;
 }
 
 async function picture(path: string): Promise<string> {

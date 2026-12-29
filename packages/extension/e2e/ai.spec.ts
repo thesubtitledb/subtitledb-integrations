@@ -213,6 +213,67 @@ test('the bar comes on a film that is not playing yet', async ({ context }) => {
   expect(await page.evaluate(() => document.querySelector('video')?.paused)).toBe(true);
 });
 
+test('the bar comes before the player loads anything, and what is pressed waits for that', async ({
+  context,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700&lazy&still`);
+  expect(await page.evaluate(() => document.querySelector('video')?.duration)).toBeNaN();
+  await page.mouse.move(200, 200);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
+  await barButton(page, 'AI transcription');
+  await expect.poll(() => said(page)).toContain('Press play first');
+  await page.mouse.click(500, 200);
+  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/Listening 0:\d\d \/ 11:40/);
+});
+
+test('a subtitle picked before the player loads anything is there when it plays', async ({
+  context,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700&lazy&still`);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(1, { timeout: 20_000 });
+  const popup = await openPopup(context, page.url());
+  await popup.locator('#file').setInputFiles(SRT);
+  await page.bringToFront();
+  await page.mouse.click(500, 200);
+  await expect.poll(() => page.evaluate(() => document.querySelector('video')?.duration)).toBe(700);
+  await page.waitForTimeout(1200);
+  expect(await showing(popup)).toBe('Hello from a file');
+});
+
+test('the bar and what was pressed go to the video a player makes when it is played', async ({
+  context,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700&lazy&anew&still`);
+  await page.mouse.move(200, 200);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
+  await barButton(page, 'AI transcription');
+  await expect.poll(() => said(page)).toContain('Press play first');
+  await page.mouse.click(500, 200);
+  await expect.poll(() => said(page), { timeout: 60_000 }).toMatch(/Listening 0:\d\d \/ 11:40/);
+});
+
+test('the bar goes from a video that turns out to be short, and stays closed once closed', async ({
+  context,
+}) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=100&lazy&still`);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(1, { timeout: 20_000 });
+  await page.mouse.click(500, 200);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+
+  await page.goto(`${ORIGIN}/player.html?long=700&lazy&still`);
+  await page.mouse.move(200, 200);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('AI transcription');
+  await barButton(page, 'Close for this video');
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  await page.mouse.click(500, 200);
+  await page.waitForTimeout(2500);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+});
+
 test('the bar comes on a film inside a component', async ({ context }) => {
   const page = await context.newPage();
   await page.goto(`${ORIGIN}/player.html?long=700&inside`);

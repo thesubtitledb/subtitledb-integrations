@@ -38,7 +38,8 @@ export function progressOf(s: AiStatus): Progress | null {
       coming.loaded / coming.total,
     );
   // Between two steps too, or it would be gone from under the pointer for a moment.
-  else if (s.phase === 'loading' || s.phase === 'listening') row(t('step.model'), t('ai.engine'));
+  else if ((s.phase === 'loading' && !s.waits) || s.phase === 'listening')
+    row(t('step.model'), t('ai.engine'));
 
   let strip: Progress['strip'] = [];
   if (s.phase === 'hearing') {

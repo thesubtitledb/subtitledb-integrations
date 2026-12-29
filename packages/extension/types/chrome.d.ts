@@ -8,7 +8,7 @@ declare namespace chrome {
     const id: string;
     function getURL(path: string): string;
     function sendMessage(message: unknown): Promise<unknown>;
-    const onInstalled: { addListener(cb: () => void): void };
+    const onInstalled: { addListener(cb: (d: { reason: string }) => void): void };
     const onStartup: { addListener(cb: () => void): void };
     const onMessage: {
       addListener(
@@ -24,6 +24,7 @@ declare namespace chrome {
       id?: number;
       url?: string;
       title?: string;
+      discarded?: boolean;
     }
     function query(q: { active?: boolean; currentWindow?: boolean; url?: string }): Promise<Tab[]>;
     function get(id: number): Promise<Tab>;
@@ -44,6 +45,7 @@ declare namespace chrome {
       func?: (...args: A) => T;
       args?: A;
       injectImmediately?: boolean;
+      world?: 'ISOLATED' | 'MAIN';
     }): Promise<InjectionResult<Awaited<T>>[]>;
   }
   namespace permissions {

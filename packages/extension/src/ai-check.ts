@@ -8,6 +8,6 @@ export function unreadable(video: HTMLVideoElement): string | null {
   // Protected, or live from a camera.
   if (video.mediaKeys || video.srcObject) return 'ai.err.sound';
   const src = video.currentSrc || video.src;
-  if (!src) return 'ai.why.notStarted';
-  return /^(https?|blob):/i.test(src) ? null : 'ai.err.sound';
+  // None yet: it is waited for.
+  return !src || /^(https?|blob):/i.test(src) ? null : 'ai.err.sound';
 }

@@ -73,6 +73,7 @@ beforeEach(() => {
   const none = { getItem: () => null, setItem() {} };
   const page = Object.assign(new EventTarget(), {
     title: 'Film',
+    querySelector: () => null,
     querySelectorAll: () => [video],
     createTreeWalker: () => ({ nextNode: () => null }),
   });
@@ -88,7 +89,7 @@ beforeEach(() => {
     window: { top: 1 },
     document: page,
     chrome: {
-      runtime: { getURL: (p: string) => `chrome-extension://abc/${p}` },
+      runtime: { id: 'abc', getURL: (p: string) => `chrome-extension://abc/${p}` },
       storage: {
         sync: { get: async () => ({}), set: async () => {} },
         onChanged: { addListener() {} },
@@ -119,7 +120,8 @@ it('tells how a run ended, and keeps its lines', async () => {
     quality: 'fast',
     spoken: 'en',
   } as const;
-  page.film(say as never);
+  page.prepare(say as never);
+  expect(page.look(video as never)).toBe(true);
   const vid = page.scan().videos[0]?.vid ?? 0;
   const begin = async () => {
     const before = h.runs.length;

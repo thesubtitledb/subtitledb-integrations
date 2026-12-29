@@ -6,9 +6,10 @@
 <script>
   // A player that feeds the video itself. ?long= is how long it says the film is, ?list=
   // makes it read the playlist too, ?still= does not play it, and
-  // ?inside= puts the video in a component.
+  // ?inside= puts the video in a component. ?lazy= loads nothing before it is clicked, under
+  // a cover as many players have, and ?anew= makes a new video of it then.
   const q = new URLSearchParams(location.search);
-  const v = document.querySelector('video');
+  let v = document.querySelector('video');
   const list = '/media/hls-opus/audio.m3u8';
   const parts = ['init.mp4', ...Array.from({ length: 16 }, (_, i) => `seg${String(i).padStart(3, '0')}.m4s`)];
   const file = Promise.all(
@@ -17,7 +18,8 @@
   async function next(long) {
     const bytes = await file;
     const ms = new MediaSource();
-    ms.onsourceopen = () => {
+    ms.onsourceopen = async () => {
+      if (q.has('lazy')) await pressed;
       const sb = ms.addSourceBuffer('audio/mp4; codecs="opus"');
       sb.onupdateend = () => {
         sb.onupdateend = null;
@@ -34,6 +36,19 @@
     host.attachShadow({ mode: 'open' }).append(v);
   }
   if (q.has('list')) fetch(list).then((r) => r.text());
+  const pressed = new Promise((r) => document.addEventListener('click', r, { once: true }));
+  if (q.has('lazy')) {
+    const cover = document.body.appendChild(document.createElement('div'));
+    cover.style.cssText = 'position:absolute;inset:0;z-index:9;background:#246a;width:640px;height:360px';
+    pressed.then(() => cover.remove());
+  }
+  if (q.has('anew'))
+    pressed.then(() => {
+      const other = v.cloneNode();
+      v.replaceWith(other);
+      v = other;
+      next(Number(q.get('long')));
+    });
   next(Number(q.get('long')));
 </script>
 </body>

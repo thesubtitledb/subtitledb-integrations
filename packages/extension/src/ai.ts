@@ -188,7 +188,7 @@ function create(): AiApi {
     const left = () => keepModel(model);
     addEventListener('pagehide', left);
     const mineNow = {
-      waits: () => (sound?.waits() ? stuck(video) : null),
+      waits: () => (sound?.waits() || !video.duration ? stuck(video) : null),
       stop() {
         removeEventListener('pagehide', left);
         ac.abort();
@@ -207,8 +207,10 @@ function create(): AiApi {
       },
       () => {},
     );
-    const limit = Math.min(OPENING, video.duration || OPENING);
+    let limit = OPENING;
     try {
+      await hasLength(video, ac.signal);
+      limit = Math.min(limit, video.duration);
       sound = await open(video, bridge(await sourceOf(video, bridge(), ac.signal)));
       ac.signal.throwIfAborted();
       const named = await findBySound(sound, asr, {
@@ -341,7 +343,7 @@ function create(): AiApi {
   /** SubBot, as the site and the CDN loader run it. */
   const write = async (req: AiStart, video: HTMLVideoElement, before: Cue[] = []) => {
     const mine = ++run;
-    const pressed = performance.now();
+    let pressed = performance.now();
     let firstMs: number | undefined;
     /** When it began to write, and how much of the film it had then. */
     let began: { at: number; covered: number } | null = null;
@@ -374,6 +376,14 @@ function create(): AiApi {
     live({ phase: 'loading', step: 'engine', loaded: 0, total, quality: req.quality });
 
     const ac = new AbortController();
+    if (!video.duration) {
+      job = { stop: () => ac.abort(), waits: () => (video.duration ? null : stuck(video)) };
+      await hasLength(video, ac.signal).catch(() => {});
+      if (mine !== run) return;
+      const why = unreadable(video);
+      if (why) return fail(new Error('no sound'));
+      pressed = performance.now();
+    }
     // An ad in the film's own element, or the film anew in another quality.
     const length = video.duration;
     const src = sourceNow(video);
@@ -524,7 +534,7 @@ function create(): AiApi {
         const said = lines.map((c) => ({ start: c.start / 1000, text: c.text }));
         return { ...status, words: wordCount(said), said: lastSaid(said) };
       }
-      if (status.phase === 'hearing' || status.phase === 'syncing')
+      if (/^(loading|hearing|syncing)$/.test(status.phase))
         return { ...status, waits: job?.waits?.() ?? null };
       return { ...status };
     },
@@ -559,6 +569,21 @@ function asLoad(cues: Cue[], i: Identified, vid: number): LoadRequest {
 
 /** Why nothing more is loaded. */
 const stuck = (video: HTMLVideoElement): Waits => (video.paused ? 'play' : 'load');
+
+/** A player may load nothing before it is played: there is nothing to hear until then. */
+const hasLength = (video: HTMLVideoElement, signal: AbortSignal) =>
+  new Promise<void>((done, fail) => {
+    const look = () => {
+      if (!signal.aborted && !video.duration) return;
+      video.removeEventListener('durationchange', look);
+      signal.removeEventListener('abort', look);
+      if (signal.aborted) fail(signal.reason);
+      else done();
+    };
+    video.addEventListener('durationchange', look);
+    signal.addEventListener('abort', look);
+    look();
+  });
 
 /** The most of a film that is listened to for auto sync as it plays, in stretches. */
 const MOST = 24;

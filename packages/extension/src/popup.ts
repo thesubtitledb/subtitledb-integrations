@@ -68,6 +68,7 @@ import {
   type Style,
   secondColor,
   TEXT_COLORS,
+  within,
 } from './shared.js';
 import { clock, lineFor, mb, type Step, stepsFor } from './steps.js';
 import { posterUrl, type Season, type Suggestion, seasons, suggest } from './titles.js';
@@ -193,11 +194,16 @@ async function run<A extends unknown[], T>(
   });
 }
 
+/** Seconds that all frames of a page have to answer. */
+const FRAMES_S = 3;
+
 async function scan(): Promise<void> {
-  const got = await run('all', () => {
-    const tsdb = globalThis.__tsdb;
-    return tsdb ? { scan: tsdb.scan(), ai: globalThis.__tsdbAi?.status() ?? null } : null;
-  }, []);
+  const look = (frames: number[] | 'all') =>
+    run(frames, () => {
+      const tsdb = globalThis.__tsdb;
+      return tsdb ? { scan: tsdb.scan(), ai: globalThis.__tsdbAi?.status() ?? null } : null;
+    }, []);
+  const got = await within(look('all'), FRAMES_S).catch(() => look([0]));
   frames = got
     .filter((g) => g.result)
     .map((g) => ({
@@ -241,11 +247,10 @@ async function main(): Promise<void> {
     });
   }
   try {
-    await chrome.scripting.executeScript({
-      ...NOW,
-      target: { tabId, allFrames: true },
-      files: ['content.js'],
-    });
+    const put = (target: { tabId: number; allFrames?: boolean }) =>
+      chrome.scripting.executeScript({ ...NOW, target, files: ['content.js'] });
+    // One frame that hangs would keep the others waiting: then it is the page itself alone.
+    await within(put({ tabId, allFrames: true }), FRAMES_S).catch(() => put({ tabId }));
     await scan();
   } catch {
     return notice(t('notice.notHere.title'));

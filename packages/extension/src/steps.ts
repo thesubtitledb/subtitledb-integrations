@@ -37,6 +37,8 @@ export function stepsFor(s: AiStatus): Step[] {
 
   switch (s.phase) {
     case 'loading':
+      if (s.waits && s.step !== 'model')
+        return [listen('now', { more: waiting(s.waits) }), ...last];
       if (s.step === 'audio')
         // Naming a film says so once the model is in; SubBot opens the sound beside it.
         return [model(s.find ? 'done' : 'now'), listen('now', { value: t('ai.engine') }), ...last];
@@ -120,7 +122,8 @@ export function labelFor(s: AiStatus, a: Around): { text: string; busy: boolean 
     case 'hearing':
       if (coming?.total && coming.loaded < coming.total)
         return is(t('ai.model', mb(coming.loaded), mb(coming.total)), true);
-      if (s.phase === 'hearing' && s.waits) return is(waiting(s.waits), true);
+      if ((s.phase === 'hearing' || s.phase === 'loading') && s.waits)
+        return is(waiting(s.waits), true);
       if (s.find) return is(t('find.sound'), true);
       return first ? is(first) : is(t('ai.title'), !a.lines);
     case 'paused':
