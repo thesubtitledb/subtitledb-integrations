@@ -195,14 +195,14 @@ publish() {
     # The loader is the one most people use, so it is the one /releases/latest names.
     latest=false
     [ "${tag%-v*}" = loader ] && latest=true
-    if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-      # A draft left by a run that stopped part way: bring its files up to date.
-      gh release upload "$tag" "$out/$tag"/* --repo "$repo" --clobber
-    else
-      notes > "$out/notes.md"
-      gh release create "$tag" "$out/$tag"/* --repo "$repo" --draft --target "${GITHUB_SHA:?}" \
-        --title "$(title "$tag")" --notes-file "$out/notes.md"
-    fi
+    # A draft that is there already, from a run that stopped part way or from somebody else,
+    # may hold other files or name another commit. It is made anew.
+    while [ "$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; do
+      gh release delete "$tag" --repo "$repo" --yes
+    done
+    notes > "$out/notes.md"
+    gh release create "$tag" "$out/$tag"/* --repo "$repo" --draft --target "${GITHUB_SHA:?}" \
+      --title "$(title "$tag")" --notes-file "$out/notes.md"
     gh release edit "$tag" --repo "$repo" --draft=false --latest="$latest"
     echo "published $tag"
   done

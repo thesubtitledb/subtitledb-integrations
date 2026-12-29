@@ -28,6 +28,9 @@ function gh(tags, of) {
 case "$1 $2" in
   'release list') printf '%s\\n' ${tags.join(' ')} ;;
   'release download') while [ "$1" != --output ]; do shift; done; cp manifest "$2" ;;
+  'release view') [ -f draft ] && echo true ;;
+  'release delete') rm draft; echo delete >> did ;;
+  'release create' | 'release upload' | 'release edit') echo "$2" >> did ;;
   'attestation verify') echo "$*" > asked; exit ${signed ? 0 : 1} ;;
 esac
 `,
@@ -94,4 +97,14 @@ it('publishes the files the build job made, and no others', () => {
   writeFileSync(join(top, 'release/a-v1/file'), 'other');
   expect(release(['check'], { DIGEST }).status).toBe(1);
   expect(release(['check'], { DIGEST: '' }).status).not.toBe(0);
+});
+
+it('makes a draft that is there already anew', () => {
+  gh([], '');
+  const env = { TAGS: 'a-v1', GITHUB_SHA: 'abc' };
+  const did = () => readFileSync(join(top, 'did'), 'utf8').trim().split('\n');
+  writeFileSync(join(top, 'draft'), '');
+  const r = release(['publish'], env);
+  expect(r.status, r.stderr).toBe(0);
+  expect(did()).toEqual(['delete', 'create', 'edit']);
 });
