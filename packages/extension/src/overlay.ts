@@ -21,7 +21,7 @@ import { cueLines, cuesAt, formatOffset, repeatFrom, stacked } from './cues.js';
 import { withoutHearingImpaired } from './hi.js';
 import { isRtl, t } from './i18n.js';
 import { HOST } from './keys.js';
-import { PROGRESS_CSS, ProgressView, progressOf } from './progress.js';
+import { marks, type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
 import { SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
 import {
   type AiStatus,
@@ -31,7 +31,7 @@ import {
   type Style,
   secondColor,
 } from './shared.js';
-import { labelFor, lineFor } from './steps.js';
+import { labelFor } from './steps.js';
 
 const CSS = `
 :host{all:initial}
@@ -46,7 +46,8 @@ const CSS = `
 .bar{position:absolute;display:flex;flex-direction:column;align-items:flex-start;gap:4px;color:#fff;
   font:500 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
   opacity:0;pointer-events:none;transition:opacity 1.5s ease;white-space:nowrap;
-  font-variant-numeric:tabular-nums;box-sizing:border-box}
+  font-variant-numeric:tabular-nums;box-sizing:border-box;
+  --dim:rgba(235,235,245,.6);--line:rgba(255,255,255,.14);--mark:rgba(255,255,255,.85);--tint:#0a84ff}
 .bar.on{opacity:1;pointer-events:auto;transition-duration:.15s}
 .bar button{all:unset;box-sizing:border-box;cursor:pointer;color:inherit}
 .bar button:focus-visible{outline:2px solid #0a84ff;outline-offset:1px}
@@ -59,7 +60,7 @@ const CSS = `
 .bar .spin{flex:none;width:14px;height:14px;box-sizing:border-box;border-radius:50%;
   border:2px solid rgba(255,255,255,.3);border-top-color:#64b5ff;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.bar .menu{width:216px;max-width:100%;padding:4px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.bar .menu{width:216px;max-width:100%;padding:4px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.35) transparent}
 .bar .menu button.row{display:flex;align-items:center;gap:9px;width:100%;height:30px;padding:0 8px;border-radius:7px}
 .bar .menu button:hover{background:rgba(255,255,255,.13)}
 .bar .menu button:active{background:rgba(255,255,255,.22)}
@@ -73,15 +74,13 @@ const CSS = `
 .bar .row .spin{width:15px;height:15px}
 .bar .row.busy svg{display:none}
 .bar .now{margin:1px 4px 5px;border-radius:8px;background:rgba(255,255,255,.08);overflow:hidden}
-.bar .now button.row{border-radius:0;border-top:1px solid rgba(255,255,255,.08)}
-.bar .now .bit{height:3px;margin:0 10px 9px;border-radius:2px;overflow:hidden;background:rgba(255,255,255,.14);direction:ltr}
-.bar .now .bit i{display:block;height:100%;border-radius:2px;background:#0a84ff;transition:width .4s linear}
-.bar .say{padding:8px 10px 7px}
-.bar .say b,.bar .say small{display:block;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:1.4;font-weight:500}
-.bar .say small{color:rgba(235,235,245,.6);font-weight:400}
+.bar .now .two{display:flex;border-top:1px solid rgba(255,255,255,.08)}
+.bar .now button.row{border-radius:0;flex:1;width:auto;min-width:0;justify-content:center;gap:6px}
+.bar .now .run{padding:8px 10px 9px}
+.bar .prog:not([hidden]){padding:8px 10px 10px}
 .bar hr{all:unset;display:block;height:1px;margin:4px 8px;background:rgba(255,255,255,.12)}
 @media (prefers-reduced-motion:reduce){.bar{transition:none}}
-${PROGRESS_CSS}
+${RUN_CSS}
 ${SEARCH_CSS}`;
 
 /** The label fades this long after the pointer last moved over the video, also while something runs. */
@@ -320,12 +319,9 @@ export class Overlay {
   private readonly run = part();
   private readonly subs = part();
   private readonly ask = part();
-  private readonly far = part();
-  private readonly bit = document.createElement('div');
+  private readonly runView = new RunView();
   /** Turns in the button that was pressed, as the one in the label does. */
   private readonly turning = document.createElement('span');
-  private readonly say = document.createElement('b');
-  private readonly saySmall = document.createElement('small');
   private readonly identifyBtn: HTMLButtonElement;
   private readonly writeBtn: HTMLButtonElement;
   private readonly closeAllBtn: HTMLButtonElement;
@@ -446,10 +442,6 @@ export class Overlay {
     menu.setAttribute('role', 'toolbar');
     menu.setAttribute('aria-label', t('bar.label'));
 
-    const said = document.createElement('div');
-    said.className = 'say';
-    this.saySmall.dir = 'auto';
-    said.append(this.say, this.saySmall);
     this.moreBtn = row(
       t('bar.details'),
       'more',
@@ -461,14 +453,14 @@ export class Overlay {
     );
     // Under the button that was pressed, whichever that is.
     this.run.className = 'now';
-    this.bit.className = 'bit';
-    this.bit.append(document.createElement('i'));
     this.turning.className = 'spin';
-    this.run.append(
-      said,
-      this.bit,
+    const two = document.createElement('div');
+    two.className = 'two';
+    two.append(
       row(t('ai.stop'), 'stop', () => a.stop()),
+      this.moreBtn,
     );
+    this.run.append(this.runView.el, two, this.progress.el);
 
     this.readout = document.createElement('output');
     this.readout.dir = 'ltr';
@@ -510,15 +502,12 @@ export class Overlay {
     );
     this.closeAllBtn = row(t('bar.closeAll'), 'remove', () => a.closeAll());
     this.closeAllBtn.classList.add('long');
-    // Last, for it grows as it goes: what is pressed must not move from under the pointer.
-    this.far.append(line(), this.moreBtn, this.progress.el);
     menu.append(
       this.subs,
       this.ask,
       line(),
       this.closeAllBtn,
       row(t('bar.close'), 'close', () => a.close()),
-      this.far,
     );
     menu.hidden = true;
     this.opened = a.open;
@@ -731,23 +720,20 @@ export class Overlay {
     toggle(this.hide2Btn, this.hidden2, t(this.hidden2 ? 'dual.show' : 'dual.hide'));
 
     const s = this.status;
-    const line = lineFor(s);
-    const runs = Boolean(line.text);
+    const runs = Boolean(this.runView.show(s));
     const some = this.cues.length > 0;
-    this.showRun(runs ? this.pressed(s) : null, line.part);
+    const pressed = runs ? this.pressed(s) : null;
+    this.showRun(pressed);
     this.subs.hidden = !some || (runs && s.phase !== 'syncing');
     for (const e of this.extra) e.hidden = !this.cues2.length;
     for (const b of [this.syncBtn, this.identifyBtn, this.writeBtn]) {
       b.hidden = !this.can;
-      b.disabled = runs;
+      b.disabled = b === pressed;
     }
-    write(this.say, line.text);
-    // Its place is kept, for the same reason.
-    this.saySmall.textContent = line.more || '\u00a0';
     // What runs is about to write some.
     this.closeAllBtn.hidden = !some && !runs;
     const far = progressOf(s);
-    this.far.hidden = !far;
+    this.moreBtn.hidden = !far;
     this.progress.el.hidden = !far || !this.more;
     if (this.moreBtn.getAttribute('aria-expanded') !== String(this.more)) {
       this.moreBtn.setAttribute('aria-expanded', String(this.more));
@@ -773,8 +759,11 @@ export class Overlay {
     return s.find ? this.identifyBtn : this.writeBtn;
   }
 
-  /** What happens is told under its button, which turns and cannot be pressed meanwhile. */
-  private showRun(at: HTMLButtonElement | null, part: number | undefined): void {
+  /**
+   * What happens is told under its button, which turns and cannot be pressed meanwhile. The
+   * others can: the one ends the other.
+   */
+  private showRun(at: HTMLButtonElement | null): void {
     this.run.hidden = !at;
     if (at && this.run.previousSibling !== at) at.after(this.run);
     if (this.turning.parentNode !== at) {
@@ -783,14 +772,21 @@ export class Overlay {
       at?.prepend(this.turning);
       at?.classList.add('busy');
     }
-    // Its place is kept: Stop must not move from under the pointer.
-    (this.bit.firstChild as HTMLElement).style.width = `${((part ?? 0) * 100).toFixed(1)}%`;
   }
 
   private drawProgress(): void {
     const far = progressOf(this.status);
+    if (far) this.progress.show(far, this.near());
+  }
+
+  /** The popup shows the same of the video as the menu does. */
+  near(): Near {
     const { currentTime, duration } = this.video;
-    if (far) this.progress.show(far, this.cues, currentTime, duration);
+    return {
+      label: this.label.textContent ?? '',
+      lines: marks(this.cues, duration),
+      at: duration > 0 ? Math.min(1, currentTime / duration) : 0,
+    };
   }
 
   /** Whether the bar has anything to offer on this video. */

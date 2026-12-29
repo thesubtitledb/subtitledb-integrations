@@ -236,6 +236,8 @@ export async function barButton(page: Page, name: string | RegExp, role = 'butto
     return n.role?.value === role && (typeof name === 'string' ? is === name : name.test(is));
   });
   expect(node, `a ${role} named ${name}`).toBeTruthy();
+  // On a small video the menu is scrolled.
+  await cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: node?.backendDOMNodeId });
   const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: node?.backendDOMNodeId });
   const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = model.content;
   const at = [(x1 + x3) / 2, (y1 + y3) / 2] as const;

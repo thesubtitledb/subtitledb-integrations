@@ -431,7 +431,7 @@ test('a typed search with no match says so', async ({ open }) => {
   await expect(popup.locator('#rstate')).toHaveText('No match', { timeout: 20_000 });
   // No src yet on these videos: it can be asked for, and says what it waits for.
   await popup.locator('#aiStart').click();
-  await expect(popup.locator('#aiSteps')).toContainText('Press play first');
+  await expect(popup.locator('#ai')).toContainText('Press play first');
 });
 
 test('the worker frame refuses to start a worker without the extension’s token', async ({

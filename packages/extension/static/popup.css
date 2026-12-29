@@ -841,6 +841,20 @@ input[type="range"]::-moz-range-thumb {
 .tools svg {
   flex: none;
 }
+.tools .busy svg {
+  display: none;
+}
+.tools .busy::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--fill-2);
+  border-top-color: var(--tint);
+  animation: spin 0.8s linear infinite;
+}
 /* What the search came to is no news while the film is being named another way. */
 .ai:not([hidden]) ~ .results > .rstate {
   display: none;
@@ -1041,6 +1055,15 @@ input[type="range"]::-moz-range-thumb {
 /* ---- AI subtitles */
 .ai {
   padding: 10px 12px;
+  --dim: var(--ink-2);
+  --line: var(--fill-2);
+  --mark: var(--ink);
+}
+.ai-h {
+  margin-top: 8px;
+}
+.ai .prog:not([hidden]) {
+  margin-top: 8px;
 }
 .ai-h {
   display: flex;
@@ -1048,92 +1071,9 @@ input[type="range"]::-moz-range-thumb {
   justify-content: space-between;
   gap: 8px;
 }
-.ai-h h2 {
-  font-size: 14px;
-}
-.steps {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  font-size: 13px;
-}
-.steps li {
-  display: grid;
-  grid-template-columns: 16px 1fr auto;
-  align-items: center;
-  column-gap: 8px;
-  padding: 4px 0;
-}
-.steps li > :nth-child(n + 4) {
-  grid-column: 2 / -1;
-}
-.steps b {
-  font-weight: 500;
-}
-.steps .val,
-.steps small {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
-}
-.steps .said {
-  max-height: 96px;
-  margin: 6px 0 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  font-size: 12px;
-  line-height: 1.4;
-}
-.said p {
-  display: flex;
-  gap: 8px;
-  margin: 0;
-  color: var(--ink-2);
-}
-.said p:last-child {
-  color: var(--ink);
-}
-.said time {
-  flex: none;
-  min-width: 30px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-}
-.steps li[data-state="wait"] b {
-  color: var(--ink-2);
-}
-.steps .mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 2px solid var(--fill-2);
-}
-.steps li[data-state="now"] .mark {
-  border-top-color: var(--tint);
-  animation: spin 0.8s linear infinite;
-}
-.steps li[data-state="done"] .mark {
-  width: 6px;
-  height: 11px;
-  margin: -3px 0 0 4px;
-  border-radius: 0;
-  border: solid var(--green);
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-.meter {
-  height: 4px;
-  margin-top: 6px;
-  border-radius: 2px;
-  background: var(--fill-2);
-  overflow: hidden;
-}
-.meter i {
-  display: block;
-  height: 100%;
-  width: 0;
-  background: var(--tint);
-  transition: width 0.3s;
+.ai-t {
+  margin: 0 0 4px;
+  font-weight: 600;
 }
 .ai-s {
   margin: 6px 0 0;

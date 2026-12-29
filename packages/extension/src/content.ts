@@ -16,6 +16,7 @@ import { type Found, pageHint } from './hint.js';
 import { languageLabel, t, useMessages } from './i18n.js';
 import { HOST, watchKeys } from './keys.js';
 import { Overlay } from './overlay.js';
+import type { Near } from './progress.js';
 import { nameOnly, type SearchActions } from './searchbox.js';
 import {
   ask,
@@ -73,6 +74,8 @@ export interface ContentApi {
   clear(): void;
   /** Put a second subtitle with the one on screen, timed to it. */
   loadSecond(req: SecondRequest): Promise<Loaded | null>;
+  /** What the menu on the video shows beside the run itself. */
+  near(): Near | null;
   /** How sure it is where these cues belong beside the subtitle on screen, 0 to 1. */
   timing(cues: Cue[]): Promise<number>;
   offsetSecond(ms: number): Loaded | null;
@@ -678,6 +681,7 @@ function create(): ContentApi {
       return kept ? loadSecond(kept) : state();
     },
 
+    near: () => overlay?.near() ?? null,
     offset,
     hide,
     clear,

@@ -505,7 +505,9 @@ function create(): AiApi {
       return status;
     },
     find(req) {
-      stop();
+      // What was written stays until the film's own subtitle is there.
+      if (lines.length && writes === req.vid) void finish();
+      else stop();
       const video = globalThis.__tsdb?.element(req.vid);
       if (video) void find(req, video);
       else set({ phase: 'error', message: 'res.gone', find: true });

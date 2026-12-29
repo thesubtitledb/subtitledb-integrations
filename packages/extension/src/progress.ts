@@ -5,8 +5,8 @@
  */
 import type { Cue } from '@subtitledb/core';
 import { languageLabel, num, t } from './i18n.js';
-import type { AiStatus } from './shared.js';
-import { clock, mb } from './steps.js';
+import type { AiStatus, Said } from './shared.js';
+import { clock, lineFor, mb } from './steps.js';
 
 export interface Row {
   label: string;
@@ -19,7 +19,11 @@ export interface Progress {
   rows: Row[];
   /** What each model has written, in parts of the whole: from, to. */
   strip: Array<Array<[number, number]>>;
+  /** The last lines that were heard. */
+  said: Said[];
 }
+
+const LINES = 4;
 
 const percent = (part: number) => `${num(Math.floor(part * 100))}%`;
 const share = (part: number) => Math.max(0, Math.min(1, part));
@@ -43,8 +47,7 @@ export function progressOf(s: AiStatus): Progress | null {
 
   let strip: Progress['strip'] = [];
   if (s.phase === 'hearing') {
-    if (s.limit > 0)
-      row(t('ai.listening'), `${clock(s.heard)} / ${clock(s.limit)}`, s.heard / s.limit);
+    // How far it has listened is said above these already.
     if (s.asked) row(t('step.search'), `${num(s.asked)} / ${num(s.tries)}`);
   }
   if (s.phase === 'live') {
@@ -65,21 +68,67 @@ export function progressOf(s: AiStatus): Progress | null {
   }
   if ((s.phase === 'live' || s.phase === 'hearing') && s.language)
     row(t('settings.language'), languageLabel(s.language));
-  return rows.length ? { rows, strip } : null;
+  const said = s.phase === 'live' || s.phase === 'hearing' ? s.said.slice(-LINES) : [];
+  return rows.length ? { rows, strip, said } : null;
 }
 
-export const PROGRESS_CSS = `
-.bar .prog{padding:4px 8px 8px;display:flex;flex-direction:column;gap:7px}
-.bar .prog .film{position:relative;height:18px;border-radius:4px;overflow:hidden;background:rgba(255,255,255,.12);direction:ltr}
-.bar .prog .film i{position:absolute;top:0;bottom:0;min-width:1px;background:rgba(10,132,255,.55)}
-.bar .prog .film i.large{background:#0a84ff}
-.bar .prog .film i.said{top:11px;min-width:1px;background:rgba(255,255,255,.8)}
-.bar .prog .film i.at{width:2px;margin-left:-1px;background:#fff}
-.bar .prog .is{display:grid;grid-template-columns:1fr auto;gap:4px 8px;line-height:1.3}
-.bar .prog .is span{color:rgba(235,235,245,.6);overflow:hidden;text-overflow:ellipsis}
-.bar .prog .is b{font-weight:500}
-.bar .prog .is div{grid-column:1/-1;height:3px;border-radius:2px;overflow:hidden;background:rgba(255,255,255,.14)}
-.bar .prog .is div i{display:block;height:100%;background:#0a84ff}`;
+/** Its colours are the page's: --dim, --line, --mark and --tint. */
+export const RUN_CSS = `
+.run b,.run small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:1.4;font-weight:500}
+.run small{color:var(--dim);font-weight:400;min-height:1.4em}
+.run .bit{height:3px;margin-top:6px;border-radius:2px;overflow:hidden;background:var(--line);direction:ltr}
+.run .bit i{display:block;height:100%;border-radius:2px;background:var(--tint);transition:width .4s linear}
+.prog{display:flex;flex-direction:column;gap:7px;font-size:12px}
+.prog .film{position:relative;height:18px;border-radius:4px;overflow:hidden;background:var(--line);direction:ltr}
+.prog .film i{position:absolute;top:0;bottom:0;min-width:1px;background:var(--tint);opacity:.55}
+.prog .film i.large{opacity:1}
+.prog .film i.said{top:11px;background:var(--mark);opacity:1}
+.prog .film i.at{width:2px;margin-left:-1px;background:var(--mark);opacity:1}
+.prog .is{display:grid;grid-template-columns:1fr auto;gap:4px 8px;line-height:1.3}
+.prog .is span{color:var(--dim);overflow:hidden;text-overflow:ellipsis}
+.prog .is b{font-weight:500}
+.prog .is div{grid-column:1/-1;height:3px;border-radius:2px;overflow:hidden;background:var(--line)}
+.prog .is div i{display:block;height:100%;background:var(--tint)}
+.prog .said p{display:flex;gap:8px;margin:0;line-height:1.4;color:var(--dim);white-space:normal}
+.prog .said p:last-child{color:inherit}
+.prog .said time{flex:none;min-width:30px;font-variant-numeric:tabular-nums}`;
+
+/**
+ * What runs, in one line, with the last words that were heard and how far it is. The popup and
+ * the menu on the video both show this one.
+ */
+export class RunView {
+  readonly el = document.createElement('div');
+  private readonly text = document.createElement('b');
+  private readonly more = document.createElement('small');
+  private readonly bar = document.createElement('i');
+
+  constructor() {
+    this.el.className = 'run';
+    this.more.dir = 'auto';
+    const bit = document.createElement('div');
+    bit.className = 'bit';
+    bit.append(this.bar);
+    this.el.append(this.text, this.more, bit);
+  }
+
+  /** What it says, or '' where nothing runs. Its size stays, for what is under it. */
+  show(s: AiStatus): string {
+    const { text, more, part = 0 } = lineFor(s);
+    if (this.text.textContent !== text) this.text.textContent = text;
+    if (this.more.textContent !== more) this.more.textContent = more;
+    this.bar.style.width = `${(part * 100).toFixed(1)}%`;
+    return text;
+  }
+}
+
+/** Of the video, for the strip, in parts of its length: where somebody speaks, and the viewer. */
+export interface Near {
+  /** What the label says. */
+  label: string;
+  lines: Array<[number, number]>;
+  at: number;
+}
 
 /** The film's lines are drawn as at most so many marks. */
 const MARKS = 200;
@@ -93,10 +142,8 @@ export class ProgressView {
     this.el.className = 'prog';
   }
 
-  show(p: Progress, cues: readonly Cue[], at: number, duration: number): void {
-    const lines = p.strip.length ? marks(cues, duration) : [];
-    const now = duration > 0 ? share(at / duration) : 0;
-    const key = JSON.stringify([p, lines.length, now.toFixed(3)]);
+  show(p: Progress, { lines, at }: Pick<Near, 'lines' | 'at'>): void {
+    const key = JSON.stringify([p, lines.length, at.toFixed(3)]);
     if (key === this.drawn) return;
     this.drawn = key;
     const kids: HTMLElement[] = [];
@@ -114,7 +161,7 @@ export class ProgressView {
         for (const [a, b] of l) mark(n ? 'large' : 'small', a, b);
       });
       for (const [a, b] of lines) mark('said', a, b);
-      mark('at', now);
+      mark('at', at);
       kids.push(film);
     }
     for (const { label, value, part } of p.rows) {
@@ -133,6 +180,21 @@ export class ProgressView {
         is.append(bar);
       }
       kids.push(is);
+    }
+    if (p.said.length) {
+      const said = document.createElement('div');
+      said.className = 'said';
+      for (const { at, text } of p.said) {
+        const line = document.createElement('p');
+        const time = document.createElement('time');
+        time.textContent = clock(at);
+        const words = document.createElement('span');
+        words.dir = 'auto';
+        words.textContent = text;
+        line.append(time, words);
+        said.append(line);
+      }
+      kids.push(said);
     }
     this.el.replaceChildren(...kids);
   }

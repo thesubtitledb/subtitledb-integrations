@@ -80,11 +80,7 @@ it('tells how far a download is, and how far a film was listened to for its name
     ...said,
     model: null,
   };
-  expect(labels(hearing)).toEqual([
-    'Listening 1:00 / 10:00',
-    'Searching SubtitleDB 2 / 8',
-    'Language English',
-  ]);
+  expect(labels(hearing)).toEqual(['Searching SubtitleDB 2 / 8', 'Language English']);
 });
 
 it('marks where somebody speaks, and lines close together as one', () => {

@@ -38,6 +38,7 @@ import {
 } from './i18n.js';
 import { shorterTitles } from './names.js';
 import { edgeShadow, FAMILY } from './overlay.js';
+import { type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
 import {
   type AiStart,
   type AiStatus,
@@ -61,7 +62,6 @@ import {
   readDual,
   readSettings,
   readStyle,
-  type Said,
   type SecondRequest,
   type Settings,
   type Setup,
@@ -70,7 +70,7 @@ import {
   TEXT_COLORS,
   within,
 } from './shared.js';
-import { clock, lineFor, mb, type Step, stepsFor } from './steps.js';
+import { clock, lineFor, mb } from './steps.js';
 import { posterUrl, type Season, type Suggestion, seasons, suggest } from './titles.js';
 
 const SITE = 'https://thesubtitledb.org';
@@ -1098,55 +1098,10 @@ async function onTarget<T>(fn: (arg: T) => Loaded | null | undefined, arg: T): P
 
 let currentAi: AiStatus = { phase: 'idle' };
 
-/** What was heard so far. It follows the newest line, but for who has scrolled back. */
-function renderSaid(box: HTMLElement, said: Said[]): void {
-  box.hidden = !said.length;
-  const key = JSON.stringify(said);
-  if (box.dataset.key === key) return;
-  box.dataset.key = key;
-  const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
-  box.replaceChildren(
-    ...said.map((s) =>
-      el('p', {}, el('time', {}, clock(s.at)), el('span', { dir: 'auto' }, s.text)),
-    ),
-  );
-  if (follow) box.scrollTop = box.scrollHeight;
-}
-
-/** Changed in place, so the spinner keeps turning. */
-function renderSteps(list: HTMLElement, steps: Step[]): void {
-  while (list.childElementCount > steps.length) list.lastElementChild?.remove();
-  while (list.childElementCount < steps.length) {
-    list.append(
-      el(
-        'li',
-        {},
-        el('i', { cls: 'mark' }),
-        el('b'),
-        el('span', { cls: 'val' }),
-        el('small'),
-        el('div', { cls: 'said', tabIndex: 0 }),
-        el('div', { cls: 'meter' }, el('i')),
-      ),
-    );
-  }
-  steps.forEach((s, i) => {
-    const li = list.children[i] as HTMLElement;
-    li.dataset.state = s.state;
-    const put = (sel: string, text = '') => {
-      const e = li.querySelector(sel) as HTMLElement;
-      e.hidden = !text;
-      if (e.textContent !== text) e.textContent = text;
-    };
-    put('b', s.label);
-    put('.val', s.value);
-    put('small', s.more);
-    renderSaid(li.querySelector('.said') as HTMLElement, s.said ?? []);
-    const meter = li.querySelector('.meter') as HTMLElement;
-    meter.hidden = s.part === undefined;
-    (meter.firstElementChild as HTMLElement).style.width = `${Math.round((s.part ?? 0) * 100)}%`;
-  });
-}
+/** The same as in the menu on the video, from the same code. */
+const runView = new RunView();
+const progress = new ProgressView();
+let near: Near | null = null;
 
 /** How a run ended. */
 function aiText(s: AiStatus): string {
@@ -1169,14 +1124,25 @@ function renderAi(s: AiStatus): void {
   renderSync();
   const v = targetVideo();
   const mine: AiStatus = s.phase.startsWith('sync') ? { phase: 'idle' } : s;
-  const steps = stepsFor(mine);
-  const running = steps.length > 0;
+  const line = runView.show(mine);
+  const running = Boolean(line);
+  const label = near?.label ?? '';
   $('ai').hidden = !running;
-  $('aiTitle').textContent = t(s.find ? 'find.sound' : 'ai.title');
-  renderSteps($('aiSteps'), steps);
-  $('tools').hidden = !v || running;
-  for (const id of ['findBtn', 'aiStart'])
-    $<HTMLButtonElement>(id).disabled = Boolean(v?.aiBlocked);
+  $('aiTitle').hidden = !label || label === line;
+  $('aiTitle').textContent = label;
+  $('tools').hidden = !v;
+  for (const [id, on] of [
+    ['findBtn', running && Boolean(mine.find)],
+    ['aiStart', running && !mine.find],
+  ] as const) {
+    $<HTMLButtonElement>(id).disabled = Boolean(v?.aiBlocked) || on;
+    $(id).classList.toggle('busy', on);
+  }
+  const far = progressOf(mine);
+  $('aiMore').hidden = !far;
+  const more = Boolean(far) && $('aiMore').getAttribute('aria-expanded') === 'true';
+  progress.el.hidden = !more;
+  if (far && more) progress.show(far, near ?? { lines: [], at: 0 });
   const text = running ? '' : aiText(mine) || (v?.aiBlocked ? t(v.aiBlocked) : '');
   $('aiText').hidden = !text;
   $('aiText').textContent = text;
@@ -1257,7 +1223,9 @@ async function runAi(find: boolean): Promise<void> {
       : await run([tg.frameId], (r: AiStart) => globalThis.__tsdbAi?.start(r) ?? null, [
           { ...req, quality: settings.quality },
         ]);
-    if (!find) {
+    // What was written stays until the film is known.
+    if (find) await onScreen();
+    else {
       loaded = null;
       renderNow();
     }
@@ -1290,11 +1258,12 @@ function pollAi(named = false): void {
     if (!target) return;
     const [res] = await run(
       [target.frameId],
-      () => globalThis.__tsdbAi?.status() ?? null,
+      () => ({ s: globalThis.__tsdbAi?.status(), near: globalThis.__tsdb?.near() ?? null }),
       [],
     ).catch(() => []);
     if (!aiTimer) return;
-    const s = res?.result ?? { phase: 'idle' as const };
+    const s = res?.result?.s ?? { phase: 'idle' as const };
+    near = res?.result?.near ?? null;
     if (s.phase === 'identified') {
       if (!s.checking) stopAiPoll();
       if (named) return;
@@ -1674,6 +1643,17 @@ function wireStatic(): void {
   );
   $('aiStart').onclick = () => void runAi(false);
   $('aiStop').onclick = () => void stopAi();
+  const look = new CSSStyleSheet();
+  look.replaceSync(RUN_CSS);
+  document.adoptedStyleSheets = [look];
+  $('ai').prepend(runView.el);
+  $('ai').prepend($('aiTitle'));
+  $('ai').append(progress.el);
+  $('aiMore').onclick = () => {
+    const b = $('aiMore');
+    b.setAttribute('aria-expanded', String(b.getAttribute('aria-expanded') !== 'true'));
+    renderAi(currentAi);
+  };
   $('findBtn').onclick = () => void runAi(true);
   $('syncBtn').onclick = () => void runSync();
   spoken.onchange = () => {
