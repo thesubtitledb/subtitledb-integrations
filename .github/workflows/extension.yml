@@ -85,6 +85,10 @@ jobs:
   # The Firefox build: Mozilla's own linter, then the same tests in real Firefox.
   firefox:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: packages/extension
@@ -116,4 +120,4 @@ jobs:
           echo "FIREFOX_BIN=$RUNNER_TEMP/firefox/firefox" >> "$GITHUB_ENV"
 
       - name: End to end
-        run: npm run e2e:firefox
+        run: npm run e2e:firefox -- --shard=${{ matrix.part }}/4

@@ -319,18 +319,19 @@ export async function barButton(
   if (FIREFOX) {
     const is = (n: Drawn) =>
       n.role === role && (typeof name === 'string' ? n.name === name : name.test(n.name));
-    let at = -1;
-    const there = async () => {
+    const find = async () => {
       const all = await drawn(page);
-      at = last ? all.map(is).lastIndexOf(true) : all.findIndex(is);
-      return at;
+      const at = last ? all.map(is).lastIndexOf(true) : all.findIndex(is);
+      return { at, node: all[at] };
     };
     await expect
-      .poll(there, { message: `a ${role} named ${name}`, timeout: 3000 })
+      .poll(async () => (await find()).at, { message: `a ${role} named ${name}`, timeout: 3000 })
       .toBeGreaterThan(-1);
-    await drawn(page, { at });
-    const now = (await drawn(page))[at];
-    if (now) await press(page, middle(now));
+    await drawn(page, { at: (await find()).at });
+    // By its name each time: what is written above it comes and goes.
+    const { node } = await find();
+    if (!node) throw new Error(`${role} ${name} went away`);
+    await press(page, middle(node));
     return;
   }
   const cdp = await page.context().newCDPSession(page);
