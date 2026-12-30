@@ -82,9 +82,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The Firefox build: Mozilla's own linter, then real Firefox through geckodriver.
+  # The Firefox build: Mozilla's own linter, then the same tests in real Firefox.
   firefox:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: packages/extension
@@ -113,8 +117,17 @@ jobs:
             'https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US'
           tar -xJf "$RUNNER_TEMP/ff.tar.xz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/firefox/firefox" --version
-          "$GECKOWEBDRIVER/geckodriver" --version | head -1
           echo "FIREFOX_BIN=$RUNNER_TEMP/firefox/firefox" >> "$GITHUB_ENV"
 
+      # Without a sound card Firefox opens no second video, with or without the extension.
+      - name: A sound card that is not heard
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink
+          pactl list short sinks
+
       - name: End to end
-        run: npm run e2e:firefox
+        run: npm run e2e:firefox -- --shard=${{ matrix.part }}/4

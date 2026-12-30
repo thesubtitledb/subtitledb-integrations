@@ -18,9 +18,10 @@ describe('manifest', () => {
     expect(m.content_security_policy.extension_pages).toBe(
       "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
     );
-    expect(m.web_accessible_resources).toEqual([
-      { resources: ['worker.html'], matches: ['<all_urls>'] },
-    ]);
+    // Firefox has its workers in the background page.
+    expect(m.web_accessible_resources).toEqual(
+      t === 'chrome' ? [{ resources: ['worker.html'], matches: ['<all_urls>'] }] : undefined,
+    );
     expect(m.name).toBe('__MSG_appName__');
     expect(m.description).toBe('__MSG_appDescription__');
     expect(m.default_locale).toBe('en');

@@ -93,6 +93,8 @@ export function manifest(target) {
     // Credentialless, as the posters come without a header of their own.
     m.cross_origin_embedder_policy = { value: 'credentialless' };
   } else {
+    // That frame is for Chrome alone: src/carry.ts.
+    delete m.web_accessible_resources;
     m.browser_specific_settings = {
       gecko: {
         id: 'browser-extension@thesubtitledb.org',

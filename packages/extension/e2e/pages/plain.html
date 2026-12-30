@@ -8,6 +8,9 @@
 <button id="fsWrap" type="button">Wrapper fullscreen</button>
 <button id="fsVideo" type="button">Video fullscreen</button>
 <script>
+  // ?still loads nothing before it is wanted: how short the clip is, is not known then.
+  if (location.search === '?still') v.preload = 'none';
+  if (location.search === '?silent') v.src = '/media/silence.webm';
   fsWrap.onclick = () => wrap.requestFullscreen();
   fsVideo.onclick = () => v.requestFullscreen();
 </script>

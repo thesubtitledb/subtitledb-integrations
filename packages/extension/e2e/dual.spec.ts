@@ -7,7 +7,9 @@ import {
   expect,
   named,
   openPopup,
+  type Part,
   type Popup,
+  parts,
   showing,
   test,
 } from './fixtures.js';
@@ -39,52 +41,11 @@ const SECOND = srt('second.srt', [
   ...rest(3.2),
 ]);
 
-/** The two blocks in the closed shadow root: their classes and where they are drawn. */
-async function blocks(page: Page) {
-  const cdp = await page.context().newCDPSession(page);
-  type Node = Awaited<ReturnType<typeof cdp.send<'DOM.getDocument'>>>['root'];
-  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
-  const found: { cls: string; y: number; text: string }[] = [];
-  const textOf = (n: Node): string => n.nodeValue + (n.children ?? []).map(textOf).join('');
-  const walk = async (n: Node): Promise<void> => {
-    const at = (n.attributes ?? []).indexOf('class');
-    const cls = at >= 0 ? (n.attributes?.[at + 1] ?? '') : '';
-    if (/^sub\b/.test(cls)) {
-      const box = await cdp.send('DOM.getBoxModel', { nodeId: n.nodeId }).catch(() => null);
-      if (box) found.push({ cls, y: box.model.content[1] ?? 0, text: textOf(n) });
-      return;
-    }
-    for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) await walk(c);
-  };
-  await walk(root);
-  await cdp.detach();
-  return found;
-}
-
-type Line = { text: string; x: number; y: number; width: number; height: number };
+/** The two blocks: their classes and where they are drawn. */
+const blocks = (page: Page) => parts(page, /^sub\b/);
 
 /** Each line that is drawn, and where. */
-async function lines(page: Page): Promise<Line[]> {
-  const cdp = await page.context().newCDPSession(page);
-  type Node = Awaited<ReturnType<typeof cdp.send<'DOM.getDocument'>>>['root'];
-  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
-  const found: Line[] = [];
-  const textOf = (n: Node): string => n.nodeValue + (n.children ?? []).map(textOf).join('');
-  const walk = async (n: Node): Promise<void> => {
-    const at = (n.attributes ?? []).indexOf('class');
-    if (at >= 0 && n.attributes?.[at + 1] === 'line') {
-      const box = await cdp.send('DOM.getBoxModel', { nodeId: n.nodeId }).catch(() => null);
-      const [x = 0, y = 0] = box?.model.border ?? [];
-      if (box)
-        found.push({ text: textOf(n), x, y, width: box.model.width, height: box.model.height });
-      return;
-    }
-    for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) await walk(c);
-  };
-  await walk(root);
-  await cdp.detach();
-  return found;
-}
+const lines = (page: Page) => parts(page, /^line$/);
 
 const seek = (page: Page, s: number) =>
   page.evaluate((t) => {
@@ -232,7 +193,7 @@ test('the lines are dragged away, and pressed twice they are back', async ({ ope
       document.addEventListener(e, (x) => w.got.push(`${e} ${(x.target as Element).id}`));
   });
   const got = () => page.evaluate(() => (window as unknown as { got: string[] }).got);
-  const at = async () => (await lines(page)).find((b) => b.text === 'Two') as Line;
+  const at = async () => (await lines(page)).find((b) => b.text === 'Two') as Part;
   const was = await at();
   const on = { x: was.x + was.width / 2, y: was.y + was.height / 2 };
   await page.mouse.move(on.x, on.y);
