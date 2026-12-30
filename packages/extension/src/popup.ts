@@ -7,7 +7,6 @@
  * Nothing persists here but settings: what is on screen lives in the tab's content
  * script, so closing the popup changes nothing and reopening it reads it back.
  */
-import { LIMITS } from '@subtitledb/autosync/beside';
 import {
   type Cue,
   corpusLanguage,
@@ -24,6 +23,7 @@ import { tagRequests } from './api.js';
 import { formatOffset, sortCues } from './cues.js';
 import { cuesOf, filesIn } from './files.js';
 import { byFit, type Fit, fit } from './fit.js';
+import { glide } from './glide.js';
 import {
   bcp47,
   LOCALES,
@@ -39,7 +39,8 @@ import {
 import { logo } from './logo.js';
 import { sameLanguage } from './mt-files.js';
 import { shorterTitles } from './names.js';
-import { edgeShadow, FAMILY } from './overlay.js';
+import { edgeShadow, FAMILY, syncName } from './overlay.js';
+import { CLOSE } from './pair.js';
 import { type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
 import {
   type AiStart,
@@ -53,6 +54,7 @@ import {
   type FindStart,
   type FoundTitle,
   type FrameScan,
+  inSync,
   KEY_DUAL,
   KEY_LANG,
   KEY_SETTINGS,
@@ -75,7 +77,7 @@ import {
   type Translation,
   within,
 } from './shared.js';
-import { clock, labelFor, mb } from './steps.js';
+import { clock, labelFor, mb, offersAi } from './steps.js';
 import { posterUrl, type Season, type Suggestion, seasons, suggest } from './titles.js';
 
 const SITE = 'https://thesubtitledb.org';
@@ -183,6 +185,7 @@ async function main(): Promise<void> {
   applyTheme();
   await loadMessages(settings.ui || pickLocale(chrome.i18n.getUILanguage()));
   localize();
+  glide(document.body, '.sugg li, .res, .match, .now-t, #trAsk', 'b, .rn, .tr-t');
   lang =
     typeof saved[KEY_LANG] === 'string'
       ? (saved[KEY_LANG] as string)
@@ -919,7 +922,7 @@ async function showSecond(req: Omit<SecondRequest, 'vid'>): Promise<void> {
 
 /**
  * Finds the second subtitle by itself: the files that best fit the video and the first
- * file's release, then the one of them whose lines begin with the first one's.
+ * file's release, then the one of them with the most lines that begin with the first one's.
  */
 async function autoSecond(asked: boolean): Promise<void> {
   const mine = ++secondRun;
@@ -953,7 +956,7 @@ async function autoSecond(asked: boolean): Promise<void> {
       ]);
       const score = res?.result ?? 0;
       if (!best || score > best.score) best = { score, row, cues };
-      if (score >= LIMITS.enough) break;
+      if (score >= CLOSE) break;
     }
     if (stale()) return;
     if (!best) {
@@ -1035,8 +1038,8 @@ function renderNow(): void {
   renderSecond();
   $('nowLabel').textContent = loaded.label;
   renderMeta();
-  $('nowOffset').textContent = formatOffset(loaded.offsetMs);
-  $('nowReset').hidden = !loaded.offsetMs;
+  $('nowOffset').textContent = formatOffset(loaded.autoMs + loaded.offsetMs);
+  $('nowReset').hidden = !loaded.offsetMs && !loaded.autoMs && !loaded.second?.heard;
   const hide = $('nowHide');
   hide.setAttribute('aria-pressed', String(loaded.hidden));
   const label = loaded.hidden ? t('now.show') : t('now.hide');
@@ -1054,10 +1057,14 @@ function renderMeta(): void {
   $('nowMeta').textContent = to ? `${own} → ${languageLabel(to)}` : own;
 }
 
-async function onTarget<T>(fn: (arg: T) => Loaded | null | undefined, arg: T): Promise<void> {
+async function onTarget<T>(
+  fn: (arg: T) => Loaded | null | undefined | Promise<Loaded | null>,
+  arg: T,
+): Promise<void> {
   if (!target) return;
   const [res] = await run([target.frameId], fn, [arg]).catch(() => []);
   loaded = (res?.result as Loaded | null | undefined) ?? null;
+  was = undefined;
   renderNow();
   if (result) renderResults();
 }
@@ -1208,9 +1215,14 @@ function renderSync(): void {
   $('syncBtn').classList.toggle('busy', on);
   $('syncSpin').hidden = !on;
   $('syncText').textContent = syncSaid(s);
+  const done = !on && inSync(loaded);
+  $('syncTick').hidden = !done;
+  $('syncBtn').setAttribute('aria-label', syncName(done));
 }
 
-const syncSaid = (s: AiStatus) => (s.phase === 'synced' ? aiText(s) : '');
+/** That it is in time is not said any longer than it is so. */
+const syncSaid = (s: AiStatus) =>
+  s.phase === 'synced' && (!s.ok || inSync(loaded)) ? aiText(s) : '';
 
 async function runSync(): Promise<void> {
   if (!target || !loaded) return;
@@ -1328,15 +1340,19 @@ function pollAi(named = false): void {
     }
     if (/^(idle|error|complete|unknown|synced|translated)$/.test(s.phase)) stopAiPoll();
     // It was another episode, and is off again.
-    if (named || /^(synced|complete|idle)$/.test(s.phase)) await onScreen();
+    // Or auto sync has moved the lines, and goes on listening.
+    const moved = s.phase === 'syncing' && loaded && near && near.autoMs !== loaded.autoMs;
+    if (named || moved || /^(synced|complete|idle)$/.test(s.phase)) await onScreen();
     named = false;
     renderAi(s);
   }, 300);
 }
 
+/** What the video had at the last look. None after a change from here. */
+let was: string | undefined;
+
 /** What is started, stopped or picked on the video shows here as well. */
 function watchBar(): void {
-  let was: string | undefined;
   const look = () => {
     const t = globalThis.__tsdb;
     if (!t) return;
@@ -1352,11 +1368,13 @@ function watchBar(): void {
     const other = on !== (was ?? JSON.stringify([loaded, near?.translation]));
     was = on;
     near = by;
-    if (/^(loading|listening|live|hearing|syncing|translating)$/.test(s.phase)) {
+    // Named between two looks, by the address of the page.
+    const at = s.phase === 'identified' && other && currentAi.phase !== 'identified';
+    if (at || /^(loading|listening|live|hearing|syncing|translating)$/.test(s.phase)) {
       renderAi(s);
       pollAi();
     } else if (other) {
-      if (currentAi.phase === 'translated') renderAi(s);
+      if (/^(translated|synced)$/.test(currentAi.phase)) renderAi(s);
       await onScreen();
     }
   }, 1000);
@@ -1608,7 +1626,7 @@ function wireStatic(): void {
         (loaded?.offsetMs ?? 0) + Number(b.dataset.shift),
       );
   }
-  $('nowReset').onclick = () => void onTarget((ms: number) => globalThis.__tsdb?.offset(ms), 0);
+  $('nowReset').onclick = () => void onTarget(() => globalThis.__tsdb?.reset(), 0);
   $('nowHide').onclick = () =>
     void onTarget((h: boolean) => globalThis.__tsdb?.hide(h), !loaded?.hidden);
   $('nowRemove').onclick = async () => {
@@ -1767,6 +1785,7 @@ function wireStatic(): void {
   $('aiStop').onclick = () => void stopAi();
   $('aiText').onclick = () => {
     if (currentAi.phase !== 'unknown') return;
+    if (offersAi(currentAi)) return void runAi(false);
     input('q').focus();
     input('q').select();
   };

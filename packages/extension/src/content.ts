@@ -7,9 +7,9 @@
  * Injecting twice is harmless: the second run finds the first instance and stops.
  */
 import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
-import { type Cue, localeLanguages } from '@subtitledb/core';
+import { type Cue, localeLanguages, type MediaHint } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
-import { together } from './cues.js';
+import { movedBy, together } from './cues.js';
 import { FILM, findVideos, INSIDE, isFilm, videosOf } from './film.js';
 import { type FitVideo, fileName } from './fit.js';
 import { type Found, outdated, pageHint } from './hint.js';
@@ -18,6 +18,7 @@ import { HOST, watchKeys } from './keys.js';
 import { isLive, lengthOf, watchLive } from './live.js';
 import { sameLanguage, targetFrom } from './mt-files.js';
 import { Overlay } from './overlay.js';
+import { CLOSE, KNOWN, meeting, tighten } from './pair.js';
 import type { Near } from './progress.js';
 import { nameOnly, type SearchActions } from './searchbox.js';
 import {
@@ -28,6 +29,7 @@ import {
   DEFAULT_STYLE,
   type Dual,
   type FrameScan,
+  inSync,
   KEY_DUAL,
   KEY_LANG,
   KEY_SETTINGS,
@@ -67,8 +69,16 @@ export interface ContentApi {
   streams(): string[];
   /** The lines on this video, on its own clock. */
   cues(vid: number): Cue[];
-  /** The lines on screen, put in time: they are its own clock from here on. */
-  retime(cues: Cue[]): void;
+  /** The lines on screen, put in time: they are its own clock from here on. The second follows. */
+  retime(cues: Cue[]): Promise<void>;
+  /** Auto sync starts, or has put them in time. */
+  synced(on: boolean): void;
+  /** The lines of the second subtitle as its file has them, where they are not known to be in time. */
+  untimed(): Cue[];
+  /** Those lines put in time by themselves, unless there are others by now. */
+  retimeSecond(was: Cue[], cues: Cue[]): void;
+  /** The film or the episode that the page names by its id. */
+  named(vid: number): MediaHint | null;
   load(req: LoadRequest): Promise<Loaded | null>;
   /** What AI transcription has written so far is drawn. None: it goes. */
   write(vid: number, cues: Cue[], language: string): void;
@@ -77,6 +87,8 @@ export interface ContentApi {
   /** The bar is wanted again on a video it was closed on. */
   reopen(): void;
   offset(ms: number): Loaded | null;
+  /** The timing its file came with. */
+  reset(): Promise<Loaded | null>;
   hide(hidden: boolean): Loaded | null;
   clear(): void;
   /** Put a second subtitle with the one on screen, timed to it. */
@@ -93,7 +105,7 @@ export interface ContentApi {
   answer(use: boolean | null): Promise<void>;
   /** As they were written. */
   original(): void;
-  /** How sure it is where these cues belong beside the subtitle on screen, 0 to 1. */
+  /** How well these cues go with the subtitle on screen: see `KNOWN` in pair.ts. */
   timing(cues: Cue[]): Promise<number>;
   offsetSecond(ms: number): Loaded | null;
   hideSecond(hidden: boolean): Loaded | null;
@@ -206,6 +218,10 @@ function create(): ContentApi {
   let away = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   /** The lines as they were written, whatever they are shown in. */
+  /** The first subtitle as its file has it, once auto sync has moved it. */
+  let own: Cue[] | null = null;
+  /** And the second one, where that was heard for itself. */
+  let own2: SecondRequest | null = null;
   let raw: { cues: Cue[]; language: string } = { cues: [], language: '' };
   let translated: Translated | null = null;
   /** A subtitle in this language is looked for, to have in place of a translation. */
@@ -403,6 +419,7 @@ function create(): ContentApi {
     if (!overlay) return;
     overlay.setBar(barOn(overlay.video));
     overlay.setTranslation(translation());
+    overlay.setSynced(inSync(loaded));
     pairs();
     overlay.setStatus(status(), !unreadable(overlay.video), isLive(overlay.video));
   };
@@ -617,12 +634,8 @@ function create(): ContentApi {
           const ai = globalThis.__tsdbAi;
           if (!unreadable(video) && !loaded) ai?.warm();
         },
+        // Nothing stays or goes on that there is no way to stop any more.
         close() {
-          // Nothing goes on that there is no way to stop any more.
-          void globalThis.__tsdbAi?.finish();
-          close(video);
-        },
-        closeAll() {
           globalThis.__tsdbAi?.stop();
           clear();
           close(video);
@@ -659,6 +672,8 @@ function create(): ContentApi {
     loaded = null;
     second = null;
     seeking = null;
+    own = null;
+    own2 = null;
     cues = [];
     timed = [];
   };
@@ -705,7 +720,7 @@ function create(): ContentApi {
       (was?.phase === 'loading' && was.waits) ||
       (anew && /^(loading|listening|hearing)$/.test(was?.phase ?? ''));
     const again = runs ? (was && 'find' in was && was.find ? 'find' : 'start') : null;
-    const kept = anew && loaded ? { ...loaded, cues, more: second } : null;
+    const kept = anew && loaded ? { ...loaded, cues, own, more: second } : null;
     const to = anew ? translated?.state.to : undefined;
     ai?.stop();
     drop();
@@ -718,10 +733,15 @@ function create(): ContentApi {
     else if (again) ai?.[again]({ ...setup, ...(again === 'find' ? { spoken: '' } : {}) });
   };
 
-  const carry = async (kept: Loaded & { cues: Cue[]; more: SecondRequest | null }, vid: number) => {
+  const carry = async (
+    kept: Loaded & { cues: Cue[]; own: Cue[] | null; more: SecondRequest | null },
+    vid: number,
+  ) => {
     const { label, language, id, hint } = kept;
     const api = globalThis.__tsdb;
     await api?.load({ vid, cues: kept.cues, label, language, id, ...(hint ? { hint } : {}) });
+    own = kept.own;
+    if (loaded) Object.assign(loaded, { autoMs: kept.autoMs, synced: kept.synced });
     offset(kept.offsetMs);
     hide(kept.hidden);
     if (kept.more) await loadSecond({ ...kept.more, vid });
@@ -755,8 +775,19 @@ function create(): ContentApi {
   const offset = (ms: number) => {
     if (!loaded || !overlay) return null;
     loaded.offsetMs = Math.round(ms);
-    overlay.setOffset(loaded.offsetMs);
+    overlay.setOffset(loaded.offsetMs, loaded.autoMs);
     return state();
+  };
+
+  /** The lines of the first subtitle at other times. The second goes with them. */
+  const lay = async (lines: Cue[], autoMs: number) => {
+    if (!loaded || !overlay) return;
+    cues = lines;
+    loaded.count = lines.length;
+    loaded.autoMs = autoMs;
+    show(lines, loaded.language);
+    offset(0);
+    if (second) await loadSecond(second);
   };
 
   const hide = (hidden: boolean) => {
@@ -781,36 +812,44 @@ function create(): ContentApi {
     return state();
   };
 
-  const besideFirst = (c: Cue[]) => beside(spoken(c), spoken(cues));
+  const besideFirst = async (c: Cue[]) => {
+    const first = cues;
+    const p = await beside(spoken(c), spoken(first));
+    if (p.sure < LIMITS.enough) return { score: Math.min(p.sure, 0.99) * KNOWN, cues: c };
+    const moved = c.flatMap((x) => {
+      const at = put(p, [x.start / 1000, x.end / 1000]);
+      return at ? [{ ...x, start: Math.round(at[0] * 1000), end: Math.round(at[1] * 1000) }] : [];
+    });
+    const close = tighten(first, moved);
+    return { score: KNOWN + meeting(first, close), cues: close };
+  };
 
   const loadSecond = async (req: SecondRequest) => {
     if (loaded?.vid !== req.vid) return null;
     const first = cues;
+    // The same one, put in time once more.
+    const again = second === req;
+    if (!again) own2 = null;
     second = req;
-    const p = await besideFirst(req.cues);
+    const put = await besideFirst(req.cues);
     // Another was picked in the meantime, for either of them.
     if (!loaded || second !== req || cues !== first) return state();
-    const sure = p.sure >= LIMITS.enough;
-    const moved = req.cues.flatMap((c) => {
-      const at = put(p, [c.start / 1000, c.end / 1000]);
-      return at ? [{ ...c, start: Math.round(at[0] * 1000), end: Math.round(at[1] * 1000) }] : [];
-    });
-    timed = together(first, sure ? moved : req.cues);
+    timed = together(first, put.cues);
     loaded.second = {
       label: req.label,
       language: req.language,
       id: req.id,
       count: req.cues.length,
       offsetMs: 0,
-      hidden: false,
-      timed: sure,
+      hidden: again && Boolean(loaded.second?.hidden),
+      timed: put.score >= KNOWN,
     };
     return syncSecond();
   };
 
   /**
-   * The second subtitle by its language: of the files that fit best, the first whose lines begin
-   * with those on screen. The next film has its own in that language too.
+   * The second subtitle by its language: of the files that fit best, the one with the most lines
+   * that begin with those on screen. The next film has its own in that language too.
    */
   const findSecond = async (to: string, asked = true) => {
     const video = overlay?.video;
@@ -837,18 +876,20 @@ function create(): ContentApi {
       if (!hint.title && !hint.imdbId && !hint.seriesImdbId) none = t('dual.needTitle');
       else {
         const like = { ...fitOf(video), ...(on.id ? { file: on.label } : {}) };
-        let best: { sure: number; got: Omit<LoadRequest, 'vid'> } | null = null;
+        let best: { score: number; got: Omit<LoadRequest, 'vid'> } | null = null;
         for (let skip = 0; skip < SECONDS_TRIED; skip++) {
           const got = await ask('tsdb-subtitle', { hint, language: to, video: like, skip });
           if (!still()) return;
           if (!got) break;
-          const { sure } = await besideFirst(got.cues);
-          if (!best || sure > best.sure) best = { sure, got };
-          if (sure >= LIMITS.enough) break;
+          const { score } = await besideFirst(got.cues);
+          if (!best || score > best.score) best = { score, got };
+          if (score >= CLOSE) break;
         }
         if (!still()) return;
-        if (best) await loadSecond({ ...best.got, vid: on.vid });
-        else none = t('res.noneLang', languageLabel(to));
+        if (best) {
+          await loadSecond({ ...best.got, vid: on.vid });
+          if (best.score < KNOWN) none = t('sync.second');
+        } else none = t('res.noneLang', languageLabel(to));
       }
     } catch (err) {
       console.warn('SubtitleDB: no second subtitle', err);
@@ -960,13 +1001,46 @@ function create(): ContentApi {
 
     cues: (vid) => (loaded?.vid === vid ? cues : []),
 
-    retime(moved) {
+    named(vid) {
+      const video = byId.get(vid)?.deref();
+      const got = video && pageHint(document, video, location.hostname);
+      if (!got || got.strength < 3) return null;
+      const { imdbId, seriesImdbId, episode } = got.hint;
+      return (seriesImdbId && episode) || (imdbId && !episode) ? got.hint : null;
+    },
+
+    async retime(moved) {
       if (!loaded || !overlay) return;
-      cues = moved;
-      loaded.count = moved.length;
-      show(moved, loaded.language);
-      offset(0);
-      if (second) void loadSecond(second);
+      own ??= cues;
+      await lay(moved, Math.round(movedBy(own, moved) / 10) * 10);
+    },
+
+    async reset() {
+      if (!loaded || !(own || loaded.second?.heard)) return offset(0);
+      const lines = own ?? cues;
+      own = null;
+      loaded.synced = false;
+      if (loaded.second?.heard && own2) second = own2;
+      own2 = null;
+      await lay(lines, 0);
+      refresh();
+      return state();
+    },
+
+    synced(on) {
+      if (loaded) loaded.synced = on;
+      refresh();
+    },
+
+    untimed: () => (second && loaded?.second && !loaded.second.timed ? second.cues : []),
+
+    retimeSecond(was, moved) {
+      if (!second || !loaded?.second || second.cues !== was) return;
+      own2 ??= second;
+      second = { ...second, cues: moved };
+      timed = moved;
+      loaded.second = { ...loaded.second, offsetMs: 0, timed: true, heard: true };
+      syncSecond();
     },
 
     write(vid, lines, language) {
@@ -1023,6 +1097,7 @@ function create(): ContentApi {
         id: req.id,
         count: req.cues.length,
         offsetMs: 0,
+        autoMs: 0,
         hidden: false,
         ...(req.hint ? { hint: req.hint } : {}),
         second: null,
@@ -1048,7 +1123,7 @@ function create(): ContentApi {
     clear,
     loadSecond,
     hideSecond,
-    timing: async (c) => (await besideFirst(c)).sure,
+    timing: async (c) => (await besideFirst(c)).score,
 
     offsetSecond(ms) {
       if (loaded?.second) loaded.second.offsetMs = Math.round(ms);
@@ -1059,6 +1134,7 @@ function create(): ContentApi {
       second = null;
       timed = [];
       if (loaded) loaded.second = null;
+      globalThis.__tsdbAi?.alone();
       return syncSecond();
     },
 

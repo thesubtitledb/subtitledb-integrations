@@ -1,6 +1,6 @@
 import type { Cue } from '@subtitledb/core';
 import { describe, expect, it } from 'vitest';
-import { cueLines, cuesAt, formatOffset, sortCues } from '../src/cues.js';
+import { cueLines, cuesAt, formatOffset, movedBy, sortCues } from '../src/cues.js';
 
 const cue = (start: number, end: number, text = `${start}`): Cue => ({ start, end, text });
 
@@ -63,5 +63,15 @@ describe('formatOffset', () => {
     expect(formatOffset(1500)).toBe('+1.5 s');
     expect(formatOffset(-250)).toBe('-0.25 s');
     expect(formatOffset(-2000)).toBe('-2 s');
+  });
+});
+
+describe('movedBy', () => {
+  const at = (start: number, text: string) => ({ start, end: start + 900, text });
+  it('tells the shift most lines had, though some are gone', () => {
+    const was = [at(1000, 'a'), at(3000, 'b'), at(5000, 'b'), at(9000, 'c')];
+    expect(movedBy(was, [at(3500, 'b'), at(5500, 'b'), at(12000, 'c')])).toBe(500);
+    expect(movedBy(was, was)).toBe(0);
+    expect(movedBy(was, [])).toBe(0);
   });
 });

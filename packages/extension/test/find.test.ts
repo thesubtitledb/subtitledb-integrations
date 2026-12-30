@@ -95,6 +95,7 @@ const options = (over: Partial<FindOptions> = {}): FindOptions => ({
   languages: ['en'],
   signal: new AbortController().signal,
   onProgress: () => {},
+  onHeard: () => {},
   onFound: async () => {},
   onWrong: () => {},
   ...over,
@@ -115,7 +116,8 @@ describe('findBySound', () => {
       false,
     );
     expect(calls).toMatchObject({ asked: 1, words: [10], bodies: [{ min_hits: 4 }] });
-    expect(sound.reads).toBeLessThan(4);
+    // What it had fetched ahead by then, and no more.
+    expect(sound.reads).toBeLessThan(6);
   });
 
   it('asks again with more words while the answer is not sure, eight times at most', async () => {
@@ -144,7 +146,7 @@ describe('findBySound', () => {
   it('puts an episode on at once, and listens on until it is sure', async () => {
     api({ episode: 3, confidence: 0.85 });
     const sound = film(600);
-    const onFound = vi.fn(async () => expect(sound.reads).toBeLessThan(4));
+    const onFound = vi.fn(async () => expect(sound.reads).toBeLessThan(6));
     const onWrong = vi.fn();
     expect(await findBySound(sound, asr, options({ onFound, onWrong }))).toBe(true);
     expect(onFound).toHaveBeenCalledExactlyOnceWith(expect.anything(), true);
@@ -184,7 +186,8 @@ describe('findBySound', () => {
     const doing = told.map((p) => p.doing);
     expect(doing.indexOf('hear')).toBeLessThan(doing.indexOf('ask'));
     const last = told.at(-1) as Progress;
-    expect(last).toMatchObject({ asked: 2, tries: 8, language: 'en', words: 20 });
+    expect(last).toMatchObject({ asked: 2, tries: 8, language: 'en' });
+    expect(last.words).toBeGreaterThanOrEqual(20);
     expect(last.said.at(-1)?.at).toBeGreaterThan(0);
     expect(last.said.at(-1)?.text).toMatch(/^wax\d+ /);
     expect(last.heard).toBeGreaterThan(5);
@@ -275,7 +278,45 @@ describe('findBySound', () => {
     };
     const has = () => [[0, 600]] as const;
     expect(await findBySound({ ...sound, read, has }, quiet, options())).toBe(true);
-    expect(Math.max(...sizes)).toBe(5);
+    // Twelve without a word, and those with the first ones.
+    expect(Math.max(...sizes.slice(0, 14))).toBe(5);
+  });
+
+  it('goes on writing while a lookup is out, and asks with that at once after', async () => {
+    const calls = api({ after: 1 });
+    const answers = fetch;
+    let wrote = 0;
+    const during: number[] = [];
+    vi.stubGlobal('fetch', async (...a: Parameters<typeof fetch>) => {
+      const before = wrote;
+      await new Promise((ok) => setTimeout(ok, 20));
+      during.push(wrote - before);
+      return answers(...a);
+    });
+    const transcribe: Ears['transcribe'] = (...a) => {
+      wrote++;
+      return asr.transcribe(...a);
+    };
+    expect(await findBySound(film(600), { ...asr, transcribe }, options())).toBe(true);
+    expect(during[0]).toBeGreaterThan(0);
+    expect(calls.asked).toBe(2);
+  });
+
+  it('takes a less sure answer that is what the page says, and does not check that again', async () => {
+    const page = { imdb: 'tt0000007', season: 1, episode: 3 };
+    const once = async (over: Partial<FindOptions>) => {
+      const calls = api({ episode: 3, confidence: 0.4 });
+      const onFound = vi.fn(async () => {});
+      const named = await findBySound(film(600), asr, options({ onFound, ...over }));
+      return { named, asked: calls.asked, found: onFound.mock.calls };
+    };
+    expect(await once({ page })).toEqual({
+      named: true,
+      asked: 1,
+      found: [[expect.anything(), false]],
+    });
+    expect(await once({ page: { ...page, episode: 4 } })).toMatchObject({ named: false, asked: 8 });
+    expect(await once({})).toMatchObject({ named: false, asked: 8 });
   });
 
   it('leaves what is far into the film alone', async () => {

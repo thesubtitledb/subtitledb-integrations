@@ -61,6 +61,31 @@ async function blocks(page: Page) {
   return found;
 }
 
+type Line = { text: string; x: number; y: number; width: number; height: number };
+
+/** Each line that is drawn, and where. */
+async function lines(page: Page): Promise<Line[]> {
+  const cdp = await page.context().newCDPSession(page);
+  type Node = Awaited<ReturnType<typeof cdp.send<'DOM.getDocument'>>>['root'];
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+  const found: Line[] = [];
+  const textOf = (n: Node): string => n.nodeValue + (n.children ?? []).map(textOf).join('');
+  const walk = async (n: Node): Promise<void> => {
+    const at = (n.attributes ?? []).indexOf('class');
+    if (at >= 0 && n.attributes?.[at + 1] === 'line') {
+      const box = await cdp.send('DOM.getBoxModel', { nodeId: n.nodeId }).catch(() => null);
+      const [x = 0, y = 0] = box?.model.border ?? [];
+      if (box)
+        found.push({ text: textOf(n), x, y, width: box.model.width, height: box.model.height });
+      return;
+    }
+    for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) await walk(c);
+  };
+  await walk(root);
+  await cdp.detach();
+  return found;
+}
+
 const seek = (page: Page, s: number) =>
   page.evaluate((t) => {
     (document.getElementById('v') as HTMLVideoElement).currentTime = t;
@@ -136,6 +161,114 @@ test('two files are drawn together, moved together and moved apart', async ({ op
   await later.locator('#remove2').click();
   await expect(later.locator('#add2')).toBeVisible();
   await expect.poll(() => showing(popup)).toBe('Two');
+});
+
+test('what auto sync did is told on both sides, and can be taken back', async ({ open }) => {
+  const { page, popup } = await open('/plain.html');
+  await both(popup);
+  await page.bringToFront();
+  await popup.locator('#hide2').click();
+  // As a run does once it knows.
+  const synced = () =>
+    popup.evaluate(async (tabId) => {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        func: async () => {
+          const api = globalThis.__tsdb as NonNullable<typeof globalThis.__tsdb>;
+          const { vid } = api.scan().loaded as NonNullable<Loaded>;
+          const late = (c: { start: number; end: number; text: string }) => ({
+            ...c,
+            start: c.start + 4000,
+            end: c.end + 4000,
+          });
+          await api.retime(api.cues(vid).map(late));
+          api.synced(true);
+        },
+      });
+    }, popup.tabId);
+  await synced();
+  await expect(popup.locator('#nowOffset')).toHaveText('+4 s');
+  await expect(popup.locator('#syncTick')).toBeVisible();
+  // The hidden one is moved along, and stays hidden.
+  await seek(page, 17);
+  await expect.poll(() => showing(popup)).toBe('Two');
+  await popup.locator('#hide2').click();
+  await expect.poll(() => showing(popup)).toBe('Two / Dos');
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page)).toContain('Auto sync: In sync now');
+
+  // Moved by hand it is no longer said, and moved back it is.
+  await popup.locator('[data-shift="1000"]').click();
+  await expect(popup.locator('#nowOffset')).toHaveText('+5 s');
+  await expect(popup.locator('#syncTick')).toBeHidden();
+  await popup.locator('[data-shift="-1000"]').click();
+  await expect(popup.locator('#syncTick')).toBeVisible();
+
+  await popup.locator('#nowReset').click();
+  await expect(popup.locator('#nowOffset')).toHaveText('0 s');
+  await expect(popup.locator('#syncTick')).toBeHidden();
+  await expect(popup.locator('#nowReset')).toBeHidden();
+  await seek(page, 13);
+  await expect.poll(() => showing(popup)).toBe('Two / Dos');
+  // Another file was not put in time.
+  await synced();
+  await expect(popup.locator('#syncTick')).toBeVisible();
+  await popup.locator('#file').setInputFiles({ ...FIRST, name: 'again.srt' });
+  await expect(popup.locator('#nowLabel')).toHaveText('again.srt');
+  await expect(popup.locator('#syncTick')).toBeHidden();
+});
+
+test('the lines are dragged away, and pressed twice they are back', async ({ open }) => {
+  const { page, popup } = await open('/plain.html');
+  await both(popup);
+  await page.bringToFront();
+  await seek(page, 15);
+  await expect.poll(() => showing(popup)).toBe('Two / Dos');
+  await page.evaluate(() => {
+    const w = window as unknown as { got: string[] };
+    w.got = [];
+    for (const e of ['click', 'dblclick'])
+      document.addEventListener(e, (x) => w.got.push(`${e} ${(x.target as Element).id}`));
+  });
+  const got = () => page.evaluate(() => (window as unknown as { got: string[] }).got);
+  const at = async () => (await lines(page)).find((b) => b.text === 'Two') as Line;
+  const was = await at();
+  const on = { x: was.x + was.width / 2, y: was.y + was.height / 2 };
+  await page.mouse.move(on.x, on.y);
+  await page.mouse.down();
+  await page.mouse.move(on.x + 60, on.y - 90, { steps: 5 });
+  await page.mouse.up();
+  const moved = await at();
+  expect(Math.round(moved.x - was.x)).toBe(60);
+  expect(Math.round(moved.y - was.y)).toBe(-90);
+  // The next line is there too, and the second one has come along.
+  await seek(page, 8);
+  await expect.poll(() => showing(popup)).toBe('One');
+  await seek(page, 15);
+  await expect.poll(() => showing(popup)).toBe('Two / Dos');
+  expect(Math.round((await at()).y - was.y)).toBe(-90);
+  // Not past the edge.
+  const box = await page.evaluate(() =>
+    (document.getElementById('v') as HTMLVideoElement).getBoundingClientRect().toJSON(),
+  );
+  await page.mouse.move(on.x + 60, on.y - 90);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 2, box.y + 2, { steps: 5 });
+  await page.mouse.up();
+  const corner = await at();
+  expect(corner.x + corner.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  expect(corner.y).toBeGreaterThanOrEqual(box.y - 1);
+  expect(await got()).toEqual([]);
+
+  await page.mouse.dblclick(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await expect.poll(async () => Math.round((await at()).y)).toBe(Math.round(was.y));
+  expect(Math.round((await at()).x)).toBe(Math.round(was.x));
+  await page.waitForTimeout(400);
+  expect(await got()).toEqual([]);
+  // One press is for the film below.
+  await page.mouse.click(on.x, on.y);
+  await expect.poll(got).toEqual(['click v']);
 });
 
 test('the bar swaps, hides and repeats', async ({ open }) => {
@@ -214,7 +347,7 @@ test('a language picked once is found, timed and brought back by itself', async 
   await expect(popup.locator('#add2')).toBeVisible();
   await popup.locator('#lang2').selectOption('es');
   await expect(popup.locator('#meta2')).toContainText('Spanish', { timeout: 20_000 });
-  await expect(popup.locator('#meta2')).not.toContainText('Check timing');
+  await expect(popup.locator('#meta2')).not.toContainText('Timing may be off');
 
   // The list can be turned to the second subtitle, to choose another file for it.
   await popup.locator('input[name=slot][value=second]').check({ force: true });
@@ -255,7 +388,7 @@ test('the second language is chosen on the video as well', async ({ open }) => {
   await barChoose(page, 'Second language', 'es');
   // The popup, which was open, has it as well.
   await expect(popup.locator('#meta2')).toContainText('Spanish', { timeout: 30_000 });
-  await expect(popup.locator('#meta2')).not.toContainText('Check timing');
+  await expect(popup.locator('#meta2')).not.toContainText('Timing may be off');
   await expect.poll(() => barButtons(page)).toContain('Hide the second subtitle');
   await barChoose(page, 'Second language', '');
   await expect(popup.locator('#add2')).toBeVisible({ timeout: 10_000 });

@@ -12,6 +12,7 @@
  *   through the extension's own messaging, which page scripts have no access to.
  */
 import { runSync } from '@subtitledb/autosync';
+import { spoken } from '@subtitledb/autosync/beside';
 import {
   answer,
   type Heard,
@@ -24,6 +25,7 @@ import {
   type Cue,
   createSession,
   type Identified,
+  languageFamily,
   localeLanguages,
   parseVtt,
   type SubtitleSession,
@@ -79,6 +81,8 @@ export interface AiApi {
   find(req: FindStart): AiStatus;
   /** Puts the subtitle on screen in time with the sound. */
   sync(vid: number): AiStatus;
+  /** The second subtitle was taken off: what auto sync said of it no longer holds. */
+  alone(): void;
   /** Everything ends, and what was written goes. */
   stop(): void;
   /** Something may be started soon: the model is made ready, where it is on this device. */
@@ -131,6 +135,13 @@ function create(): AiApi {
   let session: SubtitleSession | null = null;
   let status: AiStatus = { phase: 'idle' };
   let run = 0;
+  /** What naming a film wrote down: AI transcription begins with it. */
+  let heard: { vid: number; src: string; lines: Cue[]; language: string } | null = null;
+
+  const warm = () => {
+    const kept = () => ask('tsdb-has-model', { model: MODELS.fast.live });
+    warmUp(bridge(null), assets(MODELS.fast.live), kept).catch(() => {});
+  };
 
   const set = (s: AiStatus) => {
     if (s.phase === 'live' && s.language) tongue = s.language;
@@ -168,8 +179,43 @@ function create(): AiApi {
 
   const find = async (req: FindStart, video: HTMLVideoElement) => {
     let mine = ++run;
+    heard = null;
     /** What it put on, while that is still being checked. */
     let on: Cue[] | null = null;
+    /** That is only a file of the film the page names: whether it is in time is not known. */
+    let rough = false;
+    const page = globalThis.__tsdb?.named(req.vid) ?? null;
+    const by = page && {
+      imdb: page.seriesImdbId ?? page.imdbId ?? '',
+      season: page.season ?? 0,
+      episode: page.episode ?? 0,
+    };
+    const put = async (cues: Cue[], what: Identified, checking: boolean) => {
+      heard = null;
+      on = cues;
+      // Loading it stops whatever runs here, but for this.
+      job = null;
+      const done = globalThis.__tsdb?.load(asLoad(on, what, req.vid));
+      mine = run;
+      job = mineNow;
+      await done;
+      live({ phase: 'identified', title: titleOf(what), checking });
+    };
+    /** The viewer took another one, or moved it. */
+    const theirs = () =>
+      globalThis.__tsdb?.cues(req.vid) !== on || globalThis.__tsdb?.scan().loaded?.offsetMs !== 0;
+    const byItsId = async () => {
+      if (!page || !by) return;
+      const language = req.languages[0] || req.spoken || 'en';
+      const video_ = { duration: video.duration };
+      const got = await ask('tsdb-subtitle', { hint: page, language, video: video_, sure: true });
+      if (!got || on || ac.signal.aborted || mine !== run) return;
+      rough = true;
+      const { imdb: imdb_id, season, episode } = by;
+      const is = { imdb_id, season, episode, shift_ms: 0 };
+      const file = { sub_id: got.id ?? 0, matched_sub_id: got.id ?? 0, lang: got.language };
+      await put(got.cues, { ...is, ...file, name: got.name ?? page.title ?? '' }, true);
+    };
     const live = (s: AiStatus) => {
       if (mine === run) set({ ...s, find: true });
     };
@@ -183,6 +229,7 @@ function create(): AiApi {
       // It is still being stored once it is in.
       if (what !== 'model' || !coming) return;
       coming = { loaded, total: all || total };
+      if (on) return;
       if (status.phase === 'hearing') live({ ...status, model: coming });
       else live({ phase: 'loading', step: 'model', ...coming, quality: 'fast' });
     };
@@ -220,6 +267,7 @@ function create(): AiApi {
     asr.ready.then(
       () => {
         coming = null;
+        if (on) return;
         if (status.phase === 'hearing') live({ ...status, model: null });
         else if (status.phase === 'loading')
           live({ phase: 'loading', step: 'audio', loaded: 0, total: 0, quality: 'fast' });
@@ -227,9 +275,11 @@ function create(): AiApi {
       () => {},
     );
     let limit = OPENING;
+    let untold: Cue[] | null = null;
     try {
       await hasLength(video, ac.signal);
       limit = Math.min(limit, video.duration);
+      const given = byItsId().catch(() => {});
       const from = await sourceOf(video, bridge(video), ac.signal);
       if (from.live) return ends();
       sound = await open(video, bridge(video, from));
@@ -238,20 +288,29 @@ function create(): AiApi {
         spoken: req.spoken,
         languages: req.languages,
         signal: ac.signal,
+        page: by,
         onProgress(p) {
           if (!on)
             live({ phase: 'hearing', ...p, limit, model: coming, heard: Math.min(p.heard, limit) });
         },
+        onHeard(cues, language) {
+          if (mine === run && !on)
+            heard = { vid: req.vid, src: sourceNow(video), lines: inMs(cues), language };
+        },
         async onFound({ text, identified }, checking) {
           ac.signal.throwIfAborted();
-          on = sortCues(parseVtt(text));
-          // Loading it stops whatever runs here, but for this.
-          job = null;
-          const put = globalThis.__tsdb?.load(asLoad(on, identified, req.vid));
-          mine = run;
-          job = mineNow;
-          await put;
-          live({ phase: 'identified', title: titleOf(identified), checking });
+          if (on && rough) {
+            if (theirs()) return ac.abort();
+            const { imdb_id, season, episode, sub_id, shift_ms, lang } = identified;
+            const now = globalThis.__tsdb?.scan().loaded;
+            const right =
+              imdb_id === by?.imdb && season === by.season && episode === by.episode && now;
+            // It is that film, of which this is only a file in another language.
+            if (right && languageFamily(now.language) !== languageFamily(lang)) return;
+            rough = false;
+            if (right && now.id === sub_id && Math.abs(shift_ms) < IN_TIME) return;
+          }
+          await put(sortCues(parseVtt(text)), identified, checking);
         },
         onWrong() {
           // Taken off already, or another one is on: there is nothing more to do here.
@@ -260,12 +319,14 @@ function create(): AiApi {
           globalThis.__tsdb?.clear();
         },
       });
+      await given;
       if (mine !== run) return;
       const [first] = sound.has() ?? [];
       // The player has nothing, or little, of the opening: the viewer went on from there.
       const late = first && (first[0] > LATE || video.currentTime > first[1] + LATE);
-      if (!named) live({ phase: 'unknown', late: Boolean(late) });
+      if (!named && !on) live({ phase: 'unknown', late: Boolean(late) });
       else if (status.phase === 'identified') live({ ...status, checking: false });
+      untold = rough && on && !theirs() ? on : null;
     } catch (err) {
       // What is on stays, when it cannot be checked any further.
       if (on && status.phase === 'identified') live({ ...status, checking: false });
@@ -274,7 +335,11 @@ function create(): AiApi {
       clearInterval(watch);
       mineNow.stop();
       left();
+      // AI transcription is what is offered then.
+      if (mine === run && status.phase === 'unknown') warm();
     }
+    // The words did not tell when they are said. Where somebody speaks may.
+    if (untold && mine === run) await sync(video, untold);
   };
 
   /** With what the player was given: the same engine, and never a place that is not there yet. */
@@ -284,6 +349,7 @@ function create(): AiApi {
     signal: AbortSignal,
     spawn: Spawn,
     idle: (on: boolean) => void,
+    early: (text: string) => void,
   ) => {
     const asr = new AsrWorker(
       spawn,
@@ -310,7 +376,12 @@ function create(): AiApi {
         const speech = await asr.listen(got.pcm, got.at);
         return { from: got.at, to: got.at + got.pcm.length / RATE, speech };
       };
-      return answer(file, await syncAsPlayed(video, from, linesOf(file), hear, signal, idle), {});
+      const soon = (p: Awaited<ReturnType<typeof placeOf>>) => {
+        const now = answer(file, p, {}, { ...LIMITS, enough: SOON });
+        if (now.status === 'moved') early(now.text);
+      };
+      const found = await syncAsPlayed(video, from, linesOf(file), hear, signal, idle, soon);
+      return answer(file, found, {});
     } finally {
       signal.removeEventListener('abort', stop);
       stop();
@@ -321,42 +392,71 @@ function create(): AiApi {
     const mine = ++run;
     const ac = new AbortController();
     let idle = false;
-    job = { stop: () => ac.abort(), waits: () => (idle ? stuck(video) : null) };
+    job = {
+      stop: () => ac.abort(),
+      waits: () => (!idle ? null : !video.paused && video.readyState > 2 ? 'watch' : stuck(video)),
+    };
+    globalThis.__tsdb?.synced(false);
     set({ phase: 'syncing' });
-    let early = false;
-    const put = (text: string) => {
-      if (mine === run) globalThis.__tsdb?.retime(sortCues(parseVtt(text)));
-    };
-    const soon = (text: string) => {
-      early = true;
-      put(text);
-    };
-    const text = serialize(cues);
+    /** A few lines are said somewhere in every film. */
+    const few = (lines: Cue[]) => video.duration > CLIP_S && spoken(lines).length < ENOUGH_LINES;
     try {
       const from = await sourceOf(video, bridge(video), ac.signal);
       const spawn = bridge(video, from);
-      const r = from.asPlayed
-        ? await syncByEar(video, text, ac.signal, spawn, (on) => {
-            idle = on;
-          })
-        : await runSync(
-            { media: video, text, format: 'vtt', config: {}, signal: ac.signal, early: soon },
-            { workerUrl: '', wasmUrl: chrome.runtime.getURL('subbot.wasm'), spawn },
-          );
+      const hear = async (lines: Cue[], early: (text: string) => void) => {
+        const text = serialize(lines);
+        if (few(lines)) return { status: 'unsure' as const, text, error: undefined, ok: false };
+        const r = from.asPlayed
+          ? await syncByEar(
+              video,
+              text,
+              ac.signal,
+              spawn,
+              (on) => {
+                idle = on;
+              },
+              early,
+            )
+          : await runSync(
+              { media: video, text, format: 'vtt', config: {}, signal: ac.signal, early },
+              { workerUrl: '', wasmUrl: chrome.runtime.getURL('subbot.wasm'), spawn },
+            );
+        return { ...r, ok: r.status === 'moved' || r.status === 'on-time' };
+      };
+      let early = false;
+      const put = async (text: string) => {
+        if (mine === run) await globalThis.__tsdb?.retime(sortCues(parseVtt(text)));
+      };
+      const r = await hear(cues, (text) => {
+        early = true;
+        void put(text);
+      });
       if (mine !== run) return;
-      const ok = r.status === 'moved' || r.status === 'on-time';
-      if (ok || early) put(r.text);
+      if (r.ok || early) await put(r.text);
+      if (mine !== run) return;
+      // The second one goes by the first. Where that cannot be told it is heard for itself.
+      const other = globalThis.__tsdb?.untimed() ?? [];
+      let both = true;
+      if (other.length && r.status !== 'failed') {
+        const s = await hear(other, () => {});
+        if (mine !== run) return;
+        both = s.ok;
+        if (both) globalThis.__tsdb?.retimeSecond(other, sortCues(parseVtt(s.text)));
+      }
+      globalThis.__tsdb?.synced(r.ok && both);
       set({
         phase: 'synced',
-        ok,
+        ok: r.ok && both,
         message:
-          r.status === 'moved'
-            ? 'sync.moved'
-            : ok
-              ? 'sync.already'
-              : r.status === 'failed'
-                ? explain(r.error)
-                : 'sync.unsure',
+          r.ok && !both
+            ? 'sync.second'
+            : r.status === 'moved'
+              ? 'sync.moved'
+              : r.ok
+                ? 'sync.already'
+                : r.status === 'failed'
+                  ? explain(r.error)
+                  : 'sync.unsure',
       });
     } catch (err) {
       // Stopped, or it could not be started at all.
@@ -503,11 +603,7 @@ function create(): AiApi {
           draw(cues) {
             if (mine !== run) return;
             if (cues.length) firstMs ??= performance.now() - pressed;
-            const now = cues.map((c) => ({
-              start: Math.round(c.start * 1000),
-              end: Math.round(c.end * 1000),
-              text: c.text,
-            }));
+            const now = inMs(cues);
             // Those from before an ad stay until they are written again.
             const old = before.filter((b) => !now.some((c) => c.start < b.end && c.end > b.start));
             lines = old.length ? sortCues([...old, ...now]) : now;
@@ -536,9 +632,7 @@ function create(): AiApi {
   return {
     translator: (to, at, changed) => new Translated(to, spawnHere(null, null, true), at, changed),
     warm() {
-      if (job) return;
-      const kept = () => ask('tsdb-has-model', { model: MODELS.fast.live });
-      warmUp(bridge(null), assets(MODELS.fast.live), kept).catch(() => {});
+      if (!job) warm();
     },
     sync(vid) {
       stop();
@@ -547,6 +641,11 @@ function create(): AiApi {
       if (video && isLive(video)) set({ phase: 'synced', ok: false, message: 'sync.unsure' });
       else if (video && cues?.length) void sync(video, cues);
       return status;
+    },
+    alone() {
+      if (status.phase !== 'synced' || status.message !== 'sync.second') return;
+      globalThis.__tsdb?.synced(true);
+      set({ phase: 'synced', ok: true, message: 'sync.moved' });
     },
     find(req) {
       // What was written stays until the film's own subtitle is there.
@@ -571,7 +670,19 @@ function create(): AiApi {
         return status;
       }
       globalThis.__tsdb?.clear();
-      void write(req, video);
+      const had = heard;
+      heard = null;
+      if (
+        had?.vid === req.vid &&
+        had.src === sourceNow(video) &&
+        (!req.spoken || req.spoken === had.language)
+      ) {
+        writes = req.vid;
+        lines = had.lines;
+        tongue = had.language;
+        globalThis.__tsdb?.write(req.vid, lines, tongue);
+      }
+      void write(req, video, lines);
       return status;
     },
     stop,
@@ -587,6 +698,14 @@ function create(): AiApi {
     },
   };
 }
+
+/** SubBot counts in seconds, the video's lines in milliseconds. */
+const inMs = (cues: readonly { start: number; end: number; text: string }[]): Cue[] =>
+  cues.map((c) => ({
+    start: Math.round(c.start * 1000),
+    end: Math.round(c.end * 1000),
+    text: c.text,
+  }));
 
 function titleOf(i: Identified): FoundTitle {
   const inShow = Boolean(i.season || i.episode);
@@ -614,6 +733,9 @@ function asLoad(cues: Cue[], i: Identified, vid: number): LoadRequest {
   };
 }
 
+/** So near, in milliseconds, a file is in time. */
+const IN_TIME = 300;
+
 /** Why nothing more is loaded. */
 const stuck = (video: HTMLVideoElement): Waits => (video.paused ? 'play' : 'load');
 
@@ -636,6 +758,14 @@ const hasLength = (video: HTMLVideoElement, signal: AbortSignal) =>
 const MOST = 24;
 /** Before so many of them nothing is sure. */
 const LEAST = 3;
+/**
+ * As sure as this, and the lines are moved while it goes on listening: it may be a minute or two
+ * until it is sure, as only what is played can be heard. Of 272 tries 4 were wrong by then.
+ */
+const SOON = 0.9;
+/** A video longer than this, in seconds, is not put in time by fewer lines than these. */
+const CLIP_S = 300;
+const ENOUGH_LINES = 12;
 
 /**
  * Auto sync where only what the player was given is there: those parts of it with the most lines,
@@ -648,6 +778,7 @@ async function syncAsPlayed(
   hear: (a: number, b: number) => Promise<Heard>,
   signal: AbortSignal,
   idle: (on: boolean) => void,
+  soon: (p: Awaited<ReturnType<typeof placeOf>>) => void,
 ) {
   const known: Heard[] = [];
   let now: Awaited<ReturnType<typeof placeOf>> | null = null;
@@ -669,6 +800,7 @@ async function syncAsPlayed(
     known.push(await hear(...part));
     if (known.length < LEAST) continue;
     now = await placeOf(lines, video, known);
+    if (now.sure >= SOON) soon(now);
     if (now.sure >= LIMITS.sure || now.strange >= LIMITS.sure || known.length >= MOST) return now;
   }
 }

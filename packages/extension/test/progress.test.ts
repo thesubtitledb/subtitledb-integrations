@@ -31,7 +31,7 @@ it('tells how far each model is, how soon the first line came, and how fast it g
   expect(labels(s)).toEqual([
     'Small model 25%',
     'Larger model 10%',
-    'First line after 0.4 s',
+    'First line took 0.4 s',
     'Speed 8.9×',
     'Language English',
   ]);

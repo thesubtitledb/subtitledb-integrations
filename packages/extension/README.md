@@ -16,15 +16,19 @@ two words on what is going on, "AI transcription" say, or "First line at 0:29". 
 black beside the picture it stands there. Pointed at, or pressed on a touch screen, it opens a menu that
 does the same as the popup, with a word on every button. It is there by itself when there is a film, playing or not:
 a video of two minutes or more that takes up a good part of the window. Until then there are only two
-small scripts on a page. The menu has "Search", "Auto identify video", "AI transcription" and "AI
+small scripts on a page. The label can be dragged anywhere on
+the video, with its menu, and stays there until the page is loaded again. Pressed twice it opens the
+search, ready to type. The X beside the label closes it for this video. A title that does not fit
+goes to its end while the mouse is on it. The lines are dragged by their words to where they are not
+in the way, stay there for the page, and go back when they are pressed twice. The menu has "Search", "Auto identify video", "AI transcription" and "AI
 translation", what runs with "Stop", the subtitle style, and with a subtitle on its timing in half-second
 steps, "Auto sync", its size, and hiding or removing it. All of it fades 2.5 s after the mouse stops and
 0.6 s after it leaves the video. While something runs, a mouse that rests on the menu keeps it for 8 s.
 The popup says the same as the label, and follows what is done on the video.
 "Details", while something runs, opens how far it is under that: the film as a strip with what was
 listened to and where somebody speaks, each model, how soon the first line came, the speed and the
-language, each only where it is known. "Close and remove subtitles" and "Close for this
-video" are for as long as the tab is open; Settings turns the label off for all,
+language, each only where it is known. "Close for this video" takes the
+subtitle off as well, for as long as the tab is open; Settings turns the label off for all,
 and turned on again it is back everywhere. The style page has
 presets, font, weight, size, text and background colour, text edge, background opacity
 and height; they apply on every site. Settings has the theme (dark by default, light, or
@@ -71,7 +75,15 @@ a line or two and again with more words, eight times at most, until the API is c
 and the file says at least half of what was heard at that moment. An episode is put on at once
 too, but as a show's episodes may open alike it goes on listening, and takes the subtitle off
 again when the later lines are others. The limits and what they were measured on are in
-[match.ts](../subbot/src/match.ts).
+[match.ts](../subbot/src/match.ts). Where nothing is found the label offers
+AI transcription, which begins with the lines that were heard.
+
+Where the address of the page or of the player's frame has the film's IMDb id, or a show's with the
+season and the episode, a file of that title that is as long as the video is put on at once. It goes
+on listening: an answer that names the same title is taken however sure it is, and its file, which is
+in time, replaces the first one; so does the file of another title that the API is sure of. Where the
+lines tell nothing, auto sync puts the first one in time. The sound is fetched three stretches ahead,
+and the next lines are written down while a lookup is out.
 
 The player is never touched to be listened to: no jump, no other speed, no silence. The sound is
 read from the file, or from the playlist the page has fetched. For a player that feeds the video
@@ -99,8 +111,14 @@ time, picture and all, as the sound in it lies in too many small pieces: AI tran
 "Auto sync" puts the subtitle on screen in time with the sound, with the engine of the CDN
 loader: [auto sync](../autosync/README.md) hears where somebody speaks in a few short
 stretches, without the speech model. Where only what the player has loaded is there, it takes the
-parts of that with the most lines, and more as it plays. A file that cannot be placed surely stays
-as it is.
+parts of that with the most lines, and more as it plays: the lines are moved as soon as their place
+is likely, and it goes on listening until it is sure. A file that cannot be placed surely stays as it
+is, and so does one of fewer than 12 lines on a video longer than five minutes.
+
+The first subtitle is put in time first. The second is then timed to the first, whose lines begin
+when its own do, whatever the languages are; where that cannot be told it is heard by itself. A green
+tick on the button says that both are in time, until one of them is moved or replaced. "Sync" shows
+how far the lines were moved, and "Reset" goes back to the times in the file.
 
 "AI transcription" runs SubBot, the same code as the site and the CDN loader, inside the
 extension, and writes what is said: it does not look for a file, as the other button does that.
@@ -169,6 +187,9 @@ call it.
 | `src/overlay.ts`                       | a closed shadow root over the video's rectangle, with the label and its menu; a text track when the video itself is fullscreen                      |
 | `src/progress.ts`                      | what "Details" in the menu shows of a run                                                                                                           |
 | `src/spot.ts`, `src/film.ts`           | waits until there is a film, and what counts as one                                                                                                 |
+| `src/pair.ts`                          | how well the second subtitle meets the first, and the last seconds between them                                                                     |
+| `src/glide.ts`                         | moves a title that does not fit, while the mouse is on it                                                                                           |
+| `src/lift.ts`                          | the lines dragged to another place, and back                                                                                                        |
 | `src/background.ts`                    | puts the bar on that film, looks things up for the search on it, and downloads the model at install                                                 |
 | `src/searchbox.ts`                     | the search on the video                                                                                                                             |
 | `src/keys.ts`                          | keeps what is typed there from the page                                                                                                             |

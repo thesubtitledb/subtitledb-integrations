@@ -89,7 +89,7 @@ describe('what is shown of a run', () => {
 
   it('that a paused video has to play', () => {
     const none = { ...hearing, said: [] };
-    expect(lineFor({ ...none, waits: 'play' }).more).toBe('Press play first');
+    expect(lineFor({ ...none, waits: 'play' }).more).toBe('Press play to start');
     // Pressed before the player had loaded anything.
     const early = {
       phase: 'loading',
@@ -98,11 +98,12 @@ describe('what is shown of a run', () => {
       total: 9,
       quality: 'fast',
     } as const;
-    expect(lineFor({ ...early, waits: 'play' }).text).toBe('Press play first');
-    expect(lineFor({ ...none, waits: 'load' }).more).toBe('Waiting for the video');
+    expect(lineFor({ ...early, waits: 'play' }).text).toBe('Press play to start');
+    expect(lineFor({ ...none, waits: 'load' }).more).toBe('Waiting for the video to load');
     // What it heard stays.
     expect(lineFor({ ...hearing, waits: 'load' }).more).toBe('Said last');
-    expect(stepsFor({ ...hearing, waits: 'load' })[1]?.more).toBe('Waiting for the video');
+    expect(lineFor({ phase: 'syncing', waits: 'watch' }).more).toBe('Listening while you watch');
+    expect(stepsFor({ ...hearing, waits: 'load' })[1]?.more).toBe('Waiting for the video to load');
   });
 
   it('nothing once it is over', () => {
@@ -136,7 +137,7 @@ describe('the label on the video', () => {
     // The same words all the way, also while it looks something up.
     for (const doing of ['hear', 'ask'] as const)
       expect(says({ ...hearing, doing })).toEqual({ text: 'Auto identify video', busy: true });
-    expect(says({ ...hearing, waits: 'play' }).text).toBe('Press play first');
+    expect(says({ ...hearing, waits: 'play' }).text).toBe('Press play to start');
     expect(says({ phase: 'syncing' }).text).toBe('Auto sync');
   });
 
@@ -159,7 +160,7 @@ describe('the label on the video', () => {
     expect(says(named, { lines: true, first: 107 }).text).toBe('First line at 1:47');
     expect(says(named, { lines: true }).text).toBe('Subtitles');
     expect(says({ phase: 'unknown' })).toEqual({
-      text: "Couldn't detect title. Search instead.",
+      text: 'Nothing found. Try AI transcription?',
       busy: false,
       none: true,
     });

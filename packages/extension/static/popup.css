@@ -673,6 +673,16 @@ input[type="range"]::-moz-range-thumb {
 .syncrow .pill {
   color: var(--ink);
 }
+.tick {
+  display: flex;
+  color: var(--green);
+}
+.tick[hidden] {
+  display: none;
+}
+.tick svg {
+  stroke-width: 2.6;
+}
 .now2 {
   display: flex;
   align-items: center;
@@ -831,9 +841,16 @@ input[type="range"]::-moz-range-thumb {
   width: 30px;
   height: 45px;
 }
+.sugg li div {
+  flex: 1;
+  min-width: 0;
+}
 .sugg b {
   font-weight: 600;
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sugg small {
   color: var(--ink-2);

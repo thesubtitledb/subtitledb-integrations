@@ -90,11 +90,14 @@ function linesOf(spans: readonly Span[]): Line[] {
     });
 }
 
-/** The speeds a file can have against the film, and how often that is. */
+/**
+ * The speeds a file can have against the film, and how often that is. A thousandth is less than
+ * a second in a short film, where a few stretches take chance for it: only a long one shows it.
+ */
 export const RATES: ReadonlyArray<[rate: number, often: number]> = [
   [1, 0.9],
-  [1.001, 0.01],
-  [1 / 1.001, 0.01],
+  [1.001, 0.0003],
+  [1 / 1.001, 0.0003],
   [25 / 23.976, 0.015],
   [23.976 / 25, 0.015],
   [25 / 24, 0.01],
