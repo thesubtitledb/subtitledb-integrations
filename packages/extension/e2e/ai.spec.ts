@@ -263,6 +263,8 @@ test('a press is answered at once, also where its part of the extension is still
   for (const name of ['AI transcription', 'Auto identify video']) {
     const page = await context.newPage();
     await page.goto(`${ORIGIN}/player.html?long=700`);
+    // Firefox plays nothing in a tab behind another.
+    await page.bringToFront();
     await page.mouse.move(200, 200);
     await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain(name);
     await barButton(page, name);
@@ -388,7 +390,8 @@ test('the bar comes by itself on a film, and what belongs to one goes with it', 
   await page.evaluate(() => (globalThis as unknown as { next(s: number): void }).next(1100));
   await page.mouse.move(200, 200);
   await expect.poll(() => barButtons(page)).toContain('Auto identify video');
-  expect(await showing(popup)).toBe('');
+  // At once, or as soon as the length of the new one is known.
+  await expect.poll(() => showing(popup), { timeout: 2000 }).toBe('');
   const again = await openPopup(context, page.url());
   await expect(again.locator('#now')).toBeHidden();
 });
