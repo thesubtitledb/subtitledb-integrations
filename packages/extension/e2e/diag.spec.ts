@@ -1,4 +1,8 @@
-import { ORIGIN, openPopup, test } from './fixtures.js';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type BrowserContext, firefox } from '@playwright/test';
+import { ORIGIN, test } from './fixtures.js';
 
 const look = () => {
   const v = document.querySelector('video') as HTMLVideoElement;
@@ -33,28 +37,38 @@ const hear = () => {
   ])
     v.addEventListener(e, () => w.ev.push(e));
 };
-for (const way of ['plain', 'front', 'popup'])
-  test(`diag ${way}`, async ({ context }) => {
-    test.setTimeout(100_000);
-    for (const n of [1, 2]) {
-      const page = await context.newPage();
-      page.on('console', (m) => console.log('R', way, n, 'console', m.text().slice(0, 200)));
-      await page.goto(`${ORIGIN}/player.html?long=700`);
-      if (way !== 'plain') await page.bringToFront();
-      await page.evaluate(hear);
-      for (let i = 0; i < 4; i++) {
-        console.log('R', way, n, 'first', await page.evaluate(look));
-        await page.waitForTimeout(700);
-      }
-      if (way === 'popup') {
-        await openPopup(context, page.url());
-        await page.bringToFront();
-      }
-      await page.evaluate(() => (globalThis as unknown as { next(s: number): void }).next(1100));
-      for (let i = 0; i < 6; i++) {
-        console.log('R', way, n, 'second', await page.evaluate(look));
-        await page.waitForTimeout(700);
-      }
-      await page.close();
+
+const run = async (way: string, context: BrowserContext) => {
+  for (const n of [1, 2]) {
+    const page = await context.newPage();
+    await page.goto(`${ORIGIN}/player.html?long=700`);
+    await page.evaluate(hear);
+    for (let i = 0; i < 2; i++) {
+      await page.waitForTimeout(1000);
+      console.log('R', way, n, 'first', await page.evaluate(look));
     }
+    await page.evaluate(() => (globalThis as unknown as { next(s: number): void }).next(1100));
+    for (let i = 0; i < 3; i++) {
+      await page.waitForTimeout(1000);
+      console.log('R', way, n, 'second', await page.evaluate(look));
+    }
+    await page.close();
+  }
+};
+test('diag with', async ({ context }) => run('WITH', context));
+const bare = async (prefs: Record<string, string | number | boolean>) =>
+  firefox.launchPersistentContext(await mkdtemp(join(tmpdir(), 'tsdb-bare-')), {
+    channel: 'moz-firefox',
+    ...(process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {}),
+    firefoxUserPrefs: { 'media.autoplay.default': 0, ...prefs },
   });
+test('diag without', async () => {
+  const context = await bare({});
+  await run('WITHOUT', context);
+  await context.close();
+});
+test('diag without, own sound', async () => {
+  const context = await bare({ 'media.cubeb.sandbox': false });
+  await run('WITHOUT-nosandbox', context);
+  await context.close();
+});
