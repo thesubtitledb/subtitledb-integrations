@@ -88,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1]
+        part: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: packages/extension
@@ -119,5 +119,15 @@ jobs:
           "$RUNNER_TEMP/firefox/firefox" --version
           echo "FIREFOX_BIN=$RUNNER_TEMP/firefox/firefox" >> "$GITHUB_ENV"
 
+      # Without a sound card Firefox opens no second video, with or without the extension.
+      - name: A sound card that is not heard
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink
+          pactl list short sinks
+
       - name: End to end
-        run: npm run e2e:firefox -- diag.spec.ts
+        run: npm run e2e:firefox -- --shard=${{ matrix.part }}/4
