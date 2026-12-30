@@ -185,12 +185,12 @@ async function findLabel(page: Page) {
     (n) => n.role?.value === 'button' && n.properties?.some((p) => p.name === 'expanded'),
   );
   let at: readonly [number, number] | null = null;
-  let box = { x: 0, width: 0 };
+  let box = { x: 0, y: 0, width: 0 };
   if (node) {
     const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: node.backendDOMNodeId });
     const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = model.content;
     at = [(x1 + x3) / 2, (y1 + y3) / 2];
-    box = { x: x1, width: x3 - x1 };
+    box = { x: x1, y: y1, width: x3 - x1 };
   }
   await cdp.detach();
   return node && at ? { name: String(node.name?.value), at, box } : null;
@@ -201,6 +201,20 @@ export async function barBox(page: Page) {
   const is = await label(page);
   if (!is) throw new Error('no label');
   return is.box;
+}
+
+/** Where a button of the menu on the video is, without pointing at anything. */
+export async function place(page: Page, name: string) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('Accessibility.enable');
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  const node = nodes.find((n) => n.role?.value === 'button' && n.name?.value === name);
+  expect(node, `a button named ${name}`).toBeTruthy();
+  const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: node?.backendDOMNodeId });
+  await cdp.detach();
+  const [x1 = 0, y1 = 0, , , x3 = 0] = model.content;
+  return { x: x1, y: y1, width: x3 - x1 };
 }
 
 /** Points at the label, which opens the menu. */
@@ -232,16 +246,23 @@ export async function named(page: Page, role: string): Promise<string[]> {
  * A button in the menu on the video. That lives in a closed shadow root, which no selector
  * reaches, so it is found in the accessibility tree and clicked where it is drawn.
  */
-export async function barButton(page: Page, name: string | RegExp, role = 'button'): Promise<void> {
+export async function barButton(
+  page: Page,
+  name: string | RegExp,
+  role = 'button',
+  /** The last of that name: Close is in the menu too, after the X beside the label. */
+  last = false,
+): Promise<void> {
   if (role === 'button') await openBar(page);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('DOM.enable');
   await cdp.send('Accessibility.enable');
   const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-  const node = nodes.find((n) => {
+  const all = nodes.filter((n) => {
     const is = String(n.name?.value);
     return n.role?.value === role && (typeof name === 'string' ? is === name : name.test(is));
   });
+  const node = all.at(last ? -1 : 0);
   expect(node, `a ${role} named ${name}`).toBeTruthy();
   // On a small video the menu is scrolled.
   await cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: node?.backendDOMNodeId });

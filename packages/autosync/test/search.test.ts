@@ -22,6 +22,7 @@ describe('where a file belongs on the film', () => {
     ['on time', (t: number) => t],
     ['seconds early', (t: number) => t - 4.2],
     ['minutes late', (t: number) => t + 97],
+    ['a thousandth slow', (t: number) => t * 1.001 - 3],
     ['made for 25 pictures a second', (t: number) => (t * 23.976) / 25],
     ['made for 23.976 pictures a second, and late', (t: number) => (t * 25) / 23.976 + 6],
   ])('%s', async (_, at) => {
@@ -122,6 +123,20 @@ describe('where a file belongs on the film', () => {
     const p = await search(given, { ...lost, hear }, () => {});
     expect(off(p, given, lines)).toBeLessThan(0.3);
     await expect(search(given, { ...lost, hear })).rejects.toThrow('gone');
+  });
+
+  it('listens for a file as long as it needs, whatever was heard for others', async () => {
+    // Twenty stretches in which nobody speaks tell nothing of this one.
+    const known: Heard[] = [];
+    for (let at = 0; known.length < LIMITS.most && at < duration - 10; at += 10)
+      if (!speech.some(([x, y]) => x < at + 10 && y > at))
+        known.push({ from: at, to: at + 10, speech: [] });
+    while (known.length < LIMITS.most) known.push({ from: 0, to: 0, speech: [] });
+    const s = sound(speech, duration);
+    const given = file((x) => x + 3);
+    const p = await search(given, { ...s, hear: s.hear, known });
+    expect(p.sure).toBeGreaterThan(LIMITS.sure);
+    expect(off(p, given, lines)).toBeLessThan(0.3);
   });
 
   it('needs no sound for the next file when enough of the film was heard', async () => {

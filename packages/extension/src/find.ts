@@ -50,6 +50,10 @@ export interface FindOptions {
   languages: string[];
   signal: AbortSignal;
   onProgress(p: Progress): void;
+  /** All that was written down so far, for whoever goes on with it. */
+  onHeard(cues: readonly Cue[], language: string): void;
+  /** What the page says it is: an answer that says the same need not be as sure. */
+  page?: { imdb: string; season: number; episode: number } | null;
   /** Puts the subtitle on. For an episode it goes on being checked after. */
   onFound(got: IdentifiedText, checking: boolean): Promise<void>;
   /** It was another episode: takes it off. */
@@ -65,7 +69,7 @@ export type Ears = Pick<
 export async function findBySound(
   sound: Sound,
   asr: Ears,
-  { spoken, languages, signal, onProgress, onFound, onWrong }: FindOptions,
+  { spoken, languages, signal, page, onProgress, onHeard, onFound, onWrong }: FindOptions,
 ): Promise<boolean> {
   const client = createClient({ client: CLIENT });
   const cues: Cue[] = [];
@@ -91,6 +95,8 @@ export async function findBySound(
       doing,
     });
 
+  const same = (imdb: string, season = 0, episode = 0) =>
+    page?.imdb === imdb && page.season === season && page.episode === episode;
   const deps = {
     client,
     languages,
@@ -99,7 +105,7 @@ export async function findBySound(
     early: {
       hits: EARLY.hits,
       sure: (t: CueTitle, confidence: number) =>
-        confidence >= (t.episode ? EARLY.episode : EARLY.film),
+        same(t.imdb, t.season, t.episode) || confidence >= (t.episode ? EARLY.episode : EARLY.film),
     },
   };
 
@@ -134,11 +140,34 @@ export async function findBySound(
       tell('hear');
       return false;
     }
-    const checking = Boolean(got.identified.season || got.identified.episode);
+    const { imdb_id: imdb, season, episode } = got.identified;
+    const checking = Boolean(season || episode) && !same(imdb, season, episode);
     await onFound(got, checking);
     if (!checking) return true;
     shown = { got, asked };
     return false;
+  };
+
+  /** A lookup is out while the next words are written down. */
+  let asking: Promise<void> | null = null;
+  let done = false;
+  let broke: { err: unknown } | null = null;
+  const look = () => {
+    asking ??= (async () => {
+      let had: number;
+      do {
+        had = cues.length;
+        done = await known();
+        // More was said in the meantime.
+      } while (!done && cues.length > had);
+    })()
+      .catch((err) => {
+        broke = { err };
+      })
+      .finally(() => {
+        asking = null;
+      });
+    return asking;
   };
 
   const film = new Ahead(sound);
@@ -147,12 +176,14 @@ export async function findBySound(
   const early = (at: number) => at < (cues[0]?.start ?? at) + FIRST;
   /**
    * The next part, fetched while the one before is written down. Short ones until enough was
-   * said to name most films, then longer ones: those are heard better. While nobody speaks it
-   * reads far ahead, but for a player's own sound: that is only there as far as it has loaded.
+   * said to name most films, then longer ones: those are heard better. It is fetched far ahead,
+   * but for a player's own sound: that is only there as far as it has loaded.
    */
   const read = (at: number, silent: boolean) => {
-    if (cues.length || !silent || sound.has?.()) return film.read(at, early(at) ? PART : LIVE.size);
+    const size = early(at) ? PART : LIVE.size;
+    if (sound.has?.()) return film.read(at, size);
     film.fetch(at, OPENING);
+    if (cues.length || !silent) return film.read(at, size, PART);
     return film.read(at, STRETCH, 1);
   };
 
@@ -193,6 +224,7 @@ export async function findBySound(
       const first = await write(how.language);
       const r = lang ? first : await englishFirst(first, speechIn(w.heard), clear, write);
       signal.throwIfAborted();
+      if (done) return true;
       const lines = linesFrom(r, w.heard, w.t1, 'live').cues;
       cues.push(...lines);
       wordless = !cues.length;
@@ -201,14 +233,21 @@ export async function findBySound(
         tongues.set(r.lang, n);
         if (n > 1) lang = r.lang;
       }
+      if (lines.length) onHeard(cues, language() ?? '');
     }
     to = at;
     tell('hear');
-    const done = await known();
+    const asked = look();
+    if (shown || heard.last || questions >= EARLY.tries) await asked;
     signal.throwIfAborted();
+    if (broke) break;
     if (done) return true;
     if (heard.last || (!shown && questions >= EARLY.tries)) break;
   }
+  if (asking) await asking;
+  signal.throwIfAborted();
+  if (broke) throw (broke as { err: unknown }).err;
+  if (done) return true;
   // Nothing spoke against it as far as could be heard.
   if (shown) return true;
   if (failed) throw failed;

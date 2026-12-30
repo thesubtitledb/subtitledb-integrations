@@ -129,12 +129,12 @@ namespace SubtitleDb.Core.Sync
         /// <summary>A line that ends from 0.6 s before speech gives way to a pause to 1.2 s after it, by 0.3 s.</summary>
         private static readonly double[] Ends = { 0.11, 1.02, 1.68, 0.95, -0.29, -0.42 };
 
-        /// <summary>The speeds a file can have against the film, and how often that is.</summary>
+        /// <summary>The speeds a file can have against the film, and how often that is. A thousandth is less than a second in a short film, where a few stretches take chance for it: only a long one shows it.</summary>
         private static readonly (double Rate, double Often)[] Rates =
         {
             (1, 0.9),
-            (1.001, 0.01),
-            (1 / 1.001, 0.01),
+            (1.001, 0.0003),
+            (1 / 1.001, 0.0003),
             (25 / 23.976, 0.015),
             (23.976 / 25, 0.015),
             (25 / 24d, 0.01),

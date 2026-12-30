@@ -75,7 +75,7 @@ export interface Pace {
 export type AiStatus = { find?: boolean } & AiPhase;
 
 /** There is no more to hear for now: the player has to `load` it, or be made to `play` first. */
-export type Waits = 'load' | 'play' | null;
+export type Waits = 'load' | 'play' | 'watch' | null;
 
 type AiPhase =
   | { phase: 'idle' }
@@ -148,12 +148,20 @@ export interface Loaded {
   id: number;
   count: number;
   offsetMs: number;
+  /** By how much auto sync has moved it, before that offset. */
+  autoMs: number;
   /** Hides both subtitles. */
   hidden: boolean;
   /** The title the file was found under; none for a file from disk. */
   hint?: MediaHint;
   second: Second | null;
+  /** Auto sync put it in time. Moved by hand since, it is no longer said: see `inSync`. */
+  synced?: boolean;
 }
+
+/** Auto sync has put what is on the video in time, and it is still there. */
+export const inSync = (l: Loaded | null): boolean =>
+  Boolean(l?.synced && !l.offsetMs && !l.second?.offsetMs && l.second?.timed !== false);
 
 /** The second subtitle, drawn with the first. */
 export interface Second {
@@ -166,6 +174,8 @@ export interface Second {
   hidden: boolean;
   /** Its lines were found to begin with the first one's, so the timing can be trusted. */
   timed: boolean;
+  /** Auto sync heard where it belongs by itself. */
+  heard?: boolean;
 }
 
 export interface FrameScan {
@@ -209,8 +219,8 @@ export interface Asks {
   /** The file that fits best, or null when there is none in this language. */
   'tsdb-subtitle': {
     /** `skip`: so many of the best were not it. */
-    ask: { hint: MediaHint; language: string; video: FitVideo; skip?: number };
-    got: Omit<LoadRequest, 'vid'> | null;
+    ask: { hint: MediaHint; language: string; video: FitVideo; skip?: number; sure?: boolean };
+    got: (Omit<LoadRequest, 'vid'> & { name?: string }) | null;
   };
 }
 

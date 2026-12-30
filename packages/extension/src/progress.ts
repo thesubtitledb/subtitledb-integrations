@@ -124,6 +124,8 @@ export class RunView {
 
 /** Of the video, for the strip, in parts of its length: where somebody speaks, and the viewer. */
 export interface Near {
+  /** What auto sync has moved the lines by. */
+  autoMs?: number;
   translation: Translation | null;
   /** What the label says. */
   label: string;

@@ -49,9 +49,9 @@ export interface Episode {
   episodeTitle?: string;
 }
 
-// S1:E3, S01E03, S1 E3, S1.E3, S1 - E3, "Season 1 Episode 3", "Season 1, Ep. 3", 1x03.
+// S1:E3, S01E03, S1 E3, S1.E3, S1 - E3, S1 · E3, "Season 1 Episode 3", "Season 1, Ep. 3", 1x03.
 const EPISODE: RegExp[] = [
-  /\bS(?:eason)?\s*(\d{1,3})\s*[:.,\s-]*\s*E(?:p(?:isode)?\.?)?\s*(\d{1,4})\b/i,
+  /\bS(?:eason)?\s*(\d{1,3})\s*[:.,\s·•|–—-]*\s*E(?:p(?:isode)?\.?)?\s*(\d{1,4})\b/i,
   /\bSeason\s+(\d{1,3})\s*[,:-]?\s*(?:Episode|Ep\.?)\s*(\d{1,4})\b/i,
   /\b(\d{1,2})x(\d{2,3})\b/,
 ];
@@ -65,7 +65,7 @@ export function parseEpisode(text: string): Episode {
     const out: Episode = { season: Number(m[1]), episode: Number(m[2]) };
     const rest = t
       .slice((m.index ?? 0) + m[0].length)
-      .replace(/^[\s:.,"'“—–-]+|["'”]+$/g, '')
+      .replace(/^[\s:.,·•|"'“—–-]+|["'”]+$/g, '')
       .trim();
     if (rest) out.episodeTitle = rest;
     return out;

@@ -71,7 +71,9 @@ export function stepsFor(s: AiStatus): Step[] {
   }
 }
 
-const waiting = (w: 'load' | 'play') => t(w === 'play' ? 'ai.why.notStarted' : 'ai.waits');
+/** For the sound of a player that loads as it plays there is nothing wrong in waiting. */
+const waiting = (w: 'load' | 'play' | 'watch') =>
+  t(w === 'play' ? 'ai.why.notStarted' : w === 'watch' ? 'sync.watch' : 'ai.waits');
 
 /**
  * The same in one line, for the menu on the video, and what goes under it: the last words that
@@ -107,6 +109,9 @@ export function lineFor(s: AiStatus): { text: string; more: string; part?: numbe
     more: (at?.part === undefined || at.value ? also?.label : at.more) || at?.more || '',
   };
 }
+
+/** Naming found nothing, and the text offers AI transcription: a press on it starts that. */
+export const offersAi = (s: AiStatus) => s.phase === 'unknown' && !s.late;
 
 /** What the label needs to know beside what runs. */
 export interface Around {

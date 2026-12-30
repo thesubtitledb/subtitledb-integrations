@@ -224,7 +224,7 @@ test.describe('AI translation', () => {
     await barChoose(page, 'Translate to', 'es');
     // There is a Spanish one, which is offered first.
     await expect.poll(() => said(page), { timeout: 30_000 }).toContain('Spanish subtitles found');
-    await barButton(page, 'Translate anyway');
+    await barButton(page, 'No, translate with AI');
     await expect.poll(async () => (await now())?.to).toBe('es');
     await expect.poll(async () => (await now())?.phase, { timeout: 90_000 }).toBe('translated');
     // The popup has the same language and the same Stop.
@@ -239,7 +239,7 @@ test.describe('AI translation', () => {
     // From the menu's first page it is one press.
     await barChoose(page, 'Translate to', 'es');
     await expect.poll(() => said(page), { timeout: 30_000 }).toContain('Spanish subtitles found');
-    await barButton(page, 'Translate anyway');
+    await barButton(page, 'No, translate with AI');
     await expect.poll(async () => (await now())?.phase, { timeout: 90_000 }).toBe('translated');
     await over(page);
     await barButton(page, 'AI translation: Stop');

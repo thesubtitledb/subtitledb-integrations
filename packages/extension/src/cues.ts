@@ -52,7 +52,7 @@ export function stacked(upper: readonly Cue[], lower: readonly Cue[]): Cue[] {
 }
 
 /** The value of `a`, which is sorted, nearest to `t`, less `t`. */
-function gap(a: readonly number[], t: number): number {
+export function gap(a: readonly number[], t: number): number {
   let lo = 0;
   let hi = a.length;
   while (lo < hi) {
@@ -155,6 +155,20 @@ function decode(s: string): string {
     }
     return ENTITIES[e.toLowerCase()] ?? m;
   });
+}
+
+/** By how much most lines were moved, in milliseconds. Some may be gone. */
+export function movedBy(was: readonly Cue[], now: readonly Cue[]): number {
+  const by: number[] = [];
+  let i = 0;
+  for (const c of now) {
+    let at = i;
+    while (at < was.length && was[at]?.text !== c.text) at++;
+    if (at === was.length) continue;
+    by.push(c.start - (was[at] as Cue).start);
+    i = at + 1;
+  }
+  return Math.round(by.sort((a, b) => a - b)[by.length >> 1] ?? 0);
 }
 
 /** "+1.5 s", "-0.25 s", "0 s": the offset as the popup shows it. */

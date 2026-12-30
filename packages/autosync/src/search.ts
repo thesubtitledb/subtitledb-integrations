@@ -72,6 +72,8 @@ export async function search(
   };
   let end = 0;
   let asked = 0;
+  /** Of those, the ones heard for this file: what others needed is not held against it. */
+  let own = 0;
   let close = 0;
   let said: Placed | null = null;
   /** A tenth of a second is not worth moving the lines again for. */
@@ -97,7 +99,10 @@ export async function search(
     while (next.length < (now && !few ? 1 : first)) {
       let from: number | null = null;
       if (!now || few || now.sure < sure) {
-        if (asked < most) from = plan.stretch(asked++, taken);
+        if (own < most) {
+          from = plan.stretch(asked++, taken);
+          own++;
+        }
       } else if (close++ < closer) {
         for (const at of now.open) from ??= plan.pick(at, taken);
       }

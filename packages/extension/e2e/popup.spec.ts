@@ -1,14 +1,18 @@
 import type { Page } from '@playwright/test';
 import {
   alignTo,
+  barBox,
   barButton,
   barButtons,
   barShown,
   EXTENSION_ID,
   expect,
+  named,
   ORIGIN,
   openPopup,
+  place,
   SRT,
+  said,
   showing,
   tabIds,
   test,
@@ -248,6 +252,9 @@ test('the bar can be closed for a video, and turned off for all', async ({ open 
   };
   await over();
   await expect.poll(() => barButtons(page)).toContain('Close for this video');
+  // The X beside the label does it, and so does the menu's own.
+  const closes = (await barButtons(page)).filter((b) => b === 'Close for this video');
+  expect(closes).toHaveLength(2);
   await barButton(page, 'Close for this video');
   await gone();
   // Nor when the popup is opened on it again.
@@ -259,7 +266,7 @@ test('the bar can be closed for a video, and turned off for all', async ({ open 
   await page.reload();
   await over();
   await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Close for this video');
-  await barButton(page, 'Close for this video');
+  await barButton(page, 'Close for this video', 'button', true);
   await gone();
   again = await openPopup(popup.context(), page.url());
   await again.locator('#setBtn').click();
@@ -269,6 +276,46 @@ test('the bar can be closed for a video, and turned off for all', async ({ open 
   await expect.poll(() => barButtons(page)).toContain('Auto identify video');
   await again.locator('#barOn').uncheck();
   await gone();
+});
+
+test('the label is dragged out of the way, and its menu comes along', async ({ open }) => {
+  const { page } = await open('/player.html?long=600');
+  await page.bringToFront();
+  await page.mouse.move(400, 300);
+  await page.mouse.move(410, 310);
+  await expect.poll(() => barButtons(page)).toContain('AI transcription');
+  const at = await barBox(page);
+  const drag = async (dx: number, dy: number) => {
+    const b = await barBox(page);
+    await page.mouse.move(b.x + 20, b.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 20 + dx / 2, b.y + 8 + dy / 2, { steps: 4 });
+    await page.mouse.move(b.x + 20 + dx, b.y + 8 + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  const player = await page.evaluate(() =>
+    (document.querySelector('video') as HTMLVideoElement).getBoundingClientRect().toJSON(),
+  );
+  await drag(120, 60);
+  await expect.poll(async () => Math.round((await barBox(page)).x - at.x)).toBe(120);
+  expect(Math.round((await barBox(page)).y - at.y)).toBe(60);
+  // The menu is still open, under it.
+  const search = await place(page, 'Search');
+  expect(Math.abs(search.x - at.x - 120)).toBeLessThan(30);
+  expect(search.y).toBeGreaterThan(at.y + 60);
+
+  // In the far corner it stays on the video, and the menu opens upwards and to the left.
+  await drag(player.width, player.height);
+  const corner = await barBox(page);
+  expect(corner.x + corner.width).toBeLessThan(player.x + player.width);
+  expect(corner.y).toBeLessThan(player.y + player.height - 20);
+  expect(corner.y).toBeGreaterThan(player.y + player.height - 60);
+  const up = await place(page, 'Search');
+  expect(up.y).toBeLessThan(corner.y);
+  expect(up.x + up.width).toBeLessThan(player.x + player.width);
+  // It was no press, and the buttons do what they did.
+  await barButton(page, 'Search');
+  await expect.poll(() => named(page, 'button')).toContain('Back');
 });
 
 test('suggestions lead to a show, its seasons and an episode', async ({ open }) => {
@@ -440,7 +487,7 @@ test('says why on a page extensions cannot touch', async ({ context }) => {
   await page.goto('chrome://version');
   const id = (await tabIds(context)).find((t) => !before.includes(t));
   const popup = await openPopup(context, id ?? 0);
-  await expect(popup.locator('#noticeTitle')).toHaveText('Not on this page');
+  await expect(popup.locator('#noticeTitle')).toHaveText("Doesn't work on this page");
   await expect(popup.locator('#search')).toBeHidden();
 });
 
@@ -451,7 +498,7 @@ test('a typed search with no match says so', async ({ open }) => {
   await expect(popup.locator('#rstate')).toHaveText('No match', { timeout: 20_000 });
   // No src yet on these videos: it can be asked for, and says what it waits for.
   await popup.locator('#aiStart').click();
-  await expect(popup.locator('#ai')).toContainText('Press play first');
+  await expect(popup.locator('#ai')).toContainText('Press play to start');
 });
 
 test('the worker frame refuses to start a worker without the extension’s token', async ({
@@ -485,4 +532,55 @@ test('an ad on the page that never ends loading holds nothing up', async ({ cont
   await expect(popup.locator('#findBtn')).toBeVisible();
   await popup.locator('#file').setInputFiles(SRT);
   await expect.poll(() => showing(popup), { timeout: 5000 }).toBe('Hello from a file');
+});
+
+test('a title that does not fit goes to its end under the mouse', async ({ open }) => {
+  const { page, popup } = await open('/player.html?long=600');
+  const long = 'A Film With a Name That Is Much Too Long for Its Row, and the End of It';
+  await popup.context().route(/\/search\/suggest/, (r) =>
+    r.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: {
+        results: [long, 'Short'].map((name, i) => ({
+          imdb: `tt000000${i + 1}`,
+          name,
+          year: 2007,
+          media_type: 'movie',
+          subtitle_count: 3,
+        })),
+      },
+    }),
+  );
+  await popup.locator('#q').fill('a film');
+  const titles = popup.locator('#suggest b');
+  await expect(titles).toHaveCount(2);
+  const at = (i: number) =>
+    titles.nth(i).evaluate((e) => Number.parseFloat(getComputedStyle(e).textIndent));
+  expect(await at(0)).toBe(0);
+  await titles.nth(0).hover();
+  await expect.poll(() => at(0), { timeout: 10_000 }).toBeLessThan(-30);
+  // Its end can be read before it goes back.
+  const over = await titles.nth(0).evaluate((e) => {
+    const [a] = e.getAnimations();
+    a?.pause();
+    if (a) a.currentTime = Number(a.effect?.getTiming().duration) / 2 + 100;
+    const r = document.createRange();
+    r.selectNodeContents(e);
+    return r.getBoundingClientRect().right - e.getBoundingClientRect().right;
+  });
+  expect(Math.abs(over)).toBeLessThan(3);
+  // It is back as it was once the mouse is on another, and that one fits.
+  await titles.nth(1).hover();
+  expect([await at(0), await at(1)]).toEqual([0, 0]);
+
+  // The same in the search on the video.
+  await page.bringToFront();
+  await page.mouse.move(400, 300);
+  await page.mouse.move(410, 310);
+  await expect.poll(() => barButtons(page)).toContain('Search');
+  // Pressed twice, the label is the search, ready to type.
+  const label = await place(page, 'Subtitles');
+  await page.mouse.dblclick(label.x + label.width / 2, label.y + 8);
+  await page.keyboard.type('a film');
+  await expect.poll(() => said(page), { timeout: 10_000 }).toContain(long);
 });

@@ -34,7 +34,43 @@ export function outdated(doc: Document): boolean {
   return Boolean(had && had.page !== now.page && had.title !== now.title);
 }
 
+/** The one film or show that an address names by its IMDb id, and the episode beside that. */
+export function idIn(address: string): { id: string; season?: number; episode?: number } | null {
+  let a = address;
+  try {
+    a = decodeURIComponent(address);
+  } catch {
+    // As it is, then.
+  }
+  const ids = [...a.matchAll(/(?<![a-z0-9])tt\d{7,8}(?!\d)/gi)];
+  const id = ids[0]?.[0].toLowerCase();
+  // Of several, none is the one that plays.
+  if (!id || ids.some((m) => m[0].toLowerCase() !== id)) return null;
+  const after = a.slice((ids[0]?.index ?? 0) + id.length);
+  const at =
+    /^[/_:-](\d{1,2})[/_:x-](\d{1,3})(?![\da-z])/i.exec(after) ??
+    /(?<![a-z0-9])s(?:eason)?[_-]?(\d{1,2})[/_-]?e(?:p|pisode)?[_-]?(\d{1,3})(?!\d)/i.exec(a);
+  const asked = (names: string) =>
+    new RegExp(`[?&#](?:${names})=(\\d{1,3})(?!\\d)`, 'i').exec(a)?.[1];
+  const season = at?.[1] ?? asked('s|season');
+  const episode = at?.[2] ?? asked('e|ep|episode');
+  return season && episode ? { id, season: Number(season), episode: Number(episode) } : { id };
+}
+
 export function pageHint(doc: Document, video: HTMLVideoElement | null, host: string): Found {
+  const got = readPage(doc, video, host);
+  const by = idIn(doc.location?.href ?? '');
+  if (!by || got.hint.imdbId || got.hint.seriesImdbId) return got;
+  const { season, episode, ...rest } = got.hint;
+  const which = by.season === undefined ? { season, episode } : by;
+  const hint: MediaHint =
+    which.season === undefined || which.episode === undefined
+      ? { ...rest, imdbId: by.id }
+      : { ...rest, seriesImdbId: by.id, season: which.season, episode: which.episode };
+  return { ...got, hint, strength: 3 };
+}
+
+function readPage(doc: Document, video: HTMLVideoElement | null, host: string): Found {
   const site = siteNames(doc, host);
   const src = video?.currentSrc || video?.src || '';
   // A blob: or data: address is a stream handle, not a file name.

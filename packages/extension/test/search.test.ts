@@ -82,6 +82,12 @@ describe('the file for it', () => {
 
   it('is none in a language without any, or for a title that is not there', async () => {
     expect(await bestFile(hint, 'en', video, among())).toBeNull();
+    // Nobody picked the title: a file for the whole film is not for a trailer of it.
+    const clip = { duration: 150 };
+    const files = among(file(2, 880, vtt));
+    expect(await bestFile(hint, 'en', clip, files, 0, true)).toBeNull();
+    expect(await bestFile(hint, 'en', clip, files)).not.toBeNull();
+    expect(await bestFile(hint, 'en', video, files, 0, true)).not.toBeNull();
     const lost = async () => {
       throw Object.assign(new Error('no'), { code: 'not_found' });
     };
