@@ -1322,6 +1322,9 @@ async function stopAi(): Promise<void> {
   await onScreen();
 }
 
+/** What runs is looked at this often. */
+const POLL_MS = 150;
+
 /** `named`: the film was named and is shown so, while its later lines are being checked. */
 function pollAi(named = false): void {
   stopAiPoll();
@@ -1348,7 +1351,7 @@ function pollAi(named = false): void {
     if (named || moved || /^(synced|complete|idle)$/.test(s.phase)) await onScreen();
     named = false;
     renderAi(s);
-  }, 300);
+  }, POLL_MS);
 }
 
 /** What the video had at the last look. None after a change from here. */

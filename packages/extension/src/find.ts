@@ -25,15 +25,14 @@ import {
   toAsk,
   wordCount,
 } from '@subtitledb/subbot/server';
-import { Ahead, STRETCH } from './ahead.js';
+import { Ahead, PART, STRETCH } from './ahead.js';
 import { CLIENT } from './api.js';
 import { lastSaid, type Written } from './shared.js';
 import type { Sound } from './sound.js';
 
 /** The most of a film that is listened to, in seconds. */
 export const OPENING = 600;
-/** The first of what is said is written down in short parts, in seconds, for so long. */
-const PART = 5;
+/** The first of what is said is written down in short parts, for so many seconds. */
 const FIRST = 15;
 
 export interface Progress extends Written {
@@ -192,6 +191,8 @@ export async function findBySound(
     return film.read(at, STRETCH, 1);
   };
 
+  // What a player was given is there at once, and may not go so far yet.
+  if (!sound.has?.()) film.fetch(0, OPENING);
   let next = film.read(0, PART);
   for (let at = 0; at < OPENING; ) {
     let heard = await next;

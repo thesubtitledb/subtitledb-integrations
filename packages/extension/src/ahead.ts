@@ -4,6 +4,9 @@ import type { Heard, Sound } from './sound.js';
 
 /** So long a stretch is read at a time, in seconds, and so many side by side. */
 export const STRETCH = 15;
+/** At the start of the film they are shorter: the first words are waited for. */
+export const PART = 5;
+const START = 15;
 const SIDE = 3;
 /** Two places this near are one: times are sums of fractions. */
 const SAME = 0.01;
@@ -17,10 +20,12 @@ export class Ahead {
   fetch(at: number, end: number): void {
     this.parts = this.parts.filter((p) => p.to > at + SAME);
     let from = this.parts.at(-1)?.to ?? at;
-    for (; this.parts.length < SIDE && from < end; from += STRETCH) {
-      const got = this.sound.read(from, STRETCH);
+    while (this.parts.length < SIDE && from < end) {
+      const size = from < START - SAME ? PART : STRETCH;
+      const got = this.sound.read(from, size);
       got.catch(() => {});
-      this.parts.push({ at: from, to: from + STRETCH, got });
+      this.parts.push({ at: from, to: from + size, got });
+      from += size;
     }
   }
 
@@ -35,11 +40,13 @@ export class Ahead {
     while (!last && to < at + (pieces.length ? least : size) - SAME) {
       const part = this.parts.find((p) => p.at <= to + SAME && p.to > to + SAME);
       const heard = await (part ? part.got : this.sound.read(to, at + size - to));
-      if (!part && !pieces.length) return heard;
+      // One that begins later than asked says so itself.
+      if (!pieces.length && (!part || (heard && heard.at > to + SAME))) return heard;
       if (!heard) break;
       const from = Math.max(0, Math.round((to - heard.at) * RATE));
       const pcm = heard.pcm.subarray(from, from + Math.round((at + size - to) * RATE));
       last = heard.last && from + pcm.length >= heard.pcm.length;
+      if (!part && !pcm.length) break;
       pieces.push(pcm);
       to += pcm.length / RATE;
       // It came a little short: what is after it is read by itself.

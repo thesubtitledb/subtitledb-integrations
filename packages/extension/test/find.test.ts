@@ -117,7 +117,7 @@ describe('findBySound', () => {
     );
     expect(calls).toMatchObject({ asked: 1, words: [10], bodies: [{ min_hits: 4 }] });
     // What it had fetched ahead by then, and no more.
-    expect(sound.reads).toBeLessThan(6);
+    expect(sound.reads).toBeLessThan(7);
   });
 
   it('asks again with more words while the answer is not sure, eight times at most', async () => {
@@ -146,12 +146,12 @@ describe('findBySound', () => {
   it('puts an episode on at once, and listens on until it is sure', async () => {
     api({ episode: 3, confidence: 0.85 });
     const sound = film(600);
-    const onFound = vi.fn(async () => expect(sound.reads).toBeLessThan(6));
+    const onFound = vi.fn(async () => expect(sound.reads).toBeLessThan(7));
     const onWrong = vi.fn();
     expect(await findBySound(sound, asr, options({ onFound, onWrong }))).toBe(true);
     expect(onFound).toHaveBeenCalledExactlyOnceWith(expect.anything(), true);
     expect(onWrong).not.toHaveBeenCalled();
-    expect(sound.reads).toBeGreaterThan(5);
+    expect(sound.reads).toBeGreaterThan(6);
   });
 
   it('takes an episode off again when it goes on in other words, and does not take it twice', async () => {
