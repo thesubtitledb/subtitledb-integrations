@@ -5,7 +5,8 @@
  */
 import { localeLanguages } from '@subtitledb/core';
 import { MODEL_BYTES, MODELS, modelUrl } from '@subtitledb/subbot';
-import { tagRequests, VERSION } from './api.js';
+import { TARGET, tagRequests, VERSION } from './api.js';
+import { takeCarried } from './carry.js';
 import { bestFile } from './files.js';
 import { loadMessages, locale, messages, pickLocale } from './i18n.js';
 import { modelsFor, targetFrom } from './mt-files.js';
@@ -38,6 +39,7 @@ const does: Does = {
     return Boolean(await (await caches.open(MODEL_CACHE)).match(modelUrl(model)));
   },
   'tsdb-translator': ({ from, to }) => keepTranslator(from, to),
+  'tsdb-awake': async () => true,
   'tsdb-titles': ({ q }) => suggest(q),
   'tsdb-seasons': ({ imdb }) => seasons(imdb),
   'tsdb-poster': async ({ path }) => picture(path),
@@ -59,6 +61,8 @@ chrome.runtime.onMessage.addListener((m, from, answer: (got: { ok: unknown } | n
   );
   return true;
 });
+
+if (TARGET === 'firefox') takeCarried();
 
 /**
  * The pages that are open already get what the others have from their start: Chrome does not do

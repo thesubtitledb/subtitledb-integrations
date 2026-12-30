@@ -1,12 +1,14 @@
 import type { Page } from '@playwright/test';
+import { answerBackground } from './firefox.js';
 import {
   alignTo,
+  BASE,
   barBox,
   barButton,
   barButtons,
   barShown,
-  EXTENSION_ID,
   expect,
+  FIREFOX,
   named,
   ORIGIN,
   openPopup,
@@ -27,9 +29,14 @@ test('finds the title, searches the API, and draws the picked file over the vide
   open,
 }) => {
   const searches: string[] = [];
+  const names = new Set<string>();
   const { page, popup } = await open('/plain.html');
   popup.on('request', (r) => {
-    if (r.url().startsWith('https://api.thesubtitledb.org/')) searches.push(r.url());
+    if (r.url().startsWith('https://api.thesubtitledb.org/')) {
+      searches.push(r.url());
+      // A poster is asked for by the browser itself.
+      if (r.resourceType() === 'fetch') names.add(r.headers()['user-agent'] ?? '');
+    }
   });
 
   await expect(popup.locator('#q')).toHaveValue('Sintel');
@@ -54,11 +61,17 @@ test('finds the title, searches the API, and draws the picked file over the vide
   await expect(page.locator('tsdb-subtitles')).toHaveCount(1);
 
   // The downloads are recorded against the extension, not the browser.
-  expect(searches.some((u) => u.includes('client=chrome-extension'))).toBe(true);
+  expect(
+    searches.some((u) => u.includes(`client=${FIREFOX ? 'firefox' : 'chrome'}-extension`)),
+  ).toBe(true);
   // And asked for without the site and credit lines stamped on either end.
   expect(searches.some((u) => u.includes('/get/') && u.includes('remove_watermark=true'))).toBe(
     true,
   );
+  if (FIREFOX) {
+    for (const n of names) expect(n).toMatch(/TheSubtitleDB-Extension\/\d+\.\d+\.\d+ \(firefox\)$/);
+    return;
+  }
   const rules = await popup.evaluate(() =>
     (
       chrome as unknown as {
@@ -238,7 +251,7 @@ test('the bar on the video syncs and resizes without the popup', async ({ open }
 });
 
 test('the bar can be closed for a video, and turned off for all', async ({ open }) => {
-  const { page, popup } = await open('/plain.html');
+  const { page, popup } = await open('/plain.html?still');
   await page.bringToFront();
   const over = async () => {
     const box = await page.locator('#v').boundingBox();
@@ -380,7 +393,8 @@ test('the heading beside the player names the film when the page only names the 
 });
 
 test('dark by default; theme and interface language are saved', async ({ open }) => {
-  const { page, popup } = await open('/two.html');
+  const { page, popup: first } = await open('/two.html');
+  let popup = first;
   await expect(popup.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(popup.locator('html')).toHaveAttribute('lang', 'en');
   await popup.locator('#setBtn').click();
@@ -389,6 +403,8 @@ test('dark by default; theme and interface language are saved', async ({ open })
   await expect(popup.locator('html')).toHaveAttribute('data-theme', 'light');
 
   await popup.locator('#uiLang').selectOption('ar');
+  // It loads itself again, and in Firefox a test loses it there.
+  if (FIREFOX) popup = await openPopup(popup.context(), page.url());
   await expect(popup.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(popup.locator('html')).toHaveAttribute('lang', 'ar');
   await expect(popup.locator('html')).toHaveAttribute('data-theme', 'light');
@@ -397,8 +413,9 @@ test('dark by default; theme and interface language are saved', async ({ open })
   await expect(again.locator('html')).toHaveAttribute('dir', 'rtl');
   await again.locator('#setBtn').click();
   await again.locator('#uiLang').selectOption('');
-  await expect(again.locator('html')).toHaveAttribute('dir', 'ltr');
-  await expect(again.locator('#go')).toHaveAttribute('aria-label', 'Search');
+  const last = FIREFOX ? await openPopup(popup.context(), page.url()) : again;
+  await expect(last.locator('html')).toHaveAttribute('dir', 'ltr');
+  await expect(last.locator('#go')).toHaveAttribute('aria-label', 'Search');
 });
 
 test('diagnostics and help with translations are on, and what is picked is kept', async ({
@@ -484,7 +501,7 @@ test('says why on a page extensions cannot touch', async ({ context }) => {
   // A browser page's address is hidden from the extension: its tab is the new one.
   const before = await tabIds(context);
   const page = await context.newPage();
-  await page.goto('chrome://version');
+  await page.goto(FIREFOX ? 'about:license' : 'chrome://version', { waitUntil: 'commit' });
   const id = (await tabIds(context)).find((t) => !before.includes(t));
   const popup = await openPopup(context, id ?? 0);
   await expect(popup.locator('#noticeTitle')).toHaveText("Doesn't work on this page");
@@ -501,16 +518,18 @@ test('a typed search with no match says so', async ({ open }) => {
   await expect(popup.locator('#ai')).toContainText('Press play to start');
 });
 
-test('the worker frame refuses to start a worker without the extension’s token', async ({
-  context,
-}) => {
+test('a page gets no worker of ours', async ({ context }) => {
   const page = await context.newPage();
   await page.goto(`${ORIGIN}/two.html`);
-  const answered = await page.evaluate(async (id) => {
+  const answered = await page.evaluate(async (base) => {
     const f = document.createElement('iframe');
-    f.src = `chrome-extension://${id}/worker.html`;
+    f.src = `${base}/worker.html`;
     document.body.append(f);
-    await new Promise((r) => f.addEventListener('load', r));
+    // In Firefox a page cannot open it at all.
+    await Promise.race([
+      new Promise((r) => f.addEventListener('load', r)),
+      new Promise((r) => setTimeout(r, 3000)),
+    ]);
     const ch = new MessageChannel();
     let got = false;
     ch.port1.onmessage = () => {
@@ -519,7 +538,7 @@ test('the worker frame refuses to start a worker without the extension’s token
     f.contentWindow?.postMessage({ tsdb: 'spawn', token: crypto.randomUUID() }, '*', [ch.port2]);
     await new Promise((r) => setTimeout(r, 1500));
     return got;
-  }, EXTENSION_ID);
+  }, BASE);
   expect(answered).toBe(false);
 });
 
@@ -537,20 +556,21 @@ test('an ad on the page that never ends loading holds nothing up', async ({ cont
 test('a title that does not fit goes to its end under the mouse', async ({ open }) => {
   const { page, popup } = await open('/player.html?long=600');
   const long = 'A Film With a Name That Is Much Too Long for Its Row, and the End of It';
-  await popup.context().route(/\/search\/suggest/, (r) =>
-    r.fulfill({
-      headers: { 'access-control-allow-origin': '*' },
-      json: {
-        results: [long, 'Short'].map((name, i) => ({
-          imdb: `tt000000${i + 1}`,
-          name,
-          year: 2007,
-          media_type: 'movie',
-          subtitle_count: 3,
-        })),
-      },
-    }),
-  );
+  const json = {
+    results: [long, 'Short'].map((name, i) => ({
+      imdb: `tt000000${i + 1}`,
+      name,
+      year: 2007,
+      media_type: 'movie',
+      subtitle_count: 3,
+    })),
+  };
+  await popup
+    .context()
+    .route(/\/search\/suggest/, (r) =>
+      r.fulfill({ headers: { 'access-control-allow-origin': '*' }, json }),
+    );
+  if (FIREFOX) await answerBackground(popup.context(), { '/search/suggest': JSON.stringify(json) });
   await popup.locator('#q').fill('a film');
   const titles = popup.locator('#suggest b');
   await expect(titles).toHaveCount(2);

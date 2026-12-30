@@ -82,7 +82,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The Firefox build: Mozilla's own linter, then real Firefox through geckodriver.
+  # The Firefox build: Mozilla's own linter, then the same tests in real Firefox.
   firefox:
     runs-on: ubuntu-latest
     defaults:
@@ -113,7 +113,6 @@ jobs:
             'https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US'
           tar -xJf "$RUNNER_TEMP/ff.tar.xz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/firefox/firefox" --version
-          "$GECKOWEBDRIVER/geckodriver" --version | head -1
           echo "FIREFOX_BIN=$RUNNER_TEMP/firefox/firefox" >> "$GITHUB_ENV"
 
       - name: End to end

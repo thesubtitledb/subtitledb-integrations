@@ -208,6 +208,7 @@ call it.
 | `src/streams.ts`                       | the playlists the page has fetched                                                                                                                  |
 | `src/stretches.ts`                     | which of the loaded parts auto sync hears next                                                                                                      |
 | `src/worker-host.ts`                   | `worker.html`, the hidden frame SubBot's workers run in, in the extension's origin                                                                  |
+| `src/carry.ts`                         | the same workers in Firefox, in the background page                                                                                                 |
 | `src/near.ts`, `src/guard.ts`          | what the workers may read in the viewer's own network                                                                                               |
 | `src/api.ts`                           | client name `chrome-extension` or `firefox-extension`, and a User-Agent naming the extension                                                        |
 
@@ -223,6 +224,11 @@ address passes. A page sent with
 `Cross-Origin-Embedder-Policy` lets the frame start a worker only when the extension's own
 files carry that header too, which `cross_origin_embedder_policy` in the Chrome manifest
 gives them.
+
+In Firefox the workers run in the background page instead (`src/carry.ts`). A frame of an
+extension is part of the page it is in there: it does not hear the extension's messages, cannot
+decode sound on a page without https, and stays out where the page's headers say so. The page
+cannot reach the background page, so no token is needed.
 
 The API sees `client=chrome-extension` or `client=firefox-extension` on every request
 and download, and a User-Agent ending `TheSubtitleDB-Extension/<v> (chrome)` or
@@ -242,10 +248,10 @@ the same change; `test/features.test.ts` fails when a locale is missing a key or
 node build.mjs            # dist/chrome, dist/firefox and the two archives
 npm test                  # unit tests
 npm run e2e               # Chromium, the Chrome build, against the live API
-npm run e2e:firefox       # Firefox and geckodriver, the Firefox build
+npm run e2e:firefox       # the same in the Firefox that is installed, the Firefox build
 npm run icons             # static/icons from scripts/icons.mjs
 ```
 
-`e2e:firefox` takes `FIREFOX_BIN` and `GECKODRIVER` (geckodriver 0.36 or newer). CI runs
+`e2e:firefox` takes `FIREFOX_BIN`; `e2e/firefox.ts` says how the extension gets in. CI runs
 all of it in `.github/workflows/extension.yml`, only when the extension, `packages/core/src`,
 `packages/autosync/src` or `packages/subbot` changes.

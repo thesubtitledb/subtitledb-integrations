@@ -5,7 +5,8 @@
  * The run is the same one the site and the CDN loader use (a core session with the
  * synthetic candidate), with two differences that only an extension can make:
  *
- * - The workers run in a hidden extension frame (worker.html), not in the page. Their
+ * - The workers run in a hidden extension frame (worker.html), not in the page; in Firefox in
+ *   the background page (carry.ts). Their
  *   fetches carry the extension's host access, so a video served without CORS headers
  *   can still be read, and the models are cached once for every site.
  * - The page cannot use those workers. Each spawn carries a token handed to the frame
@@ -50,7 +51,8 @@ import { RATE, wordCount } from '@subtitledb/subbot/server';
 import { unreadable } from './ai-check.js';
 // Plain fetch here: these requests leave from the page, where a User-Agent header would
 // cost a CORS preflight. The client name still says who made them.
-import { CLIENT } from './api.js';
+import { CLIENT, TARGET } from './api.js';
+import { carry } from './carry.js';
 import { sortCues } from './cues.js';
 import { findBySound, OPENING } from './find.js';
 import { asLong, isLive, lengthOf } from './live.js';
@@ -963,12 +965,16 @@ function spawnHere(video: HTMLVideoElement | null, from: From | null, translates
       if (d.k === 'm') w.onmessage?.({ data: d.m });
       else if (d.k === 'e') w.onerror?.({ message: d.message });
     };
-    frameHost()
-      .then(async ({ win, token }) => {
-        const near = video ? await allowedNear(self.origin, video, readPlaylists()) : '';
-        win.postMessage({ tsdb: 'spawn', token, near, translates }, origin, [ch.port2]);
-      })
-      .catch((err) => w.onerror?.({ message: String(err?.message ?? err) }));
+    const start = async () => ({
+      near: video ? await allowedNear(self.origin, video, readPlaylists()) : '',
+      translates,
+    });
+    (TARGET === 'firefox'
+      ? start().then((s) => carry(s, ch.port2))
+      : frameHost().then(async ({ win, token }) =>
+          win.postMessage({ tsdb: 'spawn', token, ...(await start()) }, origin, [ch.port2]),
+        )
+    ).catch((err) => w.onerror?.({ message: String(err?.message ?? err) }));
     return w;
   };
 }

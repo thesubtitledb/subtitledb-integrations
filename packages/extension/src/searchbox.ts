@@ -173,6 +173,11 @@ export class SearchBox {
 
   /** The film that is on is looked up in another language, or there is none in that. */
   asks(on: boolean, none: string): void {
+    if (on) {
+      // Titles that are still to come would take the place of what is said then.
+      clearTimeout(this.timer);
+      this.asked++;
+    }
     this.busy(on);
     if (none) this.tell(none);
   }

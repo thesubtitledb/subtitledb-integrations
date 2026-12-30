@@ -212,6 +212,8 @@ export interface Asks {
   'tsdb-has-model': { ask: { model: string }; got: boolean };
   /** Has the models to translate with on this device. */
   'tsdb-translator': { ask: { from: string; to: string }; got: boolean };
+  /** Nothing but to keep the background page. See carry.ts. */
+  'tsdb-awake': { ask: object; got: boolean };
   'tsdb-titles': { ask: { q: string }; got: Suggestion[] };
   'tsdb-seasons': { ask: { imdb: string }; got: Season[] };
   /** The picture's bytes in base64: a message is JSON. */

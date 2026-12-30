@@ -1,14 +1,17 @@
 import type { BrowserContext, Page } from '@playwright/test';
+import { answerBackground, lastSent } from './firefox.js';
 import {
   alignTo,
+  background,
   barBox,
   barButton,
   barButtons,
   barLabel,
   barShown,
   cuesOn,
-  EXTENSION_ID,
   expect,
+  FIREFOX,
+  goOwn,
   named,
   ORIGIN,
   openBar,
@@ -88,7 +91,8 @@ async function sintel(context: BrowserContext, seen: Promise<void>): Promise<{ a
     r.fulfill({ headers: { 'access-control-allow-origin': '*' }, body: srt }),
   );
   await context.route(/\/v1\/by-cues\b/, async (r) => {
-    const { cues } = r.request().postDataJSON() as { cues: { start_ms: number; text: string }[] };
+    const sent = FIREFOX ? await lastSent(context) : (r.request().postData() ?? '');
+    const { cues } = JSON.parse(sent) as { cues: { start_ms: number; text: string }[] };
     got.asked += cues.length;
     // Not before what it heard was seen in the popup.
     await seen;
@@ -193,7 +197,7 @@ test('a film that the address names has its subtitle at once, and in time once i
   );
   let long = 0;
   const headers = { 'access-control-allow-origin': '*' };
-  await context.route(/\/v1\/by-imdb\/tt1727587\b/, (r) => {
+  const listed = () => {
     const file = (id: number, duration_s: number) => ({
       id,
       language: 'en',
@@ -204,16 +208,21 @@ test('a film that the address names has its subtitle at once, and in time once i
     });
     const items = [file(501, long * 3), file(502, long)];
     const title = { imdb: 'tt1727587', media_type: 'movie', name: 'Sintel', year: 2010 };
-    return r.fulfill({ headers, json: { title, subtitles: { items, total: 2 } } });
-  });
+    return { title, subtitles: { items, total: 2 } };
+  };
+  const words = (id: string) => `1\n00:00:00,000 --> 00:09:00,000\nThe file ${id}\n`;
+  await context.route(/\/v1\/by-imdb\/tt1727587\b/, (r) => r.fulfill({ headers, json: listed() }));
   await context.route(/\/get\/50[12]\b/, (r) =>
-    r.fulfill({
-      headers,
-      body: `1\n00:00:00,000 --> 00:09:00,000\nThe file ${/50\d/.exec(r.request().url())?.[0]}\n`,
-    }),
+    r.fulfill({ headers, body: words(/50\d/.exec(r.request().url())?.[0] ?? '') }),
   );
   const { page, popup } = await open('/player.html?id=tt1727587');
   long = await page.evaluate(() => (document.querySelector('video') as HTMLVideoElement).duration);
+  if (FIREFOX)
+    await answerBackground(context, {
+      '/v1/by-imdb/tt1727587': JSON.stringify(listed()),
+      '/get/501': words('501'),
+      '/get/502': words('502'),
+    });
   await page.bringToFront();
   await page.mouse.move(200, 200);
   await page.mouse.move(210, 210);
@@ -240,14 +249,17 @@ test('a film that the address names has its subtitle at once, and in time once i
 test('a press is answered at once, also where its part of the extension is still coming', async ({
   context,
 }) => {
-  const slow = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  await slow.evaluate(() => {
-    const real = chrome.scripting.executeScript.bind(chrome.scripting);
-    chrome.scripting.executeScript = (async (what: { files?: string[] }) => {
+  const slow = await background(context);
+  await slow.evaluate(async (own) => {
+    // Firefox has a page there, which another page of the extension can reach.
+    const it = own ? await chrome.runtime.getBackgroundPage() : globalThis;
+    const { scripting } = (it as typeof globalThis).chrome;
+    const real = scripting.executeScript.bind(scripting);
+    scripting.executeScript = (async (what: { files?: string[] }) => {
       if (what.files?.includes('ai.js')) await new Promise((r) => setTimeout(r, 6000));
       return real(what as Parameters<typeof real>[0]);
     }) as typeof chrome.scripting.executeScript;
-  });
+  }, FIREFOX);
   for (const name of ['AI transcription', 'Auto identify video']) {
     const page = await context.newPage();
     await page.goto(`${ORIGIN}/player.html?long=700`);
@@ -658,7 +670,7 @@ test('the bar fades while it listens, and the mouse brings it back', async ({ op
 
 test('the model is there before anything is asked of it', async ({ context }) => {
   const page = await context.newPage();
-  await page.goto(`chrome-extension://${EXTENSION_ID}/worker.html`);
+  await goOwn(page, '/worker.html');
   const kept = () =>
     page.evaluate(async () => {
       const cache = await caches.open('tsdb-subbot');
@@ -768,11 +780,8 @@ test('auto sync listens where there is no file to fetch', async ({ open }) => {
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
 });
 
-test('says so when nobody speaks in a film', async ({ open, context }) => {
-  await context.route(/sintel-excerpt\.webm/, (r) =>
-    r.continue({ url: `${ORIGIN}/media/silence.webm` }),
-  );
-  const { popup } = await open('/plain.html');
+test('says so when nobody speaks in a film', async ({ open }) => {
+  const { popup } = await open('/plain.html?silent');
   await popup.locator('#aiStart').click();
   await expect(popup.locator('#aiText')).toHaveText('Nobody is speaking in this video', {
     timeout: 40_000,
@@ -857,7 +866,13 @@ test('a broadcast that only gets longer is known as one', async ({ open }) => {
   await expect(popup.locator('#findBtn')).toBeHidden();
 });
 
-test('naming ends when what looked like a film is a broadcast', async ({ open }) => {
+test('naming ends when what looked like a film is a broadcast', async ({ open, context }) => {
+  await context.route(/\/v1\/by-cues\b/, (r) =>
+    r.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { title: null, subtitles: [] },
+    }),
+  );
   const { page } = await open('/live.html?grows=1&before=120&ahead=8');
   await page.bringToFront();
   await page.mouse.move(200, 200);

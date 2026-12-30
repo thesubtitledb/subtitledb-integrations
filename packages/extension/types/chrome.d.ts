@@ -6,8 +6,19 @@
 declare namespace chrome {
   namespace runtime {
     const id: string;
+    /** Firefox alone, where the background is a page. */
+    function getBackgroundPage(): Promise<Window>;
     function getURL(path: string): string;
     function sendMessage(message: unknown): Promise<unknown>;
+    interface Port {
+      name: string;
+      postMessage(message: unknown): void;
+      disconnect(): void;
+      onMessage: { addListener(cb: (message: unknown) => void): void };
+      onDisconnect: { addListener(cb: () => void): void };
+    }
+    function connect(o: { name: string }): Port;
+    const onConnect: { addListener(cb: (port: Port) => void): void };
     const onInstalled: { addListener(cb: (d: { reason: string }) => void): void };
     const onStartup: { addListener(cb: () => void): void };
     const onMessage: {

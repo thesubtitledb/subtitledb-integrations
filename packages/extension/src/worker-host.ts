@@ -7,6 +7,7 @@
  * Without that check a page could drive a worker that fetches with the extension's
  * host access.
  */
+import { startWorker } from './start-worker.js';
 
 const tokens = new Set<string>();
 
@@ -27,22 +28,6 @@ addEventListener('message', (e: MessageEvent) => {
   } | null;
   const port = e.ports[0];
   if (d?.tsdb !== 'spawn' || typeof d.token !== 'string' || !tokens.has(d.token) || !port) return;
-  // What it may read in the viewer's own network: guard.ts.
-  const name = typeof d.near === 'string' ? d.near : '';
-  const worker = d.translates
-    ? new Worker('mt-worker.js')
-    : new Worker('subbot-worker.js', { type: 'module', name });
-  worker.onmessage = (ev) => port.postMessage({ k: 'm', m: ev.data });
-  worker.onerror = (ev) => {
-    ev.preventDefault();
-    port.postMessage({ k: 'e', message: ev.message || 'the worker failed' });
-  };
-  port.onmessage = (ev) => {
-    const x = ev.data as { k: string; m?: unknown; t?: Transferable[] };
-    if (x.k === 'm') worker.postMessage(x.m, x.t ?? []);
-    else if (x.k === 't') {
-      worker.terminate();
-      port.close();
-    }
-  };
+  const near = typeof d.near === 'string' ? d.near : '';
+  startWorker({ near, translates: Boolean(d.translates) }, port);
 });
