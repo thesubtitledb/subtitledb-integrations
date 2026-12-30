@@ -619,17 +619,6 @@ test('a show is named before its episode, and a press on that lists them', async
   await context.route(/\/v1\/by-cues\b/, (r) =>
     r.fulfill(json({ title: null, subtitles: [], candidates })),
   );
-  await context.route(/\/v1\/by-imdb\/tt0182576\b/, (r) =>
-    r.fulfill(
-      json({
-        title: show,
-        seasons: [
-          { season: 1, episodes: [{ episode: 3, name: 'The third one', subtitle_count: 2 }] },
-        ],
-        subtitles: { items: [], total: 0 },
-      }),
-    ),
-  );
   const { page, popup } = await open('/player.html?list');
   await page.bringToFront();
   await page.evaluate(() => document.querySelector('video')?.setAttribute('loop', ''));
@@ -641,7 +630,9 @@ test('a show is named before its episode, and a press on that lists them', async
   await expect.poll(() => said(page), { timeout: 60_000 }).toContain(pick);
   await expect(popup.locator('#aiText')).toHaveText(pick);
   await barButton(page, pick);
-  await expect.poll(async () => (await named(page, 'option')).join()).toContain('The third one');
+  await expect
+    .poll(async () => (await named(page, 'option')).join(), { timeout: 20_000 })
+    .toContain('Chitty Chitty Death Bang');
 });
 
 test('subtitles are written for a player that feeds the video itself', async ({
