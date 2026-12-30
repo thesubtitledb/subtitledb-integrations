@@ -91,19 +91,51 @@ export async function launchFirefox(dist: string, off: string[]) {
 // ------------------------------------------------------------- the box over the video
 
 /**
- * Opens a page of the extension. Firefox does not tell the test when it has loaded, and half of the
- * time the test cannot reach it though it is there, so it is asked, and opened again when it does
- * not answer.
+ * Opens a page of the extension. As the tab goes over to the extension's process, Firefox leaves
+ * out half of the time that there is a page now, and Playwright waits for that for ever. Firefox
+ * does answer when it is asked, and then Playwright is told here.
  */
 export async function goOwnFirefox(page: Page, path: string): Promise<void> {
-  for (let i = 0; i < 14; i++) {
-    if (page.url() !== 'about:blank') await page.goto('about:blank');
-    await page.goto(FIREFOX_BASE + path, { waitUntil: 'commit' });
-    const there = page.evaluate(() => location.protocol).catch(() => '');
-    const late = new Promise<string>((r) => setTimeout(r, 2000, ''));
-    if ((await Promise.race([there, late])) === 'moz-extension:') return;
+  if (page.url() !== 'about:blank') await page.goto('about:blank');
+  await page.goto(FIREFOX_BASE + path, { waitUntil: 'commit' });
+  const known = () =>
+    Promise.race([
+      page.evaluate(() => location.protocol).catch(() => ''),
+      new Promise<string>((r) => setTimeout(r, 400, '')),
+    ]);
+  for (let i = 0; i < 30; i++) {
+    if ((await known()) === 'moz-extension:') return;
+    const { delegate } = (page as unknown as Inside)._connection.toImpl(page);
+    const context = delegate._session.sessionId;
+    const got = await delegate._session
+      .send('script.evaluate', {
+        expression: 'location.protocol',
+        target: { context },
+        awaitPromise: false,
+      })
+      .catch(() => null);
+    if (got?.result?.value === 'moz-extension:')
+      delegate._onRealmCreated({ type: 'window', realm: got.realm, context, origin: FIREFOX_BASE });
   }
   throw new Error(`${path} does not open`);
+}
+
+/** What Playwright keeps to itself, of which goOwnFirefox() needs this. */
+interface Inside {
+  _connection: {
+    toImpl(page: Page): {
+      delegate: {
+        _session: {
+          sessionId: string;
+          send(
+            method: string,
+            params: object,
+          ): Promise<{ realm: string; result?: { value?: unknown } }>;
+        };
+        _onRealmCreated(realm: object): void;
+      };
+    };
+  };
 }
 
 const desks = new WeakMap<BrowserContext, Promise<Page>>();
