@@ -52,7 +52,7 @@ export interface Identified {
   /** Of the film, or of the show, whose `name` it is. */
   imdb_id: string;
   name?: string;
-  /** Both 0 for a film. */
+  /** Both 0 for a film, and for a show of which only that is known: see `show`. */
   season: number;
   episode: number;
   /** The shown file's language, as the corpus stores it. */
@@ -60,6 +60,8 @@ export interface Identified {
   /** Milliseconds added to every cue of the shown file. */
   shift_ms: number;
   matched_sub_id: number;
+  /** It is a show, and which episode is not known: its file is filed under more than one. */
+  show?: true;
 }
 
 /** A corpus file ready to show, as WebVTT already shifted. */

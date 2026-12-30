@@ -146,6 +146,8 @@
   "settings.helpWhy": "Dit gebruikt je GPU (dezelfde als voor AI-transcriptie) om TSDB te helpen titels in ontbrekende talen te vertalen. Zo kan TSDB sneller vooraf met AI vertaalde talen aanbieden.",
   "find.sound": "Video automatisch herkennen",
   "find.found": "Gevonden: $1",
+  "find.show": "Gevonden: $1. Aflevering zoeken",
+  "find.pick": "Gevonden: $1. Kies de aflevering",
   "find.none": "Niets gevonden. AI-transcriptie proberen?",
   "find.late": "Speel het af vanaf het begin",
   "step.model": "AI-model",

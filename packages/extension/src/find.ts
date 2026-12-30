@@ -56,6 +56,8 @@ export interface FindOptions {
   page?: { imdb: string; season: number; episode: number } | null;
   /** Puts the subtitle on. For an episode it goes on being checked after. */
   onFound(got: IdentifiedText, checking: boolean): Promise<void>;
+  /** Of which show it is an episode, before it is known which one. */
+  onShow?(show: CueTitle): void;
   /** It was another episode: takes it off. */
   onWrong(): void;
 }
@@ -69,7 +71,7 @@ export type Ears = Pick<
 export async function findBySound(
   sound: Sound,
   asr: Ears,
-  { spoken, languages, signal, page, onProgress, onHeard, onFound, onWrong }: FindOptions,
+  { spoken, languages, signal, page, onProgress, onHeard, onFound, onShow, onWrong }: FindOptions,
 ): Promise<boolean> {
   const client = createClient({ client: CLIENT });
   const cues: Cue[] = [];
@@ -104,6 +106,7 @@ export async function findBySound(
     budget: () => true,
     early: {
       hits: EARLY.hits,
+      show: (t: CueTitle) => void (signal.aborted || onShow?.(t)),
       sure: (t: CueTitle, confidence: number) =>
         same(t.imdb, t.season, t.episode) || confidence >= (t.episode ? EARLY.episode : EARLY.film),
     },
@@ -140,8 +143,8 @@ export async function findBySound(
       tell('hear');
       return false;
     }
-    const { imdb_id: imdb, season, episode } = got.identified;
-    const checking = Boolean(season || episode) && !same(imdb, season, episode);
+    const { imdb_id: imdb, season, episode, show } = got.identified;
+    const checking = Boolean(season || episode || show) && !same(imdb, season, episode);
     await onFound(got, checking);
     if (!checking) return true;
     shown = { got, asked };
@@ -181,7 +184,9 @@ export async function findBySound(
    */
   const read = (at: number, silent: boolean) => {
     const size = early(at) ? PART : LIVE.size;
-    if (sound.has?.()) return film.read(at, size);
+    const has = sound.has?.();
+    // A long part is not waited for while the player loads.
+    if (has) return film.read(at, has.some(([a, b]) => a <= at && b >= at + size) ? size : PART);
     film.fetch(at, OPENING);
     if (cues.length || !silent) return film.read(at, size, PART);
     return film.read(at, STRETCH, 1);

@@ -282,6 +282,43 @@ describe('findBySound', () => {
     expect(Math.max(...sizes.slice(0, 14))).toBe(5);
   });
 
+  it('waits for no long part while the player loads', async () => {
+    api({ after: 99 });
+    const sound = film(600);
+    const sizes: { at: number; size: number }[] = [];
+    let to = 20;
+    const read = (at: number, size: number) => {
+      sizes.push({ at, size });
+      // It has loaded a little more by the next read.
+      to = Math.max(to, at + size + 6);
+      return sound.read(at, size);
+    };
+    const has = () => [[0, to]] as const;
+    await findBySound({ ...sound, read, has }, asr, options());
+    expect(sizes.some((x) => x.at > 20)).toBe(true);
+    expect(Math.max(...sizes.map((x) => x.size))).toBeCloseTo(5);
+  });
+
+  it('tells of which show it is while the episode is not known, and goes on', async () => {
+    const show = { imdb: 'tt0000007', media_type: 'tv', name: 'Seven', tmdb_id: null, year: 1999 };
+    const candidates = [3, 4].map((episode) => ({ ...show, season: 1, episode }));
+    const calls = api({ after: 2, episode: 3 });
+    const good = globalThis.fetch;
+    vi.stubGlobal('fetch', async (...a: Parameters<typeof fetch>) => {
+      const r = await good(...a);
+      if (!String(a[0]).includes('/by-cues')) return r;
+      const body = await r.json();
+      return Response.json(body.title ? body : { ...body, candidates });
+    });
+    const onShow = vi.fn();
+    const onFound = vi.fn(async () => {});
+    expect(await findBySound(film(600), asr, options({ onShow, onFound }))).toBe(true);
+    expect(onShow).toHaveBeenCalledTimes(2);
+    expect(onShow).toHaveBeenCalledWith(show);
+    expect(onFound).toHaveBeenCalledOnce();
+    expect(calls.asked).toBe(3);
+  });
+
   it('goes on writing while a lookup is out, and asks with that at once after', async () => {
     const calls = api({ after: 1 });
     const answers = fetch;

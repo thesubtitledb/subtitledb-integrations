@@ -146,6 +146,8 @@
   "settings.helpWhy": "Usa la tua GPU (la stessa della trascrizione IA) per aiutare TSDB a tradurre i titoli nelle lingue mancanti. Così TSDB può offrire prima lingue già tradotte con l’IA.",
   "find.sound": "Identifica video automaticamente",
   "find.found": "Trovato: $1",
+  "find.show": "Trovato: $1. Ricerca dell’episodio",
+  "find.pick": "Trovato: $1. Scegli l’episodio",
   "find.none": "Nessun risultato. Provare la trascrizione IA?",
   "find.late": "Riproducilo dall’inizio",
   "step.model": "Modello IA",

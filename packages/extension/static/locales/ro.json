@@ -146,6 +146,8 @@
   "settings.helpWhy": "Folosește GPU-ul tău (același ca pentru transcrierea AI) pentru a ajuta TSDB să traducă titluri în limbile lipsă. Astfel, TSDB poate oferi mai repede limbi traduse dinainte cu AI.",
   "find.sound": "Identifică automat videoclipul",
   "find.found": "Găsit: $1",
+  "find.show": "Găsit: $1. Se caută episodul",
+  "find.pick": "Găsit: $1. Alegeți episodul",
   "find.none": "Nu s-a găsit nimic. Încerci transcrierea AI?",
   "find.late": "Redă de la început",
   "step.model": "Model AI",

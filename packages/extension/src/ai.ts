@@ -24,6 +24,7 @@ import {
 import {
   CONVERTIBLE,
   type Cue,
+  type CueTitle,
   createSession,
   type Identified,
   languageFamily,
@@ -48,10 +49,10 @@ import {
 } from '@subtitledb/subbot';
 import type { SourceSpec } from '@subtitledb/subbot/listen';
 import { RATE, wordCount } from '@subtitledb/subbot/server';
-import { unreadable } from './ai-check.js';
+import { hasFile, unreadable } from './ai-check.js';
 // Plain fetch here: these requests leave from the page, where a User-Agent header would
 // cost a CORS preflight. The client name still says who made them.
-import { CLIENT, TARGET } from './api.js';
+import { API_HOST, CLIENT, FILES_HOST, TARGET } from './api.js';
 import { carry } from './carry.js';
 import { sortCues } from './cues.js';
 import { findBySound, OPENING } from './find.js';
@@ -87,8 +88,11 @@ export interface AiApi {
   alone(): void;
   /** Everything ends, and what was written goes. */
   stop(): void;
-  /** Something may be started soon: the model is made ready, where it is on this device. */
-  warm(): void;
+  /**
+   * Something may be started soon on that video: the model is made ready, where it is on this
+   * device, and the page's playlist opened.
+   */
+  warm(vid: number): void;
   /** The same, but the lines written so far stay on the video as a subtitle. */
   finish(): Promise<void>;
   status(): AiStatus;
@@ -143,6 +147,36 @@ function create(): AiApi {
   const warm = () => {
     const kept = () => ask('tsdb-has-model', { model: MODELS.fast.live });
     warmUp(bridge(null), assets(MODELS.fast.live), kept).catch(() => {});
+  };
+
+  /** The sound of a video, opened before it is asked for. */
+  let early: { src: string; ac: AbortController; got: Promise<Opened | null> } | null = null;
+  const dropEarly = () => {
+    early?.ac.abort();
+    early = null;
+  };
+  const openEarly = (video: HTMLVideoElement) => {
+    const src = sourceNow(video);
+    // A file may have to be read a long way for that, and what a player has is there at once.
+    if (early?.src === src || !video.duration || hasFile(video) || isLive(video)) return;
+    if (!globalThis.__tsdb?.streams().length) return;
+    dropEarly();
+    const ac = new AbortController();
+    const got = openSound(video, ac.signal).catch(() => null);
+    early = { src, ac, got };
+    const mine = early;
+    setTimeout(() => early === mine && dropEarly(), EARLY_MS);
+  };
+  /** That, if it is of this video and came to something. */
+  const takeEarly = async (video: HTMLVideoElement, signal: AbortSignal) => {
+    const is = early;
+    early = null;
+    if (is?.src !== sourceNow(video)) {
+      is?.ac.abort();
+      return null;
+    }
+    signal.addEventListener('abort', () => is.ac.abort());
+    return is.got;
   };
 
   const set = (s: AiStatus) => {
@@ -277,14 +311,16 @@ function create(): AiApi {
       () => {},
     );
     let limit = OPENING;
+    let show: CueTitle | null = null;
     let untold: Cue[] | null = null;
     try {
       await hasLength(video, ac.signal);
       limit = Math.min(limit, video.duration);
       const given = byItsId().catch(() => {});
-      const from = await sourceOf(video, bridge(video), ac.signal);
-      if (from.live) return ends();
-      sound = await open(video, bridge(video, from));
+      connect();
+      const opened = (await takeEarly(video, ac.signal)) ?? (await openSound(video, ac.signal));
+      if (opened.live) return ends();
+      sound = opened.sound;
       ac.signal.throwIfAborted();
       const named = await findBySound(sound, asr, {
         spoken: req.spoken,
@@ -293,7 +329,18 @@ function create(): AiApi {
         page: by,
         onProgress(p) {
           if (!on)
-            live({ phase: 'hearing', ...p, limit, model: coming, heard: Math.min(p.heard, limit) });
+            live({
+              phase: 'hearing',
+              ...p,
+              limit,
+              model: coming,
+              heard: Math.min(p.heard, limit),
+              ...(show ? { show: show.name } : {}),
+            });
+        },
+        onShow(is) {
+          show = is;
+          if (!on && status.phase === 'hearing') live({ ...status, show: is.name });
         },
         onHeard(cues, language) {
           if (mine === run && !on)
@@ -326,7 +373,7 @@ function create(): AiApi {
       const [first] = sound.has() ?? [];
       // The player has nothing, or little, of the opening: the viewer went on from there.
       const late = first && (first[0] > LATE || video.currentTime > first[1] + LATE);
-      if (!named && !on) live({ phase: 'unknown', late: Boolean(late) });
+      if (!named && !on) live(show ? pickOf(show) : { phase: 'unknown', late: Boolean(late) });
       else if (status.phase === 'identified') live({ ...status, checking: false });
       untold = rough && on && !theirs() ? on : null;
     } catch (err) {
@@ -391,6 +438,7 @@ function create(): AiApi {
   };
 
   const sync = async (video: HTMLVideoElement, cues: Cue[]) => {
+    dropEarly();
     const mine = ++run;
     const ac = new AbortController();
     let idle = false;
@@ -468,6 +516,7 @@ function create(): AiApi {
 
   /** SubBot, as the site and the CDN loader run it. */
   const write = async (req: AiStart, video: HTMLVideoElement, before: Cue[] = []) => {
+    dropEarly();
     const mine = ++run;
     let pressed = performance.now();
     let firstMs: number | undefined;
@@ -633,8 +682,11 @@ function create(): AiApi {
 
   return {
     translator: (to, at, changed) => new Translated(to, spawnHere(null, null, true), at, changed),
-    warm() {
-      if (!job) warm();
+    warm(vid) {
+      const video = globalThis.__tsdb?.element(vid);
+      if (job || !video || unreadable(video) || globalThis.__tsdb?.cues(vid)?.length) return;
+      warm();
+      openEarly(video);
     },
     sync(vid) {
       stop();
@@ -709,6 +761,32 @@ const inMs = (cues: readonly { start: number; end: number; text: string }[]): Cu
     text: c.text,
   }));
 
+type Opened = { live: true } | { live: false; sound: Played };
+
+/** So long the sound stays open for a press that may not come, in ms. */
+const EARLY_MS = 60_000;
+
+async function openSound(video: HTMLVideoElement, signal: AbortSignal): Promise<Opened> {
+  const from = await sourceOf(video, bridge(video), signal);
+  if (from.live) return { live: true };
+  const sound = await open(video, bridge(video, from));
+  signal.addEventListener('abort', () => sound.close());
+  return { live: false, sound };
+}
+
+/** The first lookup, and the file it names, find a connection there. */
+const connect = () => {
+  for (const host of [API_HOST, FILES_HOST])
+    fetch(`https://${host}/livez`, { credentials: 'omit' }).catch(() => {});
+};
+
+/** The show is known, and the viewer picks the episode. */
+const pickOf = ({ name, imdb }: CueTitle): AiStatus => ({
+  phase: 'identified',
+  title: { name, hint: { title: name, seriesImdbId: imdb } },
+  pick: true,
+});
+
 function titleOf(i: Identified): FoundTitle {
   const inShow = Boolean(i.season || i.episode);
   const name = i.name ?? '';
@@ -717,7 +795,7 @@ function titleOf(i: Identified): FoundTitle {
     hint: {
       ...(name ? { title: name } : {}),
       ...(inShow ? { season: i.season, episode: i.episode } : {}),
-      [inShow ? 'seriesImdbId' : 'imdbId']: i.imdb_id,
+      [inShow || i.show ? 'seriesImdbId' : 'imdbId']: i.imdb_id,
     },
   };
 }

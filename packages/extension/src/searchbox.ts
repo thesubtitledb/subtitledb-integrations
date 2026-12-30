@@ -107,6 +107,8 @@ export function hintOf(s: Suggestion): MediaHint | null {
   return { seriesImdbId: s.series.imdb, season: s.season, episode: s.episode };
 }
 
+type Show = Pick<Suggestion, 'imdb' | 'name'>;
+
 export class SearchBox {
   readonly el = el('div', 'find panel');
   private readonly input = el('input');
@@ -119,7 +121,7 @@ export class SearchBox {
   private asked = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** The show whose episodes are listed. */
-  private show: Suggestion | null = null;
+  private show: Show | null = null;
   private titles: Suggestion[] = [];
 
   constructor(
@@ -186,16 +188,20 @@ export class SearchBox {
     return !this.el.hidden;
   }
 
-  /** Opens with the page's own guess, which the first letter typed replaces. */
-  start(): void {
+  /**
+   * Opens with the page's own guess, which the first letter typed replaces, or with the episodes
+   * of a show.
+   */
+  start(show?: { imdb: string; name: string } | null): void {
     this.el.hidden = false;
     this.show = null;
     this.titles = [];
-    this.input.value = this.on.guess();
+    this.input.value = show?.name ?? this.on.guess();
     this.list([]);
     this.input.focus({ preventScroll: true });
     this.input.select();
-    if (this.input.value) void this.look();
+    if (show) void this.episodes(show);
+    else if (this.input.value) void this.look();
   }
 
   close(): void {
@@ -232,7 +238,8 @@ export class SearchBox {
     this.asked++;
     this.busy(false);
     this.show = null;
-    this.drawTitles();
+    if (this.titles.length) this.drawTitles();
+    else void this.look();
   }
 
   private typed(): void {
@@ -277,7 +284,7 @@ export class SearchBox {
     );
   }
 
-  private async episodes(s: Suggestion): Promise<void> {
+  private async episodes(s: Show): Promise<void> {
     const mine = ++this.asked;
     this.busy(true, true);
     try {
@@ -293,7 +300,7 @@ export class SearchBox {
     if (mine === this.asked) this.busy(false);
   }
 
-  private drawSeason(s: Suggestion, all: Season[], now: Season): void {
+  private drawSeason(s: Show, all: Season[], now: Season): void {
     const chips = el('div', 'chips');
     chips.setAttribute('role', 'radiogroup');
     chips.setAttribute('aria-label', t('eps.seasons'));

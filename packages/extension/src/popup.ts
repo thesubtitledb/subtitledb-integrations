@@ -271,8 +271,9 @@ function render(): void {
   near = frames.find((f) => f.frameId === target?.frameId)?.near ?? null;
   if (withAi?.ai?.phase === 'identified') {
     // Named while this was closed.
-    if (withAi.ai.title && loaded) fillFound(withAi.ai.title);
-    renderAi({ phase: 'idle' });
+    const { title, pick } = withAi.ai;
+    if (title && (loaded || pick)) fillFound(title);
+    renderAi(pick ? withAi.ai : { phase: 'idle' });
     if (withAi.ai.checking) pollAi(true);
   } else {
     renderAi(withAi?.ai ?? { phase: 'idle' });
@@ -1082,7 +1083,7 @@ let near: Near | null = null;
 function aiText(s: AiStatus): string {
   switch (s.phase) {
     case 'identified':
-      return s.title?.name ? t('find.found', s.title.name) : '';
+      return s.title?.name ? t(s.pick ? 'find.pick' : 'find.found', s.title.name) : '';
     case 'complete':
       return t('ai.done');
     case 'translated':
@@ -1254,6 +1255,8 @@ async function setUp(): Promise<void> {
     spoken: settings.spoken,
   };
   await run([frameId], (s: Setup) => globalThis.__tsdb?.setup(s), [setup]);
+  // It is open to start something, as a rule.
+  await run([frameId], (v: number) => globalThis.__tsdbAi?.warm(v), [vid]);
 }
 
 const setUpQuietly = () =>
@@ -1336,7 +1339,7 @@ function pollAi(named = false): void {
       if (!s.checking) stopAiPoll();
       if (named) return;
       named = true;
-      return found(s.title);
+      return found(s.title, s.pick);
     }
     if (/^(idle|error|complete|unknown|synced|translated)$/.test(s.phase)) stopAiPoll();
     // It was another episode, and is off again.
@@ -1380,11 +1383,11 @@ function watchBar(): void {
   }, 1000);
 }
 
-/** The film is known, and its subtitle is on the video already. */
-async function found(title: FoundTitle | null): Promise<void> {
+/** The film is known, and its subtitle is on the video already. Of a show the episode is picked. */
+async function found(title: FoundTitle | null, pick = false): Promise<void> {
   await scan().catch(() => {});
   loaded = frames.find((f) => f.loaded)?.loaded ?? null;
-  renderAi({ phase: 'identified', title });
+  renderAi({ phase: 'identified', title, pick });
   renderNow();
   if (!title) return;
   fillFound(title);

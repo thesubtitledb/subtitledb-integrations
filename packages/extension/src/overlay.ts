@@ -42,7 +42,7 @@ import {
   type Translation,
 } from './shared.js';
 import { hangs, type Spot, spotAt } from './spot-at.js';
-import { labelFor, offersAi } from './steps.js';
+import { labelFor, offersAi, showOnly } from './steps.js';
 
 /** How wide the menu is. */
 const MENU = 216;
@@ -619,7 +619,7 @@ export class Overlay {
       e.stopPropagation();
       // It was dragged, and let go.
       if (this.held?.moved) return;
-      const said = !this.cross.hidden;
+      const said = !this.cross.hidden || (!this.check.hidden && Boolean(showOnly(this.status)));
       // Twice, and it is the search. What was said has had its answer with the first.
       if (e.detail === 2 && !answered) {
         this.fold();
@@ -632,7 +632,7 @@ export class Overlay {
         // What is said of the second subtitle, or of a translation, is for the menu.
         if (this.missed && performance.now() < this.newsUntil) this.unfold();
         else if (offersAi(this.status)) a.transcribe();
-        else this.search.start();
+        else this.search.start(showOnly(this.status));
       } else if (this.menuOpen && (e as PointerEvent).pointerType !== 'mouse') this.fold();
       else this.unfold();
     });
@@ -1220,7 +1220,7 @@ export class Overlay {
     this.spin.hidden = !busy;
     this.check.hidden = !found;
     this.cross.hidden = !none;
-    this.bar.classList.toggle('press', Boolean(none));
+    this.bar.classList.toggle('press', Boolean(none || (found && showOnly(s))));
     this.placed = '';
   }
 

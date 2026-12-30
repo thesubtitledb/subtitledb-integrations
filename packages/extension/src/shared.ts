@@ -100,6 +100,8 @@ type AiPhase =
       asked: number;
       tries: number;
       doing: 'hear' | 'ask';
+      /** The show it is of, while its episode is not known. */
+      show?: string;
       /** The model is still on its way: bytes in, of how many. */
       model?: { loaded: number; total: number } | null;
       waits?: Waits;
@@ -108,7 +110,13 @@ type AiPhase =
   | { phase: 'syncing'; waits?: Waits }
   | { phase: 'synced'; ok: boolean; message: string }
   /** `checking`: it is on, and its later lines are still being compared. */
-  | { phase: 'identified'; title: FoundTitle | null; checking?: boolean }
+  | {
+      phase: 'identified';
+      title: FoundTitle | null;
+      checking?: boolean;
+      /** Only the show is known, and nothing is on: the viewer picks the episode. */
+      pick?: boolean;
+    }
   /** `late`: the start of the film was not there to be heard. */
   | { phase: 'unknown'; late?: boolean }
   /** What is on the video is put into another language, or a subtitle in that is looked for. */

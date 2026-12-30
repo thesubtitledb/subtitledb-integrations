@@ -76,7 +76,14 @@ and the file says at least half of what was heard at that moment. An episode is 
 too, but as a show's episodes may open alike it goes on listening, and takes the subtitle off
 again when the later lines are others. The limits and what they were measured on are in
 [match.ts](../subbot/src/match.ts). Where nothing is found the label offers
-AI transcription, which begins with the lines that were heard.
+AI transcription, which begins with the lines that were heard. When several episodes of one show fit
+alike the label names the show, and it goes on listening for the episode; when that stays unknown a
+press on the label lists the episodes.
+
+To be there sooner, the model is loaded (never downloaded) and the page's playlist opened as soon as
+the popup or the menu on the video is opened, and the sound is let go after a minute without a press.
+A video file is not opened before the press. While a player still loads, it is heard in parts of
+five seconds.
 
 Where the address of the page or of the player's frame has the film's IMDb id, or a show's with the
 season and the episode, a file of that title that is as long as the video is put on at once. It goes
