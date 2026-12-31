@@ -214,16 +214,15 @@ export function phrase(
 const LEAD_IN = 0.2;
 const TAIL = 0.3;
 
-/** Thread count for the quality pool: none on a small machine, three at most. */
+/** Workers for the bigger model beside the small one: none on a small machine, three at most. */
 export function qualityWorkers(cores: number, memoryGb: number | undefined): number {
   if (memoryGb !== undefined && memoryGb < 4) return 0;
   return Math.max(0, Math.min(3, Math.floor((cores - 2) / 3)));
 }
 
 /**
- * Whether the bigger model may take the small one's place on a machine without a pool. Where
- * nobody says how much memory there is, a touch screen is taken for a phone: Safari gives
- * every iPhone four cores.
+ * Whether the bigger model may take the small one's place. Where nobody says how much memory
+ * there is, a touch screen is taken for a phone: Safari gives every iPhone four cores.
  */
 export function takesTurns(memoryGb: number | undefined, touch: boolean): boolean {
   return memoryGb === undefined ? !touch : memoryGb >= 4;
