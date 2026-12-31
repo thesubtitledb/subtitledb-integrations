@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fromBytes, fromUrl, partOnly, READS, Reader, readAll } from '../src/audio/bytes.js';
+import {
+  fetchPart,
+  fromBytes,
+  fromUrl,
+  partOnly,
+  READS,
+  Reader,
+  readAll,
+} from '../src/audio/bytes.js';
 
 describe('readAll', () => {
   it('reads a few at a time and answers in order', async () => {
@@ -57,6 +65,40 @@ describe('partOnly', () => {
     const cancel = vi.spyOn(film.body as ReadableStream, 'cancel');
     await expect(partOnly(film)).rejects.toThrow('answers no byte ranges');
     expect(cancel).toHaveBeenCalled();
+  });
+});
+
+describe('fetchPart', () => {
+  it('asks once more, past the cache, when the browser refuses', async () => {
+    const asked: Array<string | undefined> = [];
+    const refuses = (times: number) =>
+      (async (_u, init) => {
+        asked.push(init?.cache);
+        if (asked.length <= times) throw new TypeError('Failed to fetch');
+        return new Response('part', { status: 206 });
+      }) as typeof fetch;
+    const headers = { range: 'bytes=0-3' };
+    const res = await fetchPart(refuses(1), 'https://example.test/film.mp4', { headers });
+    expect(await res.text()).toBe('part');
+    expect(asked).toEqual([undefined, 'no-store']);
+    asked.length = 0;
+    // Broken off half way.
+    let n = 0;
+    const breaks = (async () => {
+      const body = new ReadableStream({
+        start(c) {
+          c.enqueue(new Uint8Array([1]));
+          if (n++) c.close();
+          else c.error(new TypeError('network error'));
+        },
+      });
+      return new Response(body, { status: 206 });
+    }) as typeof fetch;
+    const part = await fetchPart(breaks, 'https://example.test/film.mp4', { headers });
+    expect([...new Uint8Array(await part.arrayBuffer())]).toEqual([1]);
+    const lost = fetchPart(refuses(9), 'https://example.test/film.mp4', { headers });
+    await expect(lost).rejects.toThrow('Failed to fetch');
+    expect(asked).toHaveLength(2);
   });
 });
 

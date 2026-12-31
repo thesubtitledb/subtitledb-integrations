@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useMessages } from '../src/i18n.js';
 import type { AiStatus } from '../src/shared.js';
-import { labelFor, lineFor, stepsFor } from '../src/steps.js';
+import { labelFor, lineFor, showOnly, stepsFor } from '../src/steps.js';
 
 beforeAll(() =>
   useMessages(
@@ -28,6 +28,23 @@ const hearing: AiStatus = {
 };
 
 describe('what is shown of a run', () => {
+  it('the show before its episode is known, and then asks for that', () => {
+    const none = { told: '', fresh: false, lines: false, first: null };
+    expect(labelFor({ ...hearing, show: 'A show' } as AiStatus, none)).toEqual({
+      text: 'Found: A show. Finding the episode',
+      busy: true,
+    });
+    const title = { name: 'A show', hint: { title: 'A show', seriesImdbId: 'tt0182576' } };
+    const s: AiStatus = { phase: 'identified', find: true, title, pick: true };
+    expect(labelFor(s, none)).toEqual({
+      text: 'Found: A show. Pick the episode',
+      busy: false,
+      found: true,
+    });
+    expect(showOnly(s)).toEqual({ imdb: 'tt0182576', name: 'A show' });
+    expect(showOnly({ ...s, pick: false })).toBeNull();
+  });
+
   it('the download, how far it is, and what comes after it', () => {
     const s: AiStatus = {
       phase: 'loading',

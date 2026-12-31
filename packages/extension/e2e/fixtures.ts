@@ -378,8 +378,13 @@ export async function said(page: Page): Promise<string> {
 export async function barChoose(page: Page, name: string, value: string): Promise<void> {
   await openBar(page);
   if (FIREFOX) {
-    // At once: what is around it may come and go.
-    expect(await drawn(page, { list: name, value }), `a list named ${name}`).not.toEqual([]);
+    // Found and chosen at once, as what is around it may come and go; again while it is not there.
+    await expect
+      .poll(() => drawn(page, { list: name, value }), {
+        message: `a list named ${name}`,
+        timeout: 3000,
+      })
+      .not.toEqual([]);
     return;
   }
   const cdp = await page.context().newCDPSession(page);

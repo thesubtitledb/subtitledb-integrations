@@ -14,6 +14,8 @@ export const TARGET = __TARGET__;
 export const VERSION = __VERSION__;
 export const CLIENT = `${TARGET}-extension`;
 export const API_HOST = 'api.thesubtitledb.org';
+/** Where a download is sent on to. */
+export const FILES_HOST = 'files.thesubtitledb.org';
 
 export function userAgent(base: string = navigator.userAgent): string {
   return `${base} TheSubtitleDB-Extension/${VERSION} (${TARGET})`;

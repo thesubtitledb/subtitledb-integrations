@@ -113,6 +113,12 @@ export function lineFor(s: AiStatus): { text: string; more: string; part?: numbe
 /** Naming found nothing, and the text offers AI transcription: a press on it starts that. */
 export const offersAi = (s: AiStatus) => s.phase === 'unknown' && !s.late;
 
+/** Only the show was named, and the text asks for the episode: a press on it lists them. */
+export const showOnly = (s: AiStatus): { imdb: string; name: string } | null =>
+  s.phase === 'identified' && s.pick && s.title?.hint.seriesImdbId
+    ? { imdb: s.title.hint.seriesImdbId, name: s.title.name }
+    : null;
+
 /** What the label needs to know beside what runs. */
 export interface Around {
   /** The title that was just picked. */
@@ -147,7 +153,8 @@ export function labelFor(
         return is(t('ai.model', mb(coming.loaded), mb(coming.total)), true);
       if ((s.phase === 'hearing' || s.phase === 'loading') && s.waits)
         return is(waiting(s.waits), true);
-      if (s.find) return is(t('find.sound'), true);
+      if (s.find)
+        return is(s.phase === 'hearing' && s.show ? t('find.show', s.show) : t('find.sound'), true);
       return first ? is(first) : is(t('ai.title'), !a.lines);
     case 'paused':
       return is(t('ai.paused'));
@@ -158,7 +165,10 @@ export function labelFor(
   }
   // Named by its sound, or picked in the search.
   const name = a.told || (s.phase === 'identified' && (a.fresh || !a.lines) ? s.title?.name : '');
-  if (name) return { text: t('find.found', name), busy: false, found: true };
+  if (name) {
+    const pick = !a.told && showOnly(s);
+    return { text: t(pick ? 'find.pick' : 'find.found', name), busy: false, found: true };
+  }
   if (s.phase === 'translated' && a.fresh)
     return { text: t('tr.done', languageLabel(s.to)), busy: false, found: true };
   const over =

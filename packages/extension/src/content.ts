@@ -630,10 +630,7 @@ function create(): ContentApi {
           const from = raw.language || 'en';
           if (!sameLanguage(from, to)) ask('tsdb-translator', { from, to }).catch(() => {});
         },
-        open() {
-          const ai = globalThis.__tsdbAi;
-          if (!unreadable(video) && !loaded) ai?.warm();
-        },
+        open: () => globalThis.__tsdbAi?.warm(vid),
         // Nothing stays or goes on that there is no way to stop any more.
         close() {
           globalThis.__tsdbAi?.stop();

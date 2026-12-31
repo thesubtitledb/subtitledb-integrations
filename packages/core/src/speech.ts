@@ -13,7 +13,7 @@ import { CONVERTIBLE, toVtt } from './convert.js';
 import { languageFamily } from './languages.js';
 import type { Identified, IdentifiedText } from './transcribe.js';
 import { type Cue, parseVtt, serialize, shift } from './transform.js';
-import type { BundleSubtitle, CueMatch, CueTitle, SpeechCue } from './types.js';
+import type { BundleSubtitle, CueMatch, CueMatchResponse, CueTitle, SpeechCue } from './types.js';
 
 export interface SpeechDeps {
   client: SubtitleDbClient;
@@ -27,6 +27,8 @@ export interface SpeechDeps {
     hits: number;
     /** Whether to take this one. The caller checks the words of the file after. */
     sure(title: CueTitle, confidence: number): boolean;
+    /** Only the show is known so far: more than one of its episodes fits. */
+    show?(title: CueTitle): void;
   };
 }
 
@@ -35,6 +37,15 @@ async function cuesOf(d: SpeechDeps, sub: BundleSubtitle | CueMatch): Promise<Cu
   const got = await d.client.fetchSubtitleText(sub, { signal: d.signal });
   const cues = parseVtt(toVtt(got.text, got.format));
   return cues.length ? cues : null;
+}
+
+/** The show, when that is all an answer tells. An API from before 2027 only lists its episodes. */
+export function showOf({ title, subtitles, candidates = [] }: CueMatchResponse): CueTitle | null {
+  if (title) return subtitles.length || title.media_type !== 'tv' ? null : title;
+  const [first] = candidates;
+  if (!first?.episode || candidates.some((c) => c.imdb !== first.imdb)) return null;
+  const { season: _, episode: __, ...show } = first;
+  return show;
 }
 
 /** The spoken-language file the API matched, for its number. */
@@ -80,20 +91,35 @@ export async function identifySpeech(
   cues: SpeechCue[],
 ): Promise<IdentifiedText | null> {
   if (!d.budget(1)) return null;
-  const { title, subtitles, confidence } = await d.client.byCues(
+  const answer = await d.client.byCues(
     { lang, cues, ...(d.early ? { min_hits: d.early.hits } : {}) },
     { signal: d.signal },
   );
+  const { title, subtitles, confidence } = answer;
+  const show = showOf(answer);
+  if (show) d.early?.show?.(show);
   const best = subtitles[0];
   if (!title || !best) return null;
   if (d.early && !d.early.sure(title, confidence ?? 1)) return null;
+  const m = { imdb_id: title.imdb, season: title.season ?? 0, episode: title.episode ?? 0 };
+  const anyOf = title.media_type === 'tv' && !m.season && !m.episode;
+  const want = d.languages[0];
+  // Asked for beside the other two, as nothing in them is needed for it.
+  const theirs =
+    want && !anyOf && languageFamily(want) !== languageFamily(best.language)
+      ? inLanguage(d, m, want).then(async (sub) => {
+          const cues = sub && (await cuesOf(d, sub));
+          return cues ? { sub, cues } : null;
+        })
+      : null;
+  theirs?.catch(() => {});
   const [spokenSub, spoken] = await Promise.all([matched(d, best), cuesOf(d, best)]);
   if (!spokenSub || !spoken) return null;
 
   const ref = shift(spoken, best.shift_ms);
-  const m = { imdb_id: title.imdb, season: title.season ?? 0, episode: title.episode ?? 0 };
   const base: Identified = {
     ...m,
+    ...(anyOf ? { show: true as const } : {}),
     name: title.name,
     sub_id: spokenSub.id,
     lang: best.language,
@@ -101,19 +127,16 @@ export async function identifySpeech(
     matched_sub_id: spokenSub.id,
   };
   const reference = ref.map((c) => ({ start_ms: c.start, text: c.text }));
-  const want = d.languages[0];
-  if (want && languageFamily(want) !== languageFamily(best.language)) {
-    const sub = await inLanguage(d, m, want);
-    const other = sub && (await cuesOf(d, sub));
-    const fit = other && lineUp(ref, other);
-    if (sub && other && fit) {
-      return {
-        text: serialize(shift(other, fit.ms)),
-        format: 'vtt',
-        identified: { ...base, sub_id: sub.id, lang: sub.language, shift_ms: fit.ms },
-        reference,
-      };
-    }
+  const other = await theirs;
+  const fit = other && lineUp(ref, other.cues);
+  if (fit) {
+    const { sub, cues: lines } = other;
+    return {
+      text: serialize(shift(lines, fit.ms)),
+      format: 'vtt',
+      identified: { ...base, sub_id: sub.id, lang: sub.language, shift_ms: fit.ms },
+      reference,
+    };
   }
   return { text: serialize(ref), format: 'vtt', identified: base, reference };
 }

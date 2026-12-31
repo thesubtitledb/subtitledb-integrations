@@ -609,6 +609,32 @@ test('where naming finds nothing, a press on the text writes with what was heard
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
 });
 
+test('a show is named before its episode, and a press on that lists them', async ({
+  open,
+  context,
+}) => {
+  const json = (body: object) => ({ headers: { 'access-control-allow-origin': '*' }, json: body });
+  const show = { imdb: 'tt0182576', tmdb_id: 1434, media_type: 'tv', name: 'A Show', year: 1999 };
+  const candidates = [3, 4].map((episode) => ({ ...show, season: 1, episode }));
+  await context.route(/\/v1\/by-cues\b/, (r) =>
+    r.fulfill(json({ title: null, subtitles: [], candidates })),
+  );
+  const { page, popup } = await open('/player.html?list');
+  await page.bringToFront();
+  await page.evaluate(() => document.querySelector('video')?.setAttribute('loop', ''));
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Auto identify video');
+  await barButton(page, 'Auto identify video');
+  const pick = 'Found: A Show. Pick the episode';
+  await expect.poll(() => said(page), { timeout: 60_000 }).toContain(pick);
+  await expect(popup.locator('#aiText')).toHaveText(pick);
+  await barButton(page, pick);
+  await expect
+    .poll(async () => (await named(page, 'option')).join(), { timeout: 20_000 })
+    .toContain('Chitty Chitty Death Bang');
+});
+
 test('subtitles are written for a player that feeds the video itself', async ({
   open,
   context,

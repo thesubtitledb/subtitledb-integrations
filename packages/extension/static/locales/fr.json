@@ -146,6 +146,8 @@
   "settings.helpWhy": "Ceci utilise votre GPU (le même que pour la transcription par IA) pour aider TSDB à traduire des titres dans les langues manquantes. TSDB peut ainsi proposer plus vite des langues déjà traduites par IA.",
   "find.sound": "Identifier la vidéo automatiquement",
   "find.found": "Trouvé : $1",
+  "find.show": "Trouvé : $1. Recherche de l’épisode",
+  "find.pick": "Trouvé : $1. Choisissez l’épisode",
   "find.none": "Rien trouvé. Essayer la transcription IA ?",
   "find.late": "Lancez-le depuis le début",
   "step.model": "Modèle IA",

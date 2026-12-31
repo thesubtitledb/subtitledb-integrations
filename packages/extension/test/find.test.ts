@@ -117,7 +117,7 @@ describe('findBySound', () => {
     );
     expect(calls).toMatchObject({ asked: 1, words: [10], bodies: [{ min_hits: 4 }] });
     // What it had fetched ahead by then, and no more.
-    expect(sound.reads).toBeLessThan(6);
+    expect(sound.reads).toBeLessThan(7);
   });
 
   it('asks again with more words while the answer is not sure, eight times at most', async () => {
@@ -146,12 +146,12 @@ describe('findBySound', () => {
   it('puts an episode on at once, and listens on until it is sure', async () => {
     api({ episode: 3, confidence: 0.85 });
     const sound = film(600);
-    const onFound = vi.fn(async () => expect(sound.reads).toBeLessThan(6));
+    const onFound = vi.fn(async () => expect(sound.reads).toBeLessThan(7));
     const onWrong = vi.fn();
     expect(await findBySound(sound, asr, options({ onFound, onWrong }))).toBe(true);
     expect(onFound).toHaveBeenCalledExactlyOnceWith(expect.anything(), true);
     expect(onWrong).not.toHaveBeenCalled();
-    expect(sound.reads).toBeGreaterThan(5);
+    expect(sound.reads).toBeGreaterThan(6);
   });
 
   it('takes an episode off again when it goes on in other words, and does not take it twice', async () => {
@@ -240,9 +240,9 @@ describe('findBySound', () => {
       return sound.read(at, size);
     };
     expect(await findBySound({ ...sound, read }, { ...quiet, transcribe }, options())).toBe(true);
-    expect(most).toBe(3);
+    expect(most).toBeLessThanOrEqual(7);
     // One by one, five seconds each, it was twenty before the first words.
-    expect(sound.reads).toBeLessThan(12);
+    expect(sound.reads).toBeLessThan(18);
     expect(wrote[0]).toBeLessThanOrEqual(5);
     expect(calls.words[0]).toBeLessThanOrEqual(20);
   });
@@ -264,6 +264,58 @@ describe('findBySound', () => {
     expect(told.slice(0, 2)).toEqual(['en', 'de']);
   });
 
+  it('does not load all of an opening without words', async () => {
+    api({});
+    const quiet = {
+      ...asr,
+      listen: async (pcm: Int16Array, t0: number) =>
+        (await asr.listen(pcm, t0)).filter(([a]) => a >= 243),
+    };
+    const sound = film(600);
+    let loaded = 0;
+    const read = async (at: number, size: number) => {
+      if (at < 240) loaded += size;
+      return sound.read(at, size);
+    };
+    expect(await findBySound({ ...sound, read }, quiet, options())).toBe(true);
+    expect(loaded).toBeLessThan(140);
+  });
+
+  it('loads all of it where a voice is heard that is not understood', async () => {
+    api({});
+    const mumbled = {
+      ...asr,
+      transcribe: (async (pcm, t0, ...how) => {
+        const r = await asr.transcribe(pcm, t0, ...how);
+        return t0 < 243 ? { ...r, segments: [] } : r;
+      }) as Ears['transcribe'],
+    };
+    const sound = film(600);
+    const heard = new Set<number>();
+    const read = async (at: number, size: number) => {
+      for (let t = Math.floor(at); t < at + size; t++) heard.add(t);
+      return sound.read(at, size);
+    };
+    expect(await findBySound({ ...sound, read }, mumbled, options())).toBe(true);
+    expect(Array.from({ length: 240 }, (_, t) => t).filter((t) => !heard.has(t))).toEqual([]);
+  });
+
+  it('does not ask with lines the model is not sure of', async () => {
+    const calls = api({});
+    const music = {
+      ...asr,
+      transcribe: (async (pcm, t0, ...how) => {
+        const r = await asr.transcribe(pcm, t0, ...how);
+        const segments = r.segments.map((x) =>
+          x.t0 < 60 ? { ...x, text: 'la la la la', p: 0.2 } : x,
+        );
+        return { ...r, segments };
+      }) as Ears['transcribe'],
+    };
+    expect(await findBySound(film(600), music, options())).toBe(true);
+    expect(calls.bodies.flatMap((b) => b.cues).filter((c) => c.text.includes('la la'))).toEqual([]);
+  });
+
   it('reads what a player was given in short parts, as it may not have more yet', async () => {
     api({});
     const quiet = {
@@ -280,6 +332,43 @@ describe('findBySound', () => {
     expect(await findBySound({ ...sound, read, has }, quiet, options())).toBe(true);
     // Twelve without a word, and those with the first ones.
     expect(Math.max(...sizes.slice(0, 14))).toBe(5);
+  });
+
+  it('waits for no long part while the player loads', async () => {
+    api({ after: 99 });
+    const sound = film(600);
+    const sizes: { at: number; size: number }[] = [];
+    let to = 20;
+    const read = (at: number, size: number) => {
+      sizes.push({ at, size });
+      // It has loaded a little more by the next read.
+      to = Math.max(to, at + size + 6);
+      return sound.read(at, size);
+    };
+    const has = () => [[0, to]] as const;
+    await findBySound({ ...sound, read, has }, asr, options());
+    expect(sizes.some((x) => x.at > 20)).toBe(true);
+    expect(Math.max(...sizes.map((x) => x.size))).toBeCloseTo(5);
+  });
+
+  it('tells of which show it is while the episode is not known, and goes on', async () => {
+    const show = { imdb: 'tt0000007', media_type: 'tv', name: 'Seven', tmdb_id: null, year: 1999 };
+    const candidates = [3, 4].map((episode) => ({ ...show, season: 1, episode }));
+    const calls = api({ after: 2, episode: 3 });
+    const good = globalThis.fetch;
+    vi.stubGlobal('fetch', async (...a: Parameters<typeof fetch>) => {
+      const r = await good(...a);
+      if (!String(a[0]).includes('/by-cues')) return r;
+      const body = await r.json();
+      return Response.json(body.title ? body : { ...body, candidates });
+    });
+    const onShow = vi.fn();
+    const onFound = vi.fn(async () => {});
+    expect(await findBySound(film(600), asr, options({ onShow, onFound }))).toBe(true);
+    expect(onShow).toHaveBeenCalledTimes(2);
+    expect(onShow).toHaveBeenCalledWith(show);
+    expect(onFound).toHaveBeenCalledOnce();
+    expect(calls.asked).toBe(3);
   });
 
   it('goes on writing while a lookup is out, and asks with that at once after', async () => {

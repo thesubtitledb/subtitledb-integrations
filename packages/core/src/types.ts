@@ -352,7 +352,10 @@ export interface CueMatch {
   download_url: string;
 }
 
-/** POST /v1/by-cues. `title` is null when nothing stood out. */
+/**
+ * POST /v1/by-cues. `title` is null when nothing stood out. A show without season and episode
+ * is one of which several episodes fit: `subtitles` is empty unless they are one and the same file.
+ */
 export interface CueMatchResponse {
   title: CueTitle | null;
   /** How sure the title is, 0 to 1. Absent on an API from before 2026-12-29. */

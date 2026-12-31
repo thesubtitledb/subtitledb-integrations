@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SubtitleDbClient } from '../src/client.js';
 import { createSession } from '../src/session.js';
-import { identifySpeech } from '../src/speech.js';
+import { identifySpeech, showOf } from '../src/speech.js';
 import type { TranscribeRequest } from '../src/transcribe.js';
 import { parseVtt } from '../src/transform.js';
 import { bundleSubtitle, movieBundle, stubFetch } from './fixtures.js';
@@ -120,6 +120,43 @@ describe('identifySpeech', () => {
     const { d } = deps(r0, ['ja']);
     const r = await identifySpeech(d, 'en', HEARD);
     expect(r?.identified.sub_id).toBe(501);
+  });
+
+  const SHOW = { imdb: 'tt0182576', tmdb_id: 1434, media_type: 'tv', name: 'A show', year: 1999 };
+  const ep = (episode: number, imdb = SHOW.imdb) => ({ ...SHOW, imdb, season: 1, episode });
+
+  it('tells the show when only that is known, from either form of the answer', async () => {
+    const none = { title: null, subtitles: [] };
+    expect(showOf({ ...none, candidates: [ep(3), ep(4)] })).toEqual(SHOW);
+    expect(showOf({ title: SHOW, subtitles: [], candidates: [ep(3), ep(4)] })).toEqual(SHOW);
+    expect(showOf({ ...none, candidates: [ep(3), ep(4, 'tt0000009')] })).toBeNull();
+    expect(showOf({ ...none, candidates: [MATCH.title] })).toBeNull();
+    expect(showOf(none)).toBeNull();
+    const { d, calls } = deps(routes({ ...none, candidates: [ep(3), ep(4)] }));
+    const show = vi.fn();
+    expect(
+      await identifySpeech({ ...d, early: { hits: 4, sure: () => true, show } }, 'en', HEARD),
+    ).toBeNull();
+    expect(show).toHaveBeenCalledExactlyOnceWith(SHOW);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('takes the file two episodes share, and looks for no other language of an unknown one', async () => {
+    const { d, calls } = deps(routes({ ...MATCH, title: SHOW }), ['de']);
+    const show = vi.fn();
+    const r = await identifySpeech(
+      { ...d, early: { hits: 4, sure: () => true, show } },
+      'en',
+      HEARD,
+    );
+    expect(r?.identified).toMatchObject({
+      show: true,
+      imdb_id: SHOW.imdb,
+      sub_id: 501,
+      episode: 0,
+    });
+    expect(show).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.url.includes('/by-imdb/'))).toBe(false);
   });
 
   it('answers null on no match, with no other request', async () => {
