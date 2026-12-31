@@ -7,7 +7,7 @@
  */
 import type { Sound, Wanted } from '../asr/protocol.js';
 import { SubbotError } from '../errors.js';
-import { be, concat, type Fetch, fromBlob, fromUrl, Reader, readAll } from './bytes.js';
+import { be, concat, type Fetch, fetchPart, fromBlob, fromUrl, Reader, readAll } from './bytes.js';
 import type { AudioCodec, EncodedChunk } from './codec.js';
 import { type DashAudio, type DashSegment, parseMpd } from './dash.js';
 import * as ebml from './ebml.js';
@@ -423,7 +423,7 @@ async function fetchRange(
   what: Wanted = 'media',
 ): Promise<Uint8Array<ArrayBuffer>> {
   const headers = range ? { range: `bytes=${range[0]}-${range[1] - 1}` } : undefined;
-  const res = await fetchFn(url, { headers }, what);
+  const res = await fetchPart(fetchFn, url, { headers }, what);
   if (!res.ok) throw new SubbotError(`${url} answered ${res.status}`, 'audio_unreadable');
   const bytes = new Uint8Array(await res.arrayBuffer());
   // A server that ignored the Range answers the whole file with 200.

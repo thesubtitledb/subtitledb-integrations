@@ -135,6 +135,31 @@ export async function partOnly(res: Response): Promise<void> {
 export type Fetch = (url: string, init?: RequestInit, what?: Wanted) => Promise<Response>;
 
 /**
+ * `fetch` for a part of a film, asked for again where that helps. Chrome refuses a part of a
+ * file while it writes another one of it into its cache (ERR_CACHE_OPERATION_NOT_SUPPORTED),
+ * as when several are asked for at once, and a host may break off: then once more, past the cache.
+ */
+export async function fetchPart(
+  fetchFn: Fetch,
+  url: string,
+  init: RequestInit,
+  what?: Wanted,
+): Promise<Response> {
+  const ask = async (more?: RequestInit) => {
+    const res = await fetchFn(url, { ...init, ...more }, what);
+    if (res.status !== 206) return res;
+    return new Response(await res.arrayBuffer(), { status: 206, headers: res.headers });
+  };
+  let res = await ask().catch(() => ask({ cache: 'no-store' }));
+  // A 5xx is often one bad node behind a balancer (archive.org has them): ask again.
+  for (let i = 1; i <= RETRIES && res.status >= 500; i++) {
+    await new Promise((r) => setTimeout(r, RETRY_MS * i));
+    res = await ask();
+  }
+  return res;
+}
+
+/**
  * A URL read with Range requests. The first read learns the size from Content-Range.
  * The browser's cache may answer a part with all of a large file, which the server would not:
  * then it is asked past the cache. A server that answers 200 itself has no range support; the whole body
@@ -149,16 +174,11 @@ export function fromUrl(url: string, fetchFn: Fetch = fetch): ByteSource {
 
   const get = async (start: number, end: number, least?: number): Promise<Uint8Array> => {
     const ask = () =>
-      fetchFn(url, {
+      fetchPart(fetchFn, url, {
         headers: { range: `bytes=${start}-${end - 1}` },
         ...(past ? { cache: 'no-store' as const } : {}),
       });
     let res = await ask();
-    // A 5xx is often one bad node behind a balancer (archive.org has them): ask again.
-    for (let i = 1; i <= RETRIES && res.status >= 500; i++) {
-      await new Promise((r) => setTimeout(r, RETRY_MS * i));
-      res = await ask();
-    }
     if (!past && res.status === 200 && Number(res.headers.get('content-length')) >= WHOLE) {
       past = true;
       await res.body?.cancel();
