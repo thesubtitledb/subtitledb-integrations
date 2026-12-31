@@ -157,9 +157,11 @@ function create(): AiApi {
   };
   const openEarly = (video: HTMLVideoElement) => {
     const src = sourceNow(video);
-    // A file may have to be read a long way for that, and what a player has is there at once.
-    if (early?.src === src || !video.duration || hasFile(video) || isLive(video)) return;
-    if (!globalThis.__tsdb?.streams().length) return;
+    if (early?.src === src || !video.duration || isLive(video)) return;
+    // Other kinds of files may have to be read a long way for that, and what a player has is
+    // there at once.
+    if (hasFile(video) ? !/\.(mp4|m4v)([?#]|$)/i.test(src) : !globalThis.__tsdb?.streams().length)
+      return;
     dropEarly();
     const ac = new AbortController();
     const got = openSound(video, ac.signal).catch(() => null);

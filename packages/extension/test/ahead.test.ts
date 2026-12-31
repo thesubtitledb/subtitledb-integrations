@@ -1,6 +1,6 @@
 import { RATE } from '@subtitledb/subbot/server';
 import { describe, expect, it, vi } from 'vitest';
-import { Ahead } from '../src/ahead.js';
+import { Ahead, place } from '../src/ahead.js';
 import type { Heard } from '../src/sound.js';
 
 /** A film whose every second is its own number. `short`: a read ends so many samples early. */
@@ -47,6 +47,28 @@ describe('Ahead', () => {
       [10, 5],
       [15, 15],
       [30, 15],
+    ]);
+  });
+
+  it('leaves some out after a while, and reads all of it again from where it is told', async () => {
+    const read = film(300);
+    const a = new Ahead({ read, close() {} });
+    a.skim(30, 60, 600);
+    expect(read.mock.calls).toEqual([
+      [30, 15],
+      [45, 15],
+      [60, 5],
+      [80, 5],
+      [100, 5],
+    ]);
+    // It ended a little early, and nothing is read twice for that.
+    expect(place(64.95, 60)).toBe(80);
+    a.skim(80, 60, 600);
+    expect(read.mock.calls.slice(5).map(([at]) => at)).toEqual([120, 140, 160, 180]);
+    a.fetch(105, 600);
+    expect(read.mock.calls.slice(9)).toEqual([
+      [105, 15],
+      [125, 15],
     ]);
   });
 

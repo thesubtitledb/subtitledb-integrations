@@ -82,15 +82,17 @@ press on the label lists the episodes.
 
 To be there sooner, the model is loaded (never downloaded) and the page's playlist opened as soon as
 the popup or the menu on the video is opened, and the sound is let go after a minute without a press.
-A video file is not opened before the press. While a player still loads, it is heard in parts of
+An MP4 file is opened then too, other files not before the press. While a player still loads, it is heard in parts of
 five seconds.
 
 Where the address of the page or of the player's frame has the film's IMDb id, or a show's with the
 season and the episode, a file of that title that is as long as the video is put on at once. It goes
 on listening: an answer that names the same title is taken however sure it is, and its file, which is
 in time, replaces the first one; so does the file of another title that the API is sure of. Where the
-lines tell nothing, auto sync puts the first one in time. The sound is fetched three stretches ahead,
-and the next lines are written down while a lookup is out.
+lines tell nothing, auto sync puts the first one in time. The sound is fetched 45 seconds ahead,
+and the next lines are written down while a lookup is out. Where no voice was heard in the first 90
+seconds, five seconds of every twenty are listened to until there is one, and what was left out just
+before it is heard after all. Lines the model is not sure of, as it writes of music, are not sent.
 
 The player is never touched to be listened to: no jump, no other speed, no silence. The sound is
 read from the file, or from the playlist the page has fetched. For a player that feeds the video

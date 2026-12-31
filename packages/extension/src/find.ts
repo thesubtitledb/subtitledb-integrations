@@ -25,7 +25,7 @@ import {
   toAsk,
   wordCount,
 } from '@subtitledb/subbot/server';
-import { Ahead, PART, STRETCH } from './ahead.js';
+import { Ahead, EVERY, PART, place, STRETCH } from './ahead.js';
 import { CLIENT } from './api.js';
 import { lastSaid, type Written } from './shared.js';
 import type { Sound } from './sound.js';
@@ -34,6 +34,10 @@ import type { Sound } from './sound.js';
 export const OPENING = 600;
 /** The first of what is said is written down in short parts, for so many seconds. */
 const FIRST = 15;
+/** All of so much is listened to before some of an opening without words is left out. */
+const MUSIC = 90;
+/** Lines the model is less sure of are not asked with: of music it writes some too. */
+const SURE = 0.3;
 
 export interface Progress extends Written {
   heard: number;
@@ -175,24 +179,30 @@ export async function findBySound(
   const film = new Ahead(sound);
   /** Something was heard that is no words: music, say. */
   let wordless = false;
+  let began = false;
   const early = (at: number) => at < (cues[0]?.start ?? at) + FIRST;
   /**
    * The next part, fetched while the one before is written down. Short ones until enough was
    * said to name most films, then longer ones: those are heard better. It is fetched far ahead,
    * but for a player's own sound: that is only there as far as it has loaded.
    */
-  const read = (at: number, silent: boolean) => {
+  const read = (at: number, silent: boolean, skim: boolean) => {
     const size = early(at) ? PART : LIVE.size;
     const has = sound.has?.();
     // A long part is not waited for while the player loads.
     if (has) return film.read(at, has.some(([a, b]) => a <= at && b >= at + size) ? size : PART);
+    if (skim) {
+      film.skim(at, MUSIC, OPENING);
+      return film.read(at, at < MUSIC - 1 ? STRETCH : PART, 1);
+    }
     film.fetch(at, OPENING);
     if (cues.length || !silent) return film.read(at, size, PART);
     return film.read(at, STRETCH, 1);
   };
 
-  // What a player was given is there at once, and may not go so far yet.
-  if (!sound.has?.()) film.fetch(0, OPENING);
+  // What a player was given is there at once, and may not go so far yet. What is further on is
+  // asked for when the first part is in, so that it does not hold that up on a slow line.
+  if (!sound.has?.()) film.fetch(0, FIRST);
   let next = film.read(0, PART);
   for (let at = 0; at < OPENING; ) {
     let heard = await next;
@@ -212,9 +222,17 @@ export async function findBySound(
     }
     const w = cutWindow(heard.pcm, heard.at, end, spans, { last: heard.last });
     // Never the same stretch twice.
-    at = Math.max(w.t1, heard.at + 1);
-    next = heard.last || at >= OPENING ? Promise.resolve(null) : read(at, !w.heard || wordless);
-    next.catch(() => {});
+    const on = Math.max(w.t1, heard.at + 1);
+    const silent = !cues.length && (!w.heard || wordless);
+    // Films open with minutes of music. All of that is not loaded to find the first words in it.
+    // Where a voice is heard that is not understood yet, nothing is left out.
+    const skips = !spans.length && !began && !sound.has?.() && on >= FIRST;
+    const goOn = (from: number, skim: boolean) => {
+      at = skim && from >= MUSIC - 1 && from > end - 0.5 ? place(from, MUSIC) : from;
+      next = !heard || heard.last || at >= OPENING ? Promise.resolve(null) : read(at, silent, skim);
+      next.catch(() => {});
+    };
+    goOn(on, skips);
     if (w.heard) {
       to = w.heard.at;
       tell('hear');
@@ -231,7 +249,18 @@ export async function findBySound(
       const r = lang ? first : await englishFirst(first, speechIn(w.heard), clear, write);
       signal.throwIfAborted();
       if (done) return true;
-      const lines = linesFrom(r, w.heard, w.t1, 'live').cues;
+      const segments = r.segments.filter((x) => x.p >= SURE);
+      const lines = linesFrom({ ...r, segments }, w.heard, w.t1, 'live').cues;
+      if (lines.length && !began) {
+        began = true;
+        // They began in what was left out before it.
+        const left = heard.at - (EVERY - PART);
+        if (skips && left >= MUSIC) {
+          goOn(left, false);
+          continue;
+        }
+        if (skips) goOn(on, false);
+      }
       cues.push(...lines);
       wordless = !cues.length;
       if (!lang && lines.length) {
