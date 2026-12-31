@@ -257,9 +257,13 @@ export class Subbot {
   private bigger = '';
   /** What is lost on the way is null from there on. */
   private readonly models: TierModels;
-  private readonly poolSize: number;
-  /** The bigger model takes the small one's place, and has it beside it where it gets lost. */
-  private readonly turns: boolean;
+  /** Workers for the bigger model beside the small one. */
+  private readonly beside: number;
+  /**
+   * The bigger model takes the small one's place, with one worker more for it, and has it beside
+   * it where it gets lost.
+   */
+  private turns: boolean;
   /** The language most of the film is in, once two windows agree on one. */
   private language: string | null = null;
   /** The middle of each window that gave lines, and the language it was heard in. */
@@ -335,10 +339,13 @@ export class Subbot {
     const { hardwareConcurrency, deviceMemory, maxTouchPoints } = navigator as {
       deviceMemory?: number;
     } & Navigator;
-    const pool = qualityWorkers(hardwareConcurrency || 2, deviceMemory);
-    // A seek must not wait for the end of a window that takes the bigger model long.
-    this.turns = !pool && interrupts() && takesTurns(deviceMemory, maxTouchPoints > 0);
-    this.poolSize = this.turns ? 1 : pool;
+    this.beside = qualityWorkers(hardwareConcurrency || 2, deviceMemory);
+    // A seek must not wait for the end of a window that takes the bigger model long. And only the
+    // small one writes a broadcast while it is said.
+    this.turns =
+      interrupts() &&
+      takesTurns(deviceMemory, maxTouchPoints > 0) &&
+      !(this.beside && this.deps.live);
     if (!this.poolSize) this.models.quality = null;
     const row = syntheticCandidate(this.cfg.language);
     const { draw } = this.deps;
@@ -681,6 +688,11 @@ export class Subbot {
     this.bigger = '';
   }
 
+  /** How many workers the bigger model has. */
+  private get poolSize(): number {
+    return this.beside + Number(this.turns);
+  }
+
   /** The tier that does what the viewer waits for. */
   private get front(): Tier {
     return this.live?.dead ? 'quality' : 'live';
@@ -834,7 +846,8 @@ export class Subbot {
   private afford(): number {
     if (!this.rate) return LEAST;
     const t = this.media.currentTime;
-    const until = Math.max(...this.done.map((tier) => tier.until(t)));
+    // What another worker is at counts: this one has until then for the next.
+    const until = Math.max(...[...this.done, this.taken(this.front)].map((iv) => iv.until(t)));
     // With all of it done to the end nobody waits.
     if (until > this.end - SEAM) return LIVE.size;
     const rate = this.front === 'live' ? this.rate : this.rate * this.times();
@@ -1246,7 +1259,8 @@ export class Subbot {
     // The one before is among the last of as many as there are workers.
     if (!this.doubt) this.doubted.splice(0, this.doubted.length - this.pool.length);
     const beside = itself && this.turns;
-    const slow = beside && !this.able && !this.alone(quality);
+    const quick = !beside || this.able || this.alone(quality);
+    const slow = !quick && !this.beside;
     // Until then the small one does what this one is lost in, for a viewer may be near, and what
     // that one sees next. It stays where it would have to be downloaded again.
     const t = this.media.currentTime;
@@ -1263,7 +1277,7 @@ export class Subbot {
     this.swaps = itself && this.sure > GOES_ON ? 1 : this.swaps + 1;
     this.sure = 0;
     this.doubt = 0;
-    this.able = !slow;
+    this.able = quick;
     if (itself && !kept) this.models.english = null;
     this.left = this.doubted.splice(0);
     for (const [a, b] of this.left) {
@@ -1297,9 +1311,10 @@ export class Subbot {
         const job = this.paused ? null : await this.cut(tier, worker);
         if (job) await this.work(worker, job);
         else {
-          // What the bigger model got lost in is left.
+          // What the bigger model got lost in is left, once every worker is through.
           const all = Number.POSITIVE_INFINITY;
-          const over = tier === 'quality' && !this.paused && !this.pick(tier, undefined, all);
+          const idle = !this.paused && !this.inflight.some((x) => x.tier === tier);
+          const over = tier === 'quality' && idle && !this.pick(tier, undefined, all);
           if (over && !this.complete()) this.takeBack();
           await this.sleep(400);
         }
@@ -1395,10 +1410,14 @@ export class Subbot {
         continue;
       }
       this.bigger ||= (this.spoken() === 'en' && this.models.english) || this.models.quality;
-      // Not worth its download: too slow to do it alone, or there is nothing to hear.
+      // Too slow to do it alone, or there is nothing to hear: not worth its download, unless
+      // there are cores for both.
       if (this.turns && this.front === 'live' && !this.able && !this.alone(this.bigger)) {
-        this.models.quality = null;
-        return this.wake();
+        this.turns = false;
+        if (!this.beside) {
+          this.models.quality = null;
+          return this.wake();
+        }
       }
       const loops: Array<Promise<void>> = [];
       while (!this.stopped && !this.complete() && loops.length < this.poolSize) {
@@ -1406,7 +1425,13 @@ export class Subbot {
         this.pool.push(w);
         if (this.turns)
           w.ready.then(
-            () => this.handOver(),
+            () => {
+              // Not for a later one: the small model may be back by then.
+              if (this.pool.some((x) => x !== w && x.up)) return;
+              // That stays where there is room for both and it could not come back from this device.
+              if (this.beside && !this.live?.stored) this.turns = false;
+              else this.handOver();
+            },
             () => {},
           );
         loops.push(this.loop('quality', () => w));

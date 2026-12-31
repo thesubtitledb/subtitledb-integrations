@@ -1,6 +1,6 @@
 {
   "name": "@subtitledb/loader",
-  "version": "0.9.27",
+  "version": "0.9.28",
   "description": "The script tag. Loads whichever SubtitleDB integration the page turns out to need, and nothing else.",
   "license": "UNLICENSED",
   "type": "module",

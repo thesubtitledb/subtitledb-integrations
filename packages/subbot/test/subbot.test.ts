@@ -346,9 +346,13 @@ describe('the live tier', () => {
     },
   );
 
-  it.each([true, false])(
+  it.each([
+    // The small model's place goes to one more of them, where that one is stopped.
+    [true, 4],
+    [false, 3],
+  ])(
     'keeps every worker of the pool at work, whether windows can be interrupted or not: %s',
-    async (can) => {
+    async (can, workers) => {
       interrupts(can);
       vi.stubGlobal('navigator', { hardwareConcurrency: 12, deviceMemory: 16 });
       const { log, run } = start(
@@ -367,7 +371,7 @@ describe('the live tier', () => {
       }, 1);
       await settle(run);
       clearInterval(tick);
-      expect(most).toBe(3);
+      expect(most).toBe(workers);
     },
   );
 
@@ -675,9 +679,13 @@ describe('the whole file', () => {
     expect(log.spawned).toBe(4);
   });
 
-  it.each([8, 4])(
+  it.each([
+    // The audio, the small one, the bigger ones, and the small one again.
+    [8, 6],
+    [4, 4],
+  ])(
     'leaves what the bigger model gets lost in to the small one, on %i cores',
-    async (n) => {
+    async (n, spawned) => {
       vi.stubGlobal('navigator', { hardwareConcurrency: n, deviceMemory: 8 });
       const truth = lines(200);
       const { run, log } = start(
@@ -696,10 +704,80 @@ describe('the whole file', () => {
       expect(text).toContain('line at 110.5\n');
       expect(text).toContain('line at 2.5 better');
       expect(log.windows.some((w) => w.model === 'base-q8_0')).toBe(false);
-      // The audio, the small one and two bigger ones, or one and the small one again.
-      expect(log.spawned).toBe(4);
+      expect(log.spawned).toBe(spawned);
     },
   );
+
+  describe('on a machine with room for a pool', () => {
+    const [tiny, parakeet, base] = ['tiny-q8_0', 'parakeet', 'base-q8_0'];
+    const film: FakeOptions = {
+      truth: lines(400),
+      duration: 400,
+      msPerSec: { [tiny]: 45, parakeet: 60, [base]: 90 },
+      loadMs: { parakeet: 500, [base]: 500 },
+    };
+
+    it('has the bigger model in the place of the small one, also for a viewer who jumps', async () => {
+      const { run, log, media } = start(film, { quality: 'balanced' });
+      await until(() => log.windows.some((w) => w.model === parakeet && w.t0 > 60));
+      expect(log.terminated).toBe(1);
+      const before = log.windows.length;
+      media.seek(300);
+      await until(() => log.windows.length > before + 1);
+      const [first, second] = log.windows.slice(before);
+      expect(first).toMatchObject({ model: parakeet });
+      expect(first?.t0).toBeGreaterThan(297);
+      // One phrase for the viewer, and the next worker has the time for a whole window.
+      expect((first?.t1 ?? 0) - (first?.t0 ?? 0)).toBeLessThan(6);
+      expect((second?.t1 ?? 0) - (second?.t0 ?? 0)).toBeGreaterThan(8);
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(film.truth.length);
+      // Nor is it fetched again while the last of the others is still at work.
+      expect(log.models).toEqual([tiny, parakeet, parakeet, parakeet]);
+    });
+
+    it.each<[string, string, Partial<FakeOptions>, string[]]>([
+      [
+        'the bigger one is too slow to be alone',
+        'de',
+        { msPerSec: { [tiny]: 160, [base]: 330 } },
+        [tiny, base, base],
+      ],
+      ['nothing can be kept', 'en', { noStore: true }, [tiny, parakeet]],
+    ])('keeps the small one at work beside it where %s', async (_why, lang, more, models) => {
+      const { run, log } = start({ ...film, ...more, lang }, { quality: 'balanced' });
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(film.truth.length);
+      expect(log.models).toEqual(models);
+      const small = log.windows.filter((w) => w.model === tiny);
+      expect(Math.max(...small.map((w) => w.t1))).toBeGreaterThan(395);
+    });
+
+    it('leaves the small one that is back for a song when another worker comes in', async () => {
+      let loads = 0;
+      const loadMs = {
+        get parakeet() {
+          // The second one is in while the first is lost.
+          return [500, 8500, 500][loads++] ?? 500;
+        },
+      };
+      const bad = (model: string, t0: number) => model === parakeet && t0 > 60 && t0 < 95 && 'lost';
+      const { run, log } = start({ ...film, loadMs, bad }, { quality: 'balanced' });
+      const { text } = await settle(run);
+      expect(text.match(/line at/g)).toHaveLength(film.truth.length);
+      expect(log.models.filter((m) => m === tiny)).toHaveLength(2);
+    });
+
+    it('gives up English as soon where the next model needs the small one beside it', async () => {
+      const lang = (t: number) => (t < 100 ? 'en' : 'es');
+      const msPerSec = { [tiny]: 160, parakeet: 200, [base]: 330 };
+      const { run, log } = start({ ...film, lang, msPerSec }, { quality: 'balanced' });
+      await settle(run);
+      expect(log.models.slice(-2)).toEqual([base, base]);
+      const english = log.windows.filter((w) => w.model === parakeet);
+      expect(Math.max(...english.map((w) => w.t0))).toBeLessThan(215);
+    });
+  });
 
   it.each([8, 4])(
     'leaves a film that only begins in English to the other, on %i cores',

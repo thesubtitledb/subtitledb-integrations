@@ -83,7 +83,7 @@ there, or a host without Range support, is read whole. The parts are asked for f
 at a time (`src/asr/fetch-cached.ts`), and where the host sends a request on to another
 address, as HuggingFace does, the later ones go there straight away.
 
-The quality pool, up to three workers with the bigger model, re-does every window in fifteen second
+The quality pool, up to three workers with the bigger model beside the live one, re-does every window in fifteen second
 pieces, nearest the playhead first and then from the start of the file. Its cues replace the live
 ones, and where it hears nobody they go; of a line that one of its windows cuts in two the rest
 stays, for the next window may be left out. The pool, its download included, starts once the live
@@ -96,11 +96,12 @@ have covered it: what the bigger model got lost in is left to the live tier. Tha
 the viewer has half a minute of lead, where it lies further on or was given up by the English model,
 and the rest at the end.
 
-With under five cores there is no pool, and the bigger model takes the small one's place. One worker
-with it starts when a pool would, and the live one is stopped once it is ready. From then on it does
-what the viewer waits for too, the phrase at the playhead first after a seek. The small model comes
-back for another soundtrack, when the bigger one fails or makes way for another, and at the end for
-what that one got lost in. It also comes in beside the English one once that has been lost for more
+Once the first worker of the pool is ready the live one is stopped, and one more with the bigger
+model takes its place: as many are at work as before, and no longer two on the same words. With
+under five cores that one is the whole pool. From then on the pool does what the viewer waits for
+too, the phrase at the playhead first after a seek. The small model comes back for another
+soundtrack, when the bigger one fails or makes way for another, and at the end for what that one got
+lost in. It also comes in beside the English one once that has been lost for more
 than a window, as a viewer may be near, unless the next half minute and all that the English one has
 been over further on have their lines already. It leaves when that is sure again and nothing ahead
 of the viewer is left to it, and stays where it would have to be downloaded again. If it cannot be
@@ -108,7 +109,9 @@ had any more the bigger one goes on alone, and what that gets lost in is left ou
 does the whole file alone with under 4 GB of memory, on a touch screen that does not say how much
 there is (Safari gives every iPhone four cores), where a window cannot be interrupted, and where the
 bigger one would take over 0.3 s for a second of sound (`takesTurns` and `ALONE_MS` in
-`src/schedule.ts`, `MODEL_MS` in `src/asr/models.ts`). That goes by the windows of either model
+`src/schedule.ts`, `MODEL_MS` in `src/asr/models.ts`). With five cores or more it stays at work
+beside the pool in the last three of these, and also where it would have to be downloaded again, and
+in a broadcast, which it writes while it is said. The speed goes by the windows of either model
 while it is at work alone, and is not asked again of a device that was quick enough when the models
 changed.
 
@@ -236,9 +239,13 @@ films done whole in Chrome have 7.5% of their words wrong with it and 8.9% with 
 person's with either, three in four within half a second. A second of talk takes it 0.6 of
 what it takes base, and a sixth of what it takes small, which is no better in English.
 
-On four cores, where the bigger model takes the small one's place, the same films have 7.4% of their words wrong and
+With one model at a time, on four cores, the same films have 7.4% of their words wrong and
 take 1.3 times as long as with tiny alone, which has 12.5% wrong. A German and a Spanish film
 have 12.2% wrong with base and 20.8% with tiny alone, and take twice as long.
+
+With five cores the bigger model in the place of the small one takes the seven films from 216 to 127
+seconds, and the other two from 81 to 46, with two fifths and a third less processor time, the same
+words and no more memory.
 
 By default the models come from HuggingFace and are kept in the Cache API. `models` points at
 a directory of your own with the same files in it; without Parakeet's there, base does English.
