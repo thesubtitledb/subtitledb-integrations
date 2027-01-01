@@ -440,9 +440,9 @@ const bundle = await sdb.byImdb('tt0133093', { lang: 'en', limit: 1 });
 }
 ```
 
-### Six lookups
+### Five lookups
 
-All return `{ title, subtitles }`. Four add a block on how they matched.
+All return `{ title, subtitles }`. Three add a block on how they matched.
 
 ```js
 await sdb.byImdb('tt0133093'); // or 133093, "133093"
@@ -450,7 +450,6 @@ await sdb.byTmdb(603, { type: 'movie' }); // or type: 'tv', with season and epis
 await sdb.byTitle('the matrix'); // the top title only; adds `match`
 await sdb.byReleasename('The.Matrix.1999.1080p.BluRay.x264-AMIABLE'); // adds `match`
 await sdb.byInfohash('0123456789abcdef0123456789abcdef01234567'); // adds `torrent`
-await sdb.bySubid('Sb2tJ9gDgJOLr9tRibafRQ'); // the title of one file; adds `subtitle`
 ```
 
 Always give `type` with a TMDB id: films and shows are numbered separately.
@@ -476,7 +475,7 @@ await sdb.byImdb('tt0133093', {
   limit: 50, // default 20, most 100
   offset: 0,
   response_class: 'standard', // 'minimal' | 'standard' | 'detailed' | 'full'
-  season: 1, // every lookup except bySubid
+  season: 1,
   episode: 1,
   signal: controller.signal,
 });
