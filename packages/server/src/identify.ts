@@ -65,7 +65,9 @@ export async function nameOf(
     const asked = toAsk(cues);
     const { match } = await api.identifySpeech({ lang, cues: asked }, { signal });
     if (!match || wrong.has(keyOf(match))) return null;
-    const { title, subtitle } = await api.bySubid(match.sub_id, { limit: 1, signal });
+    // By the code in its download_url, as the other packages do.
+    const file = match.download_url ?? match.sub_id;
+    const { title, subtitle } = await api.bySubid(file, { limit: 1, signal });
     if (!subtitle) return null;
     const { text, format } = await api.fetchSubtitleText(subtitle, { signal });
     const inSeries = match.season > 0 || match.episode > 0;

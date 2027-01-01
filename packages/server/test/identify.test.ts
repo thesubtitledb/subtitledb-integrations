@@ -16,8 +16,17 @@ const vtt = (cues: Truth[]) => {
   const at = (s: number) => new Date(s * 1000).toISOString().slice(11, 23);
   return `WEBVTT\n\n${cues.map((c) => `${at(c.t0)} --> ${at(c.t1)}\n${c.text}\n`).join('\n')}`;
 };
+const CODE = 'Sb2tJ9gDgJOLr9tRibafRQ';
 /** As the API answers: the episode's own id, and not the series'. */
-const match = { imdb_id: 'tt1232244', season: 2, episode: 3, lang: 'en', shift_ms: 0, hits: 30 };
+const match = {
+  download_url: `https://api.thesubtitledb.org/get/${CODE}`,
+  imdb_id: 'tt1232244',
+  season: 2,
+  episode: 3,
+  lang: 'en',
+  shift_ms: 0,
+  hits: 30,
+};
 
 /** SubtitleDB: what each question is answered with in turn, and what the file says. */
 function subtitleDb(answers: unknown[], file: string) {
@@ -29,7 +38,8 @@ function subtitleDb(answers: unknown[], file: string) {
       return Response.json({ match: answers.shift() ?? null, files: [], probes: 9, runner_up: 0 });
     }
     if (pathname.startsWith('/get/')) return new Response(file);
-    const download_url = 'https://api.thesubtitledb.org/get/7';
+    expect(pathname).toBe(`/v1/by-subid/${CODE}`);
+    const { download_url } = match;
     const subtitle = { sub_id: 7, format: 'vtt', download_url };
     const title = { imdb: 'tt0903747', tmdb_id: 1396, name: 'Breaking Bad', year: 2008 };
     return Response.json({ title, subtitle, subtitles: { items: [subtitle] } });
