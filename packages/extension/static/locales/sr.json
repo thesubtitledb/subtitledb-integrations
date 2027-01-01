@@ -149,6 +149,8 @@
   "find.show": "Pronađeno: $1. Traži se epizoda",
   "find.pick": "Pronađeno: $1. Izaberite epizodu",
   "find.none": "Ništa nije pronađeno. Probati AI transkripciju?",
+  "find.ask": "Potražiti titlove za $1?",
+  "find.which": "Koji je od ovih?",
   "find.late": "Pusti od početka",
   "step.model": "AI model",
   "step.words": "Reči: $1",

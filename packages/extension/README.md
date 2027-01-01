@@ -80,6 +80,13 @@ AI transcription, which begins with the lines that were heard. When several epis
 alike the label names the show, and it goes on listening for the episode; when that stays unknown a
 press on the label lists the episodes.
 
+Where the sound names nothing, after 15 seconds or when it is done listening, the label asks about the title
+the page has: "Lookup subtitles for Sintel (2010)?". It does so only for a title of exactly that name that has
+subtitles, and a press puts the best one on. It trusts a year written in the title, not the one in the page's
+data, which is often that of the upload. Where two or three titles fit, by the sound or by the name, it asks
+"Which one is it?" and a press lists them. When there is no subtitle in the viewer's language it offers AI
+transcription again.
+
 To be there sooner, the model is loaded (never downloaded) and the page's playlist opened as soon as
 the popup or the menu on the video is opened, and the sound is let go after a minute without a press.
 An MP4 file is opened then too, other files not before the press. While a player still loads, it is heard in parts of

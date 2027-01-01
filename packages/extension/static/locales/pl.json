@@ -149,6 +149,8 @@
   "find.show": "Znaleziono: $1. Szukanie odcinka",
   "find.pick": "Znaleziono: $1. Wybierz odcinek",
   "find.none": "Nic nie znaleziono. Wypróbować transkrypcję AI?",
+  "find.ask": "Wyszukać napisy do: $1?",
+  "find.which": "Który to tytuł?",
   "find.late": "Odtwórz od początku",
   "step.model": "Model AI",
   "step.words": "Słowa: $1",

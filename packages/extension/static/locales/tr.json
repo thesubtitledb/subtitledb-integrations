@@ -149,6 +149,8 @@
   "find.show": "Bulundu: $1. Bölüm aranıyor",
   "find.pick": "Bulundu: $1. Bölümü seçin",
   "find.none": "Bir şey bulunamadı. Yapay zekâ transkripsiyonu denensin mi?",
+  "find.ask": "$1 için altyazı aransın mı?",
+  "find.which": "Hangisi?",
   "find.late": "Baştan oynatın",
   "step.model": "Yapay zekâ modeli",
   "step.words": "Kelime: $1",

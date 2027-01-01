@@ -74,6 +74,7 @@ import { open, type Played } from './sound.js';
 import { byList, byPage, type From, sourceOf } from './source.js';
 import { readPlaylists } from './streams.js';
 import { stretch } from './stretches.js';
+import type { Suggestion } from './titles.js';
 import { Translated } from './translated.js';
 
 export interface AiApi {
@@ -116,6 +117,8 @@ const assets = (model: string | null) => ({
 });
 /** A film whose first loaded part starts later than this is not named: only openings are known. */
 const LATE = 120;
+/** It listens for so long, in ms, before the viewer is asked about the title the page has. */
+const ASK_AFTER = 15_000;
 
 /**
  * So many seconds ahead of the viewer a plain file is listened to. The player loads it by itself,
@@ -300,7 +303,11 @@ function create(): AiApi {
       live({ phase: 'unknown' });
       mineNow.stop();
     };
-    const watch = setInterval(() => isLive(video) && ends(), 500);
+    const watch = setInterval(() => {
+      if (isLive(video)) ends();
+      else if (status.phase === 'hearing' && !status.offers && 'offers' in askSoon())
+        live({ ...status, ...askSoon() });
+    }, 500);
     // The model is in, but the file may still be opening.
     asr.ready.then(
       () => {
@@ -314,6 +321,17 @@ function create(): AiApi {
     );
     let limit = OPENING;
     let show: CueTitle | null = null;
+    /** What the page says it is, and the titles the words fit alike. */
+    let fromPage: Suggestion[] = [];
+    let close: CueTitle[] = [];
+    const since = performance.now();
+    const offered = (titles: CueTitle[]): Promise<Suggestion[]> =>
+      globalThis.__tsdb?.offers(req.vid, titles).catch(() => []) ?? Promise.resolve([]);
+    void offered([]).then((got) => {
+      fromPage = got;
+    });
+    const askSoon = () =>
+      !show && fromPage.length && performance.now() - since > ASK_AFTER ? { offers: fromPage } : {};
     let untold: Cue[] | null = null;
     try {
       await hasLength(video, ac.signal);
@@ -338,11 +356,17 @@ function create(): AiApi {
               model: coming,
               heard: Math.min(p.heard, limit),
               ...(show ? { show: show.name } : {}),
+              ...askSoon(),
             });
+        },
+        onClose(titles) {
+          close = titles;
         },
         onShow(is) {
           show = is;
-          if (!on && status.phase === 'hearing') live({ ...status, show: is.name });
+          if (on || status.phase !== 'hearing') return;
+          const { offers: _, ...rest } = status;
+          live({ ...rest, show: is.name });
         },
         onHeard(cues, language) {
           if (mine === run && !on)
@@ -375,8 +399,15 @@ function create(): AiApi {
       const [first] = sound.has() ?? [];
       // The player has nothing, or little, of the opening: the viewer went on from there.
       const late = first && (first[0] > LATE || video.currentTime > first[1] + LATE);
-      if (!named && !on) live(show ? pickOf(show) : { phase: 'unknown', late: Boolean(late) });
-      else if (status.phase === 'identified') live({ ...status, checking: false });
+      if (!named && !on) {
+        const offers = show ? [] : await offered(close);
+        if (mine !== run || on) return;
+        live(
+          show
+            ? pickOf(show)
+            : { phase: 'unknown', late: Boolean(late), ...(offers.length ? { offers } : {}) },
+        );
+      } else if (status.phase === 'identified') live({ ...status, checking: false });
       untold = rough && on && !theirs() ? on : null;
     } catch (err) {
       // What is on stays, when it cannot be checked any further.

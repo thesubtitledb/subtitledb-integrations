@@ -1,6 +1,8 @@
 /** What SubBot is doing, as the popup lists it: one row per step, with how far it is. */
 import { languageLabel, num, t } from './i18n.js';
+import { fullName } from './offers.js';
 import type { AiStatus, Said, Written } from './shared.js';
+import type { Suggestion } from './titles.js';
 
 export interface Step {
   state: 'wait' | 'now' | 'done';
@@ -111,7 +113,15 @@ export function lineFor(s: AiStatus): { text: string; more: string; part?: numbe
 }
 
 /** Naming found nothing, and the text offers AI transcription: a press on it starts that. */
-export const offersAi = (s: AiStatus) => s.phase === 'unknown' && !s.late;
+export const offersAi = (s: AiStatus) => s.phase === 'unknown' && !s.late && !s.offers;
+
+/** What the text asks about: a press on it looks for the one, or lists them. */
+export const asksAbout = (s: AiStatus): Suggestion[] =>
+  ((s.phase === 'unknown' || s.phase === 'hearing') && s.offers) || [];
+
+/** In words, or ''. */
+export const question = ([first, ...more]: Suggestion[]): string =>
+  !first ? '' : more.length ? t('find.which') : t('find.ask', fullName(first));
 
 /** Only the show was named, and the text asks for the episode: a press on it lists them. */
 export const showOnly = (s: AiStatus): { imdb: string; name: string } | null =>
@@ -138,7 +148,7 @@ export interface Around {
 export function labelFor(
   s: AiStatus,
   a: Around,
-): { text: string; busy: boolean; found?: boolean; none?: boolean } {
+): { text: string; busy: boolean; found?: boolean; none?: boolean; asks?: boolean } {
   const is = (text: string, busy = false) => ({ text, busy });
   const first = a.first === null ? '' : t('bar.first', clock(a.first));
   const coming =
@@ -153,6 +163,8 @@ export function labelFor(
         return is(t('ai.model', mb(coming.loaded), mb(coming.total)), true);
       if ((s.phase === 'hearing' || s.phase === 'loading') && s.waits)
         return is(waiting(s.waits), true);
+      if (!a.lines && asksAbout(s).length)
+        return { text: question(asksAbout(s)), busy: true, asks: true };
       if (s.find)
         return is(s.phase === 'hearing' && s.show ? t('find.show', s.show) : t('find.sound'), true);
       return first ? is(first) : is(t('ai.title'), !a.lines);
@@ -171,6 +183,8 @@ export function labelFor(
   }
   if (s.phase === 'translated' && a.fresh)
     return { text: t('tr.done', languageLabel(s.to)), busy: false, found: true };
+  const asks = question(asksAbout(s));
+  if (asks && (a.fresh || !a.lines)) return { text: asks, busy: false, asks: true };
   const over =
     s.phase === 'synced' || s.phase === 'error'
       ? t(s.message)

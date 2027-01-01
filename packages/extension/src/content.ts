@@ -7,7 +7,7 @@
  * Injecting twice is harmless: the second run finds the first instance and stops.
  */
 import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
-import { type Cue, localeLanguages, type MediaHint } from '@subtitledb/core';
+import { type Cue, type CueTitle, localeLanguages, type MediaHint } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
 import { movedBy, together } from './cues.js';
 import { FILM, findVideos, INSIDE, isFilm, videosOf } from './film.js';
@@ -17,10 +17,20 @@ import { languageLabel, t, useMessages } from './i18n.js';
 import { HOST, watchKeys } from './keys.js';
 import { isLive, lengthOf, watchLive } from './live.js';
 import { sameLanguage, targetFrom } from './mt-files.js';
+import { cleanTitle, nameOnly, siteNames } from './names.js';
+import {
+  asSuggestion,
+  fullName,
+  namesakes,
+  type PageName,
+  toAskAbout,
+  toLookUp,
+  yearIn,
+} from './offers.js';
 import { Overlay } from './overlay.js';
 import { CLOSE, KNOWN, meeting, tighten } from './pair.js';
 import type { Near } from './progress.js';
-import { nameOnly, type SearchActions } from './searchbox.js';
+import { hintOf, type SearchActions } from './searchbox.js';
 import {
   type AiStatus,
   ask,
@@ -50,6 +60,7 @@ import {
   within,
 } from './shared.js';
 import { streams, watchStreams } from './streams.js';
+import type { Suggestion } from './titles.js';
 import type { Translated } from './translated.js';
 
 export interface ContentApi {
@@ -79,6 +90,10 @@ export interface ContentApi {
   retimeSecond(was: Cue[], cues: Cue[]): void;
   /** The film or the episode that the page names by its id. */
   named(vid: number): MediaHint | null;
+  /** Which titles to ask the viewer about: by what the page calls it, and these of the sound. */
+  offers(vid: number, close: CueTitle[]): Promise<Suggestion[]>;
+  /** Puts the subtitle of one of them on. */
+  take(s: Suggestion): void;
   load(req: LoadRequest): Promise<Loaded | null>;
   /** What AI transcription has written so far is drawn. None: it goes. */
   write(vid: number, cues: Cue[], language: string): void;
@@ -406,6 +421,64 @@ function create(): ContentApi {
     },
   });
 
+  /** Looks for its subtitle, and says so, or that there is none. */
+  const putOn = (video: HTMLVideoElement, hint: MediaHint, name: string, none = () => {}) => {
+    const mine = overlay;
+    overlay?.asks(true);
+    search(video)
+      .pick(hint, name)
+      .then((no) => {
+        if (no) none();
+        return no;
+      })
+      // That can be tried again.
+      .catch(() => t('ai.err'))
+      .then((wrong) => {
+        // With another subtitle there is another box, which says so itself.
+        if (wrong || overlay === mine) overlay?.asks(false, wrong ?? '');
+        refresh();
+      });
+  };
+
+  /** Asked about, and there was no subtitle of it. */
+  let refused = new Set<string>();
+  const take = (video: HTMLVideoElement, s: Suggestion) => {
+    const hint = hintOf(s);
+    if (hint) putOn(video, hint, fullName(s), () => refused.add(fullName(s)));
+  };
+
+  const titles = (q: string) => within(ask('tsdb-titles', { q }), 8);
+
+  /** The titles there are of the name the page has for this video. */
+  const called = async (video: HTMLVideoElement): Promise<Suggestion[]> => {
+    const { hint, also = [] } = pageHint(document, video, location.hostname);
+    const { title, year: _, ...rest } = hint;
+    // What else a page gives as the year is often that of the upload.
+    const said = document.querySelector('meta[property="og:title"]')?.getAttribute('content') ?? '';
+    const year = yearIn(document.title) ?? yearIn(said);
+    const more = year ? { ...rest, year } : rest;
+    const names: PageName[] = [
+      ...(title ? [{ ...more, title }] : []),
+      ...also.map((a) => ({ title: a })),
+    ];
+    if (window !== window.top) {
+      // The page around a player knows more than the player.
+      const tab = await ask('tsdb-tab', {});
+      const { title, ...more } = cleanTitle(tab.title, siteNames(null, tab.host));
+      if (title) names.push({ ...more, title });
+    }
+    for (const name of toLookUp(names)) {
+      // With the year it is found among many of that name. The page may be a year or two off.
+      for (const q of new Set([`${name.title} ${name.year ?? ''}`.trim(), name.title])) {
+        const got = namesakes(name, await titles(q));
+        if (got.length) return got;
+      }
+    }
+    return [];
+  };
+  /** They are looked up once. */
+  let known: { of: string; got: Promise<Suggestion[]> } | null = null;
+
   let noted = '';
   const refresh = () => {
     // Says of which film it is while that is on.
@@ -443,7 +516,11 @@ function create(): ContentApi {
       return { phase: 'translated', to: s.to };
     }
     if (s?.error && !runs) return { phase: 'error', message: s.error };
-    return globalThis.__tsdbAi?.status() ?? { phase: 'idle' };
+    const now = globalThis.__tsdbAi?.status() ?? { phase: 'idle' };
+    if (!('offers' in now) || !now.offers) return now;
+    const { offers, ...rest } = now;
+    const left = offers.filter((o) => !refused.has(fullName(o)));
+    return left.length ? { ...rest, offers: left } : rest;
   };
 
   const translation = (): Translation => {
@@ -588,19 +665,13 @@ function create(): ContentApi {
       actions: {
         language(code) {
           speak(code);
+          refused = new Set();
           void chrome.storage.sync.set({ [KEY_LANG]: code }).catch(() => {});
           const hint = loaded?.hint;
           if (!hint || loaded?.language === code) return;
-          const mine = overlay;
-          overlay?.asks(true);
-          search(video)
-            .pick(hint, loaded?.label ?? '')
-            .catch(() => t('ai.err'))
-            .then((none) => {
-              // With another subtitle there is another box, which says so itself.
-              if (none || overlay === mine) overlay?.asks(false, none ?? '');
-            });
+          putOn(video, hint, loaded?.label ?? '');
         },
+        take: (s) => take(video, s),
         shift: (d) => offset((loaded?.offsetMs ?? 0) + d),
         size: resize,
         restyle: (next) => restyle(next),
@@ -1004,6 +1075,34 @@ function create(): ContentApi {
       if (!got || got.strength < 3) return null;
       const { imdbId, seriesImdbId, episode } = got.hint;
       return (seriesImdbId && episode) || (imdbId && !episode) ? got.hint : null;
+    },
+
+    async offers(vid, close) {
+      const video = byId.get(vid)?.deref();
+      if (!video) return [];
+      const of = `${vid} ${pageNow()} ${document.title}`;
+      if (known?.of !== of) {
+        known = { of, got: called(video) };
+        refused = new Set();
+      }
+      const mine = known;
+      const page = await mine.got.catch((err) => {
+        console.info('SubtitleDB: the title of the page was not looked up', err);
+        // It is tried again the next time.
+        if (known === mine) known = null;
+        return [];
+      });
+      const alike = await Promise.all(
+        close.map(asSuggestion).map(async (s) => {
+          const same = (await titles(s.name).catch(() => [])).find((x) => x.imdb === s.imdb);
+          return same ? { ...s, poster: same.poster } : s;
+        }),
+      );
+      return toAskAbout(page, alike);
+    },
+
+    take(s) {
+      if (overlay) take(overlay.video, s);
     },
 
     async retime(moved) {

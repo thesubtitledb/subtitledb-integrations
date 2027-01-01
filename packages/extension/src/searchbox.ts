@@ -6,6 +6,7 @@
  */
 import type { MediaHint } from '@subtitledb/core';
 import { languageLabel, num, t } from './i18n.js';
+import { fullName } from './offers.js';
 import { COMMON } from './shared.js';
 import type { Episode, Season, Suggestion } from './titles.js';
 
@@ -86,16 +87,12 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return e;
 }
 
-/** A page's name for a video without what it says about it: a search for all of it finds nothing. */
-export function nameOnly(title: string): string {
-  const [name = ''] = title.split(/\s*[|([]|\s[-–—]\s/);
-  return name.trim().length > 1 ? name.trim() : title;
-}
-
 /** Under a title's name: what it is, and when. */
 export function about(s: Suggestion): string {
   const kind = s.series
-    ? `${s.series.name} · ${t('hero.episode', s.season ?? 0, s.episode ?? 0)}`
+    ? s.name === s.series.name
+      ? t('hero.episode', s.season ?? 0, s.episode ?? 0)
+      : fullName(s)
     : t(s.tv ? 'sugg.series' : 'sugg.film');
   return [s.year, kind].filter(Boolean).join(' · ');
 }
@@ -190,17 +187,18 @@ export class SearchBox {
 
   /**
    * Opens with the page's own guess, which the first letter typed replaces, or with the episodes
-   * of a show.
+   * of a show, or with a few titles to choose from.
    */
-  start(show?: { imdb: string; name: string } | null): void {
+  start(show?: { imdb: string; name: string } | null, titles: Suggestion[] = []): void {
     this.el.hidden = false;
     this.show = null;
-    this.titles = [];
-    this.input.value = show?.name ?? this.on.guess();
+    this.titles = titles;
+    this.input.value = show?.name ?? (titles.length ? '' : this.on.guess());
     this.list([]);
     this.input.focus({ preventScroll: true });
     this.input.select();
     if (show) void this.episodes(show);
+    else if (titles.length) this.drawTitles();
     else if (this.input.value) void this.look();
   }
 
@@ -277,7 +275,8 @@ export class SearchBox {
         if (poster) void this.on.poster(poster).then((p) => p && paint(picture, p));
         return this.row([picture, words(s.name, about(s))], () => {
           const hint = hintOf(s);
-          if (hint) void this.pick(hint, s.series ? `${s.series.name} · ${s.name}` : s.name);
+          const named = s.series && s.name !== s.series.name;
+          if (hint) void this.pick(hint, named ? `${s.series?.name} · ${s.name}` : fullName(s));
           else void this.episodes(s);
         });
       }),

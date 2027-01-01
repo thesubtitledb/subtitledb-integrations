@@ -2,7 +2,8 @@ import type { MediaHint, QueryResult, QuerySubtitle } from '@subtitledb/core';
 import { describe, expect, it } from 'vitest';
 import { bestFile } from '../src/files.js';
 import { useMessages } from '../src/i18n.js';
-import { about, hintOf, nameOnly } from '../src/searchbox.js';
+import { nameOnly } from '../src/names.js';
+import { about, hintOf } from '../src/searchbox.js';
 import type { Suggestion } from '../src/titles.js';
 
 const film: Suggestion = {

@@ -29,6 +29,8 @@ export interface SpeechDeps {
     sure(title: CueTitle, confidence: number): boolean;
     /** Only the show is known so far: more than one of its episodes fits. */
     show?(title: CueTitle): void;
+    /** These fit alike, and are not of one show. */
+    close?(titles: CueTitle[]): void;
   };
 }
 
@@ -98,6 +100,7 @@ export async function identifySpeech(
   const { title, subtitles, confidence } = answer;
   const show = showOf(answer);
   if (show) d.early?.show?.(show);
+  else if (!title && answer.candidates?.length) d.early?.close?.(answer.candidates);
   const best = subtitles[0];
   if (!title || !best) return null;
   if (d.early && !d.early.sure(title, confidence ?? 1)) return null;

@@ -61,6 +61,8 @@ export interface FindOptions {
   onFound(got: IdentifiedText, checking: boolean): Promise<void>;
   /** Of which show it is an episode, before it is known which one. */
   onShow?(show: CueTitle): void;
+  /** Which titles it can be, as they fit alike. */
+  onClose?(titles: CueTitle[]): void;
   /** It was another episode: takes it off. */
   onWrong(): void;
 }
@@ -74,7 +76,18 @@ export type Ears = Pick<
 export async function findBySound(
   sound: Sound,
   asr: Ears,
-  { spoken, languages, signal, page, onProgress, onHeard, onFound, onShow, onWrong }: FindOptions,
+  {
+    spoken,
+    languages,
+    signal,
+    page,
+    onProgress,
+    onHeard,
+    onFound,
+    onShow,
+    onClose,
+    onWrong,
+  }: FindOptions,
 ): Promise<boolean> {
   const client = createClient({ client: CLIENT });
   const cues: Cue[] = [];
@@ -110,6 +123,7 @@ export async function findBySound(
     early: {
       hits: EARLY.hits,
       show: (t: CueTitle) => void (signal.aborted || onShow?.(t)),
+      close: (all: CueTitle[]) => void (signal.aborted || onClose?.(all)),
       sure: (t: CueTitle, confidence: number) =>
         same(t.imdb, t.season, t.episode) || confidence >= (t.episode ? EARLY.episode : EARLY.film),
     },

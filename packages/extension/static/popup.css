@@ -1164,6 +1164,11 @@ input[type="range"]::-moz-range-thumb {
   font-weight: 700;
   color: var(--red);
 }
+.ai-t.asks,
+.ai-s.asks {
+  color: var(--ink);
+  cursor: pointer;
+}
 .ai-s.bad {
   color: var(--red);
 }

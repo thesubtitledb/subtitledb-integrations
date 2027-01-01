@@ -30,10 +30,10 @@ export function isSite(text: string, site: string[]): boolean {
 }
 
 /** What a site may call itself: the words of its address, and what its page says. */
-export function siteNames(doc: Document, host: string): string[] {
+export function siteNames(doc: Document | null, host: string): string[] {
   const labels = host.toLowerCase().split('.').slice(0, -1);
   const said = ['meta[property="og:site_name"]', 'meta[name="application-name"]'].map(
-    (q) => doc.querySelector(q)?.getAttribute('content') ?? '',
+    (q) => doc?.querySelector(q)?.getAttribute('content') ?? '',
   );
   // "getsomething.com" and "watchsomething.com" call themselves something.
   const short = labels.map((l) => l.replace(/^(get|watch|my|the|go|play)(?=.{3})/, ''));
@@ -116,6 +116,12 @@ export function cleanTitle(raw: string, site: string[] = []): Guess {
   t = t.replace(/[\s:,—–-]+$/, '').trim();
   if (t) out.title = t;
   return out;
+}
+
+/** A page's name for a video without what it says about it: a search for all of it finds nothing. */
+export function nameOnly(title: string): string {
+  const [name = ''] = title.split(/\s*[|([]|\s[-–—]\s/);
+  return name.trim().length > 1 ? name.trim() : title;
 }
 
 // Words a video's own title adds after the film's: "Sintel movie 4K", "Dune Official Trailer".

@@ -149,6 +149,8 @@
   "find.show": "Đã tìm thấy: $1. Đang tìm tập",
   "find.pick": "Đã tìm thấy: $1. Chọn tập",
   "find.none": "Không tìm thấy. Thử phiên âm bằng AI?",
+  "find.ask": "Tìm phụ đề cho $1?",
+  "find.which": "Là phim nào?",
   "find.late": "Phát từ đầu",
   "step.model": "Mô hình AI",
   "step.words": "Số từ: $1",

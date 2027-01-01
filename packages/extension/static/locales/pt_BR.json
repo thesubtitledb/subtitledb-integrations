@@ -149,6 +149,8 @@
   "find.show": "Encontrado: $1. Procurando o episódio",
   "find.pick": "Encontrado: $1. Escolha o episódio",
   "find.none": "Nada encontrado. Tentar a transcrição com IA?",
+  "find.ask": "Buscar legendas de $1?",
+  "find.which": "Qual deles é?",
   "find.late": "Reproduza desde o início",
   "step.model": "Modelo de IA",
   "step.words": "Palavras: $1",

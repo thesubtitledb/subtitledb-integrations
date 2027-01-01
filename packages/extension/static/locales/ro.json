@@ -149,6 +149,8 @@
   "find.show": "Găsit: $1. Se caută episodul",
   "find.pick": "Găsit: $1. Alegeți episodul",
   "find.none": "Nu s-a găsit nimic. Încerci transcrierea AI?",
+  "find.ask": "Cauți subtitrări pentru $1?",
+  "find.which": "Care dintre ele este?",
   "find.late": "Redă de la început",
   "step.model": "Model AI",
   "step.words": "Cuvinte: $1",

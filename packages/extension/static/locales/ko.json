@@ -149,6 +149,8 @@
   "find.show": "찾음: $1. 에피소드를 찾는 중",
   "find.pick": "찾음: $1. 에피소드를 선택하세요",
   "find.none": "찾지 못했습니다. AI 받아쓰기를 사용해 볼까요?",
+  "find.ask": "$1 자막을 찾을까요?",
+  "find.which": "어떤 작품인가요?",
   "find.late": "처음부터 재생하세요",
   "step.model": "AI 모델",
   "step.words": "단어: $1",

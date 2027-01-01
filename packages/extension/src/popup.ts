@@ -77,7 +77,7 @@ import {
   type Translation,
   within,
 } from './shared.js';
-import { clock, labelFor, mb, offersAi } from './steps.js';
+import { asksAbout, clock, labelFor, mb, offersAi, question } from './steps.js';
 import { posterUrl, type Season, type Suggestion, seasons, suggest } from './titles.js';
 
 const SITE = 'https://thesubtitledb.org';
@@ -1089,6 +1089,7 @@ function aiText(s: AiStatus): string {
     case 'translated':
       return t('tr.done', languageLabel(s.to));
     case 'unknown':
+      if (asksAbout(s).length) return question(asksAbout(s));
       return t(s.late ? 'find.late' : 'find.none');
     case 'error':
     case 'synced':
@@ -1135,7 +1136,10 @@ function renderAi(s: AiStatus): void {
   $('aiText').textContent = text;
   $('aiText').classList.toggle('bad', mine.phase === 'error');
   $('aiText').classList.toggle('found', /^(identified|translated)$/.test(mine.phase));
-  $('aiText').classList.toggle('none', mine.phase === 'unknown');
+  const asks = asksAbout(mine).length > 0;
+  $('aiText').classList.toggle('none', mine.phase === 'unknown' && !asks);
+  $('aiText').classList.toggle('asks', asks);
+  $('aiTitle').classList.toggle('asks', asks);
 }
 
 /** The viewer searched, not the popup by itself. */
@@ -1382,6 +1386,9 @@ function watchBar(): void {
     } else if (other) {
       if (/^(translated|synced)$/.test(currentAi.phase)) renderAi(s);
       await onScreen();
+    } else if (s.phase === 'unknown' && asksAbout(currentAi).length > asksAbout(s).length) {
+      // There was no subtitle of what it asked about.
+      renderAi(s);
     }
   }, 1000);
 }
@@ -1789,8 +1796,25 @@ function wireStatic(): void {
   ] as const)
     $(id).onclick = () => void onVideo((u: boolean) => globalThis.__tsdb?.answer(u), use);
   $('aiStop').onclick = () => void stopAi();
+  /** It asked whether it is this one, or which. */
+  const answer = (): boolean => {
+    const offers = asksAbout(currentAi);
+    const [one, more] = offers;
+    if (!one) return false;
+    if (more) {
+      suggestions = offers;
+      renderSuggest();
+    } else {
+      // Its files are listed here, and the best goes on the video.
+      if (one.series || !one.tv)
+        void onVideo((s: Suggestion) => void globalThis.__tsdb?.take(s), one);
+      choose(one);
+    }
+    return true;
+  };
+  $('aiTitle').onclick = () => void answer();
   $('aiText').onclick = () => {
-    if (currentAi.phase !== 'unknown') return;
+    if (answer() || currentAi.phase !== 'unknown') return;
     if (offersAi(currentAi)) return void runAi(false);
     input('q').focus();
     input('q').select();

@@ -28,7 +28,7 @@ import {
 } from './shared.js';
 import { posterUrl, seasons, suggest } from './titles.js';
 
-type From = { tab?: { id?: number }; frameId?: number };
+type From = { tab?: { id?: number; title?: string; url?: string }; frameId?: number };
 type Does = { [K in keyof Asks]: (m: Asks[K]['ask'], from: From) => Promise<Asks[K]['got']> };
 
 const does: Does = {
@@ -41,6 +41,10 @@ const does: Does = {
   'tsdb-translator': ({ from, to }) => keepTranslator(from, to),
   'tsdb-awake': async () => true,
   'tsdb-titles': ({ q }) => suggest(q),
+  async 'tsdb-tab'(_, { tab }) {
+    const { title = '', url = '' } = tab ?? {};
+    return { title, host: URL.canParse(url) ? new URL(url).hostname : '' };
+  },
   'tsdb-seasons': ({ imdb }) => seasons(imdb),
   'tsdb-poster': async ({ path }) => picture(path),
   'tsdb-subtitle': ({ hint, language, video, skip, sure }) =>

@@ -149,6 +149,8 @@
   "find.show": "Gevonden: $1. Aflevering zoeken",
   "find.pick": "Gevonden: $1. Kies de aflevering",
   "find.none": "Niets gevonden. AI-transcriptie proberen?",
+  "find.ask": "Ondertitels zoeken voor $1?",
+  "find.which": "Welke is het?",
   "find.late": "Speel het af vanaf het begin",
   "step.model": "AI-model",
   "step.words": "Woorden: $1",

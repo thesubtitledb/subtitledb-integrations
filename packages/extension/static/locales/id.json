@@ -149,6 +149,8 @@
   "find.show": "Ditemukan: $1. Mencari episodenya",
   "find.pick": "Ditemukan: $1. Pilih episodenya",
   "find.none": "Tidak ditemukan. Coba transkripsi AI?",
+  "find.ask": "Cari subtitle untuk $1?",
+  "find.which": "Yang mana?",
   "find.late": "Putar dari awal",
   "step.model": "Model AI",
   "step.words": "Kata: $1",

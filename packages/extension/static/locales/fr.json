@@ -149,6 +149,8 @@
   "find.show": "Trouvé : $1. Recherche de l’épisode",
   "find.pick": "Trouvé : $1. Choisissez l’épisode",
   "find.none": "Rien trouvé. Essayer la transcription IA ?",
+  "find.ask": "Chercher des sous-titres pour $1 ?",
+  "find.which": "Lequel est-ce ?",
   "find.late": "Lancez-le depuis le début",
   "step.model": "Modèle IA",
   "step.words": "Mots : $1",

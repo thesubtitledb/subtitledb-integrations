@@ -102,6 +102,8 @@ type AiPhase =
       doing: 'hear' | 'ask';
       /** The show it is of, while its episode is not known. */
       show?: string;
+      /** It takes long, and the page says what it may be. */
+      offers?: Suggestion[];
       /** The model is still on its way: bytes in, of how many. */
       model?: { loaded: number; total: number } | null;
       waits?: Waits;
@@ -117,8 +119,8 @@ type AiPhase =
       /** Only the show is known, and nothing is on: the viewer picks the episode. */
       pick?: boolean;
     }
-  /** `late`: the start of the film was not there to be heard. */
-  | { phase: 'unknown'; late?: boolean }
+  /** `late`: the start of the film was not there to be heard. `offers`: what it may be. */
+  | { phase: 'unknown'; late?: boolean; offers?: Suggestion[] }
   /** What is on the video is put into another language, or a subtitle in that is looked for. */
   | {
       phase: 'translating';
@@ -223,6 +225,8 @@ export interface Asks {
   /** Nothing but to keep the background page. See carry.ts. */
   'tsdb-awake': { ask: object; got: boolean };
   'tsdb-titles': { ask: { q: string }; got: Suggestion[] };
+  /** What the tab is called, for a player in a frame of it. */
+  'tsdb-tab': { ask: object; got: { title: string; host: string } };
   'tsdb-seasons': { ask: { imdb: string }; got: Season[] };
   /** The picture's bytes in base64: a message is JSON. */
   'tsdb-poster': { ask: { path: string }; got: string };

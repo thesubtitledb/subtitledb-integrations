@@ -149,6 +149,8 @@
   "find.show": "已找到：$1。正在查找是哪一集",
   "find.pick": "已找到：$1。请选择集数",
   "find.none": "未找到。试试 AI 转写？",
+  "find.ask": "查找《$1》的字幕？",
+  "find.which": "是哪一部？",
   "find.late": "请从头播放",
   "step.model": "AI 模型",
   "step.words": "字词：$1",

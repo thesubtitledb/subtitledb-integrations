@@ -149,6 +149,8 @@
   "find.show": "Found: $1. Finding the episode",
   "find.pick": "Found: $1. Pick the episode",
   "find.none": "Nothing found. Try AI transcription?",
+  "find.ask": "Lookup subtitles for $1?",
+  "find.which": "Which one is it?",
   "find.late": "Play the video from the start",
   "step.model": "AI model",
   "step.words": "Words: $1",
