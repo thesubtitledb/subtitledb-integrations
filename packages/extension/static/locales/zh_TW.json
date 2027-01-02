@@ -146,6 +146,7 @@
   "settings.helpWhy": "這會使用你的 GPU（與 AI 轉寫所用的相同）協助 TSDB 將影片翻譯成缺少的語言，讓 TSDB 更快提供 AI 預先翻譯的語言。",
   "find.sound": "自動辨識影片",
   "find.found": "已找到：$1",
+  "find.loaded": "已載入：$1",
   "find.show": "已找到：$1。正在尋找是哪一集",
   "find.pick": "已找到：$1。請選擇集數",
   "find.none": "找不到。試試 AI 轉寫？",

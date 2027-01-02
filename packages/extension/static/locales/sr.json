@@ -146,6 +146,7 @@
   "settings.helpWhy": "Koristi tvoj grafički procesor (isti kao za AI transkripciju) da pomogne TSDB-u da prevede naslove na jezike koji nedostaju. Tako TSDB može brže da ponudi jezike unapred prevedene pomoću AI.",
   "find.sound": "Automatski prepoznaj video",
   "find.found": "Pronađeno: $1",
+  "find.loaded": "Učitano: $1",
   "find.show": "Pronađeno: $1. Traži se epizoda",
   "find.pick": "Pronađeno: $1. Izaberite epizodu",
   "find.none": "Ništa nije pronađeno. Probati AI transkripciju?",

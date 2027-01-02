@@ -146,6 +146,7 @@
   "settings.helpWhy": "Dies nutzt deine GPU (dieselbe wie für die KI-Transkription), um TSDB beim Übersetzen von Titeln in fehlende Sprachen zu helfen. So kann TSDB schneller vorab übersetzte KI-Sprachen anbieten.",
   "find.sound": "Video automatisch erkennen",
   "find.found": "Gefunden: $1",
+  "find.loaded": "Geladen: $1",
   "find.show": "Gefunden: $1. Folge wird gesucht",
   "find.pick": "Gefunden: $1. Folge wählen",
   "find.none": "Nichts gefunden. KI-Transkription versuchen?",

@@ -633,7 +633,7 @@ test('where the sound does not name it, the title of the page is asked about', a
   await expect.poll(() => said(page), { timeout: 60_000 }).toContain(ask);
   await expect(popup.locator('#aiText')).toHaveText(ask, { timeout: 30_000 });
   await barButton(page, ask);
-  await expect.poll(() => said(page), { timeout: 40_000 }).toContain('Found: Sintel (2010)');
+  await expect.poll(() => said(page), { timeout: 40_000 }).toContain('Loaded Sintel (2010)');
   expect((await cuesOn(popup)).length).toBeGreaterThan(5);
 });
 
@@ -702,7 +702,7 @@ test('of films that fit alike one is picked from a list', async ({ open, context
   await expect.poll(rows, { timeout: 20_000 }).toMatch(/Another Film.*1950.*Sintel.*2010/);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect.poll(() => said(page), { timeout: 40_000 }).toContain('Found: Sintel (2010)');
+  await expect.poll(() => said(page), { timeout: 40_000 }).toContain('Loaded Sintel (2010)');
   expect((await cuesOn(popup)).length).toBeGreaterThan(5);
 });
 

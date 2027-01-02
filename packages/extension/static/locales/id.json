@@ -146,6 +146,7 @@
   "settings.helpWhy": "Ini memakai GPU Anda (sama dengan yang dipakai untuk transkripsi AI) untuk membantu TSDB menerjemahkan judul ke bahasa yang belum ada. Dengan begitu TSDB dapat lebih cepat menyediakan bahasa yang sudah diterjemahkan AI.",
   "find.sound": "Kenali video otomatis",
   "find.found": "Ditemukan: $1",
+  "find.loaded": "Dimuat: $1",
   "find.show": "Ditemukan: $1. Mencari episodenya",
   "find.pick": "Ditemukan: $1. Pilih episodenya",
   "find.none": "Tidak ditemukan. Coba transkripsi AI?",

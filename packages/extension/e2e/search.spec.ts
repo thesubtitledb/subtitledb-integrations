@@ -146,7 +146,7 @@ test('the language is chosen on the video, and the same film comes in it', async
     .poll(() => named(page, 'option'), { timeout: 20_000 })
     .toContainEqual(expect.stringMatching(/Sintel/));
   await page.keyboard.press('Enter');
-  await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Found: Sintel');
+  await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Loaded Sintel');
   await over(page);
   await barButton(page, 'Search');
   await barChoose(page, 'Subtitle language', 'es');
@@ -215,7 +215,7 @@ test.describe('AI translation', () => {
       .poll(() => named(page, 'option'), { timeout: 20_000 })
       .toContainEqual(expect.stringMatching(/Sintel/));
     await page.keyboard.press('Enter');
-    await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Found: Sintel');
+    await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Loaded Sintel');
     await over(page);
     await expect.poll(() => barButtons(page)).toContain('AI translation');
     await barButton(page, 'AI translation');

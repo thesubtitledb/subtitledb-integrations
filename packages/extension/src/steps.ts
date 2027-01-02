@@ -175,10 +175,12 @@ export function labelFor(
     case 'translating':
       return is(t(s.search ? 'step.search' : 'tr.title'), true);
   }
-  // Named by its sound, or picked in the search.
-  const name = a.told || (s.phase === 'identified' && (a.fresh || !a.lines) ? s.title?.name : '');
+  // Picked by the viewer, in the search or from what was asked.
+  if (a.told) return { text: t('find.loaded', a.told), busy: false, found: true };
+  // Named by its sound.
+  const name = s.phase === 'identified' && (a.fresh || !a.lines) ? s.title?.name : '';
   if (name) {
-    const pick = !a.told && showOnly(s);
+    const pick = showOnly(s);
     return { text: t(pick ? 'find.pick' : 'find.found', name), busy: false, found: true };
   }
   if (s.phase === 'translated' && a.fresh)
