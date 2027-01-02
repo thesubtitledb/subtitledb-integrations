@@ -761,7 +761,12 @@ export class Overlay {
 
     this.search = new SearchBox(
       a.search,
-      { back: icon(ICON.back), language: icon(ICON.lang) },
+      {
+        back: icon(ICON.back),
+        language: icon(ICON.lang),
+        more: icon(ICON.more),
+        on: icon(ICON.found),
+      },
       () => this.peek(BAR_IDLE_MS),
       (code) => a.language(code),
     );

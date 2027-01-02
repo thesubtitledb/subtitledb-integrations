@@ -382,6 +382,7 @@ function create(): ContentApi {
   };
 
   /** For the search on the video. */
+  const searched: SearchActions['last'] = { picked: null };
   const search = (video: HTMLVideoElement): SearchActions => ({
     guess() {
       try {
@@ -403,11 +404,20 @@ function create(): ContentApi {
         return null;
       }
     },
-    async pick(hint, name) {
+    counts: (q) => within(ask('tsdb-counts', { q }), 15),
+    files: (hint) =>
+      within(
+        ask('tsdb-files', { hint, language: setup?.languages[0] ?? 'en', video: fitOf(video) }),
+        15,
+      ),
+    now: () => loaded?.id ?? 0,
+    last: searched,
+    async pick(hint, name, id) {
       const language = setup?.languages[0] ?? 'en';
       const { currentSrc: src, duration } = video;
       const page = pageNow();
-      const got = await within(ask('tsdb-subtitle', { hint, language, video: fitOf(video) }), 40);
+      const file = { hint, language, video: fitOf(video), ...(id ? { id } : {}) };
+      const got = await within(ask('tsdb-subtitle', file), 40);
       if (!got) return t('res.noneLang', languageLabel(language));
       // Another video by now.
       const other = video.duration !== duration && video.currentSrc !== src && duration > 0;

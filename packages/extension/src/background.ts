@@ -7,7 +7,7 @@ import { localeLanguages } from '@subtitledb/core';
 import { MODEL_BYTES, MODELS, modelUrl } from '@subtitledb/subbot';
 import { TARGET, tagRequests, VERSION } from './api.js';
 import { takeCarried } from './carry.js';
-import { bestFile } from './files.js';
+import { bestFile, listFiles } from './files.js';
 import { loadMessages, locale, messages, pickLocale } from './i18n.js';
 import { modelsFor, targetFrom } from './mt-files.js';
 import {
@@ -26,7 +26,7 @@ import {
   type Setup,
   type Style,
 } from './shared.js';
-import { posterUrl, seasons, suggest } from './titles.js';
+import { counts, posterUrl, seasons, suggest } from './titles.js';
 
 type From = { tab?: { id?: number; title?: string; url?: string }; frameId?: number };
 type Does = { [K in keyof Asks]: (m: Asks[K]['ask'], from: From) => Promise<Asks[K]['got']> };
@@ -47,8 +47,10 @@ const does: Does = {
   },
   'tsdb-seasons': ({ imdb }) => seasons(imdb),
   'tsdb-poster': async ({ path }) => picture(path),
-  'tsdb-subtitle': ({ hint, language, video, skip, sure }) =>
-    bestFile(hint, language, video, undefined, skip, sure),
+  'tsdb-counts': ({ q }) => counts(q),
+  'tsdb-files': ({ hint, language, video }) => listFiles(hint, language, video),
+  'tsdb-subtitle': ({ hint, language, video, skip, sure, id }) =>
+    bestFile(hint, language, video, undefined, skip, sure, id),
 };
 
 chrome.runtime.onMessage.addListener((m, from, answer: (got: { ok: unknown } | null) => void) => {

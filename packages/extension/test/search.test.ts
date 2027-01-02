@@ -1,6 +1,7 @@
 import type { MediaHint, QueryResult, QuerySubtitle } from '@subtitledb/core';
 import { describe, expect, it } from 'vitest';
-import { bestFile } from '../src/files.js';
+import { bestFile, listFiles } from '../src/files.js';
+import { versionOf } from '../src/fit.js';
 import { useMessages } from '../src/i18n.js';
 import { nameOnly } from '../src/names.js';
 import { about, hintOf } from '../src/searchbox.js';
@@ -95,6 +96,28 @@ describe('the file for it', () => {
     expect(await bestFile(hint, 'en', video, lost)).toBeNull();
   });
 
+  it('is the one that was picked from the list, and no other in its place', async () => {
+    const files = among(file(1, 880, vtt), file(2, 4000, vtt), file(3, 880, new Error('down')));
+    const pick = (id: number) => bestFile(hint, 'en', video, files, 0, false, id);
+    expect((await pick(2))?.id).toBe(2);
+    await expect(pick(3)).rejects.toThrow('down');
+  });
+
+  it('is the first of the list, and is called the best only where it is right', async () => {
+    const files = among(file(1, 4000, vtt), file(2, 880, vtt));
+    const got = await listFiles(hint, 'en', video, files);
+    expect(got.map((f) => [f.id, f.best])).toEqual([
+      [2, true],
+      [1, false],
+    ]);
+    expect((await bestFile(hint, 'en', video, files))?.id).toBe(got[0]?.id);
+    expect((await listFiles(hint, 'en', { duration: 150 }, files)).some((f) => f.best)).toBe(false);
+    const lost = async () => {
+      throw Object.assign(new Error('no'), { code: 'not_found' });
+    };
+    expect(await listFiles(hint, 'en', video, lost)).toEqual([]);
+  });
+
   it('is an error when none of them could be loaded, or there is no connection', async () => {
     await expect(bestFile(hint, 'en', video, among(file(1, 1, new Error('down'))))).rejects.toThrow(
       'down',
@@ -104,6 +127,16 @@ describe('the file for it', () => {
     };
     await expect(bestFile(hint, 'en', video, down)).rejects.toThrow('offline');
   });
+});
+
+it('says what a subtitle was made from', () => {
+  expect(versionOf('Charade.1963.1080p.BluRay.x264-CiNEFiLE')).toBe('Blu-ray 1080p');
+  expect(versionOf('Universal Blu-ray')).toBe('Blu-ray');
+  expect(versionOf('A.Show.S01E01.2160p.WEB-DL.H265-GRP')).toBe('Web 4K');
+  expect(versionOf('charade.1963.criterion.dvdrip.x264')).toBe('DVD');
+  expect(versionOf('A.Show.S01E01.HDTV.XviD-LOL')).toBe('TV');
+  expect(versionOf('Charade (1963)')).toBe('');
+  expect(versionOf('')).toBe('');
 });
 
 it('begins a search with the name alone', () => {

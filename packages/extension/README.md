@@ -39,7 +39,11 @@ and the label.
 to look in at its end, as in the popup. Another language there gets the subtitle that is on in that one. A film's
 best fitting file goes on at once; a show asks for its season and episode first. Arrow keys, Enter
 and Escape work, and nothing that is typed there reaches the player. It closes by itself when the
-player is pressed. The other files of a title are in the popup.
+player is pressed. The number beside a title is how
+many subtitles it has in that language: a press on it, or the right arrow key, lists them under the title, the best
+fitting one first, each by what it was made from (Blu-ray, Web, TV, DVD) where its name tells, with "With sounds" where it also writes
+down what is heard. After a pick from that list the search opens with it again, to try another. The popup lists them
+the same way once a title is picked.
 
 The interface is in 23 languages: en ar de es fr he hi id it ja ko nl pl pt_BR pt_PT ro
 ru sr tr uk vi zh_CN zh_TW, Arabic and Hebrew right to left. It follows the browser's

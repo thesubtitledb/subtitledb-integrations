@@ -315,7 +315,7 @@ test('a language picked once is found, timed and brought back by itself', async 
   await expect(popup.locator('#lang')).toHaveValue('es');
   await expect(popup.locator('#list .res[aria-current=true]')).toHaveCount(1, { timeout: 20_000 });
   const other = popup.locator('#list .res:not([aria-current])').first();
-  const name = await other.getAttribute('title');
+  const name = (await other.getAttribute('title'))?.split(' · ')[0];
   const first = await popup.locator('#nowLabel').textContent();
   // The list is turned back while the file loads: it still goes to the second.
   await popup.route('**/get/**', async (route) => {

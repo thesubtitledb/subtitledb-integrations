@@ -210,6 +210,19 @@ export interface LoadRequest {
   hint?: MediaHint;
 }
 
+/** A subtitle in the list under a title. */
+export interface FileRow {
+  id: number;
+  /** What its version is called, as it was uploaded. */
+  release: string;
+  /** It also writes down what is heard beside the words. */
+  sounds: boolean;
+  /** The one that goes on when the title is picked, and it is right for the video. */
+  best: boolean;
+}
+
+export type Counts = Record<string, Record<string, number>>;
+
 /** What the page's scripts ask the background script for, and what each comes back with. */
 export interface Asks {
   /** Puts the bar on the film in this frame: whether it is there. */
@@ -230,10 +243,21 @@ export interface Asks {
   'tsdb-seasons': { ask: { imdb: string }; got: Season[] };
   /** The picture's bytes in base64: a message is JSON. */
   'tsdb-poster': { ask: { path: string }; got: string };
+  /** How many subtitles each title that a search finds has, by its id and the language. */
+  'tsdb-counts': { ask: { q: string }; got: Counts };
+  /** The subtitles of a title, the one that fits best first. */
+  'tsdb-files': { ask: { hint: MediaHint; language: string; video: FitVideo }; got: FileRow[] };
   /** The file that fits best, or null when there is none in this language. */
   'tsdb-subtitle': {
-    /** `skip`: so many of the best were not it. */
-    ask: { hint: MediaHint; language: string; video: FitVideo; skip?: number; sure?: boolean };
+    /** `skip`: so many of the best were not it. `id`: that one and no other. */
+    ask: {
+      hint: MediaHint;
+      language: string;
+      video: FitVideo;
+      skip?: number;
+      sure?: boolean;
+      id?: number;
+    };
     got: (Omit<LoadRequest, 'vid'> & { name?: string }) | null;
   };
 }

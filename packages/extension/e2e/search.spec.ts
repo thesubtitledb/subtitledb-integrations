@@ -169,6 +169,59 @@ test('the language is chosen on the video, and the same film comes in it', async
   expect(await on()).toBe('es');
 });
 
+test('a title opens to the subtitles it has, and another one is tried', async ({ open }) => {
+  const { page, popup } = await open('/plain.html');
+  const on = () =>
+    popup.evaluate(async (tabId) => {
+      const [got] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => globalThis.__tsdb?.scan().loaded?.id ?? 0,
+      });
+      return got?.result ?? 0;
+    }, popup.tabId);
+  const options = () => named(page, 'option');
+  await over(page);
+  await expect.poll(() => barButtons(page)).toContain('Search');
+  await barButton(page, 'Search');
+  await page.keyboard.type('sintel 2010', { delay: 20 });
+  // How many there are in the language that is chosen.
+  const many = /^Show subtitles \d+$/;
+  await expect
+    .poll(() => named(page, 'button'), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(many));
+  const titles = (await options()).length;
+  await barButton(page, many);
+  await expect
+    .poll(options, { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(/^Show all/));
+  expect((await options()).length).toBe(titles + 5);
+  await barButton(page, /^Show all/, 'option');
+  await expect.poll(options).not.toContainEqual(expect.stringMatching(/^Show all/));
+  expect((await options()).length).toBeGreaterThan(titles + 5);
+  // And closes again.
+  await barButton(page, many);
+  await expect.poll(async () => (await options()).length).toBe(titles);
+
+  // The same with the keys: to the title, into its list, and the second in that.
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await options()).length, { timeout: 20_000 }).toBe(titles + 5);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => said(page), { timeout: 20_000 }).toContain('Loaded Sintel');
+  const first = await on();
+  expect(first).toBeGreaterThan(0);
+
+  // It is as it was, for another.
+  await over(page);
+  await barButton(page, 'Search');
+  await expect.poll(options).toContainEqual(expect.stringMatching(/^Show all/));
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect.poll(on, { timeout: 20_000 }).not.toBe(first);
+});
+
 test('the style is set on the video, where it can be seen', async ({ open }) => {
   const { page, popup } = await open('/plain.html');
   await over(page);

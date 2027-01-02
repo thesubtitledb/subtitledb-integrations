@@ -41,12 +41,13 @@ const SOURCES: Record<string, string> = {
   dvd: 'dvd',
 };
 
-/** The words of a release name, lower case, with web-dl and web.dl as one word. */
+/** The words of a release name, lower case, with web-dl, web.dl and blu-ray as one word. */
 export function releaseWords(name: string): string[] {
   return name
     .toLowerCase()
     .replace(/\.(mkv|mp4|m4v|avi|webm|mov|srt|vtt|ass|ssa)$/, '')
     .replace(/web[ ._-]?dl/g, 'webdl')
+    .replace(/blu[ ._-]ray/g, 'bluray')
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
 }
@@ -65,6 +66,18 @@ function traits(name: string): Traits {
   const group = /-([a-z0-9]+)$/i.exec(name.replace(/\.[a-z0-9]{2,4}$/i, ''))?.[1]?.toLowerCase();
   return { res, source, group };
 }
+
+const NAMES: Record<string, string> = { bluray: 'Blu-ray', web: 'Web', hdtv: 'TV', dvd: 'DVD' };
+
+/** What a release was made from, as it is said to a viewer, or '' when its name does not tell. */
+export function versionOf(release: string): string {
+  const { res, source } = traits(release);
+  const name = source && NAMES[source];
+  return [name, res === '2160p' ? '4K' : res].filter(Boolean).join(' ');
+}
+
+/** From here on it is said that a file is right for the video. */
+export const GOOD = 80;
 
 /**
  * The release half: 100 when the file name and the release share resolution, source

@@ -1,13 +1,15 @@
 /**
  * The search on the video: a field in the menu's place with the titles under it. A film's
- * subtitle goes on at once; a show asks for its episode first. It lives in the overlay's
+ * subtitle goes on at once; a show asks for its episode first. The number beside a title opens
+ * the list of all it has. It lives in the overlay's
  * closed shadow root and asks the background script for everything, as a page may forbid both
  * the requests and the pictures.
  */
 import type { MediaHint } from '@subtitledb/core';
-import { languageLabel, num, t } from './i18n.js';
+import { versionOf } from './fit.js';
+import { isRtl, languageLabel, num, t } from './i18n.js';
 import { fullName } from './offers.js';
-import { COMMON } from './shared.js';
+import { COMMON, type Counts, type FileRow } from './shared.js';
 import type { Episode, Season, Suggestion } from './titles.js';
 
 export interface SearchActions {
@@ -16,8 +18,29 @@ export interface SearchActions {
   suggest(q: string): Promise<Suggestion[]>;
   seasons(imdb: string): Promise<Season[]>;
   poster(path: string): Promise<ImageBitmap | null>;
-  /** Puts the subtitle on. What to say when it could not, or null. */
-  pick(hint: MediaHint, name: string): Promise<string | null>;
+  /** How many subtitles the titles have that `suggest` finds. */
+  counts(q: string): Promise<Counts>;
+  /** What there is of a title in the language that is wanted. */
+  files(hint: MediaHint): Promise<FileRow[]>;
+  /** The one on the video, or 0. */
+  now(): number;
+  /** Outlives the box. */
+  last: { picked: Picked | null };
+  /** Puts the best subtitle on, or that one. What to say when it could not, or null. */
+  pick(hint: MediaHint, name: string, id?: number): Promise<string | null>;
+}
+
+/** The list that the subtitle on the video was picked from, as each subtitle makes a new box. */
+export interface Picked {
+  id: number;
+  q: string;
+  titles: Suggestion[];
+  season: { show: Show; all: Season[]; now: Season } | null;
+  counts: Counts;
+  /** Under which row it was open. */
+  at: number;
+  files: FileRow[];
+  whole: boolean;
 }
 
 export const SEARCH_CSS = `
@@ -60,6 +83,27 @@ export const SEARCH_CSS = `
 .find li b,.find li small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .find li b{font-weight:600;font-size:13.5px}
 .find li small{font-size:12px;color:rgba(235,235,245,.6)}
+.find .more{display:flex;align-items:center;gap:2px;flex:none;height:26px;padding:0 6px 0 9px;border-radius:999px;
+  background:rgba(255,255,255,.1);font-weight:600;font-size:12px;font-variant-numeric:tabular-nums}
+.find .more span:empty{display:none}
+.find .more:has(span:empty){padding:0 7px}
+.find .more:hover{background:rgba(255,255,255,.22)}
+.find .more svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;
+  stroke-linejoin:round;transition:transform .15s}
+.find .more[aria-expanded=true] svg{transform:rotate(180deg)}
+.find li.f{position:relative;gap:8px;margin-inline-start:30px;padding:6px 8px;border-radius:8px}
+.find li.f::before{content:"";position:absolute;inset-block:0;inset-inline-start:-8px;width:1px;
+  background:rgba(255,255,255,.16)}
+.find li.f b{font-size:13px}
+.find li.f svg{width:15px;height:15px;flex:none;visibility:hidden;stroke:#30d158;fill:none;stroke-width:2.4;
+  stroke-linecap:round;stroke-linejoin:round}
+.find li.f[aria-current]{background:rgba(48,209,88,.13)}
+.find li.f[aria-current][aria-selected=true]{background:rgba(48,209,88,.22)}
+.find li.f[aria-current] svg{visibility:visible}
+.find li.all{padding-inline-start:31px;color:#64b5ff;font-weight:600}
+.find li.note{cursor:default;color:rgba(235,235,245,.6)}
+.find .tag{flex:none;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.12);font-size:11px;font-weight:600}
+.find .tag.best{background:rgba(48,209,88,.2);color:#7ee69a}
 .find .n{min-width:24px;text-align:center;color:rgba(235,235,245,.6);font-variant-numeric:tabular-nums}
 .find .chips{display:flex;gap:6px;overflow-x:auto;padding:8px 2px 2px;scrollbar-width:none}
 .find .chips button{flex:none;padding:4px 11px;border-radius:999px;background:rgba(255,255,255,.1);
@@ -68,13 +112,37 @@ export const SEARCH_CSS = `
 .find .chips button[aria-checked=true]{background:#fff;color:#000}
 .find button:focus-visible{outline:2px solid #0a84ff;outline-offset:1px}
 .find p{margin:0;padding:10px 8px 6px;color:rgba(235,235,245,.6)}
-@media (prefers-reduced-motion:reduce){.find{animation:none}}
+@media (prefers-reduced-motion:reduce){.find{animation:none}.find .more svg{transition:none}}
 `;
 
 /** After the last letter, in ms. */
 const TYPED_MS = 160;
+/** After the titles are there, as the next letter may bring others. */
+const COUNT_MS = 400;
+/** So many of a title's subtitles are listed at first. */
+const FEW = 4;
 
-type Row = { run: () => void; el: HTMLLIElement };
+type Row = {
+  run: () => void;
+  el: HTMLLIElement;
+  /** Opens the list of its subtitles, or closes it. */
+  more?: () => void;
+  /** Writes how many there are on the button that does. */
+  count?: () => void;
+  /** Lists what it has under it. */
+  show?: (files: FileRow[], whole: boolean, wrong?: string) => void;
+};
+/** The list that is open under a title. */
+type Fold = {
+  under: Row;
+  hint: MediaHint;
+  name: string;
+  files: FileRow[];
+  /** Not only the first few. */
+  whole: boolean;
+  rows: Row[];
+  els: HTMLElement[];
+};
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -120,10 +188,17 @@ export class SearchBox {
   /** The show whose episodes are listed. */
   private show: Show | null = null;
   private titles: Suggestion[] = [];
+  /** The language that is listed. */
+  private code = '';
+  private season: Picked['season'] = null;
+  private counts: Counts = {};
+  private fold: Fold | null = null;
+  /** The arrows went through the list last, not through the text. */
+  private moved = false;
 
   constructor(
     private readonly on: SearchActions,
-    faces: { back: SVGSVGElement; language: SVGSVGElement },
+    private readonly faces: Record<'back' | 'language' | 'more' | 'on', SVGSVGElement>,
     /** It was closed. */
     private readonly closed: () => void,
     /** Subtitles are wanted in this language from now on. */
@@ -168,6 +243,11 @@ export class SearchBox {
     const codes = COMMON.includes(code) ? COMMON : [code, ...COMMON];
     this.lang.replaceChildren(...codes.map((c) => new Option(languageLabel(c), c)));
     this.lang.value = code;
+    if (this.code === code) return;
+    this.code = code;
+    // What is listed is in the other language.
+    this.refold();
+    for (const r of this.rows) r.count?.();
   }
 
   /** The film that is on is looked up in another language, or there is none in that. */
@@ -187,10 +267,16 @@ export class SearchBox {
 
   /**
    * Opens with the page's own guess, which the first letter typed replaces, or with the episodes
-   * of a show, or with a few titles to choose from.
+   * of a show, or with a few titles to choose from. After a pick from the list of a title it is
+   * as it was, for another one.
    */
   start(show?: { imdb: string; name: string } | null, titles: Suggestion[] = []): void {
     this.el.hidden = false;
+    const { picked } = this.on.last;
+    if (!show && !titles.length && picked && picked.id === this.on.now()) {
+      this.resume(picked);
+      return;
+    }
     this.show = null;
     this.titles = titles;
     this.input.value = show?.name ?? (titles.length ? '' : this.on.guess());
@@ -200,6 +286,22 @@ export class SearchBox {
     if (show) void this.episodes(show);
     else if (titles.length) this.drawTitles();
     else if (this.input.value) void this.look();
+  }
+
+  /** As it was when the subtitle that is on was picked. */
+  private resume(p: Picked): void {
+    this.counts = p.counts;
+    this.titles = p.titles;
+    this.input.value = p.q;
+    this.show = p.season?.show ?? null;
+    if (p.season) this.drawSeason(p.season.show, p.season.all, p.season.now);
+    else this.drawTitles();
+    this.rows[p.at]?.show?.(p.files, p.whole);
+    const on = this.rows.findIndex((r) => r.el.hasAttribute('aria-current'));
+    this.mark(on, true);
+    this.moved = true;
+    this.input.focus({ preventScroll: true });
+    this.input.select();
   }
 
   close(): void {
@@ -222,6 +324,16 @@ export class SearchBox {
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const n = this.rows.length;
       if (n) this.mark((this.active + (e.key === 'ArrowDown' ? 1 : -1) + n) % n, true);
+      this.moved = true;
+    } else if (this.moved && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const open = (e.key === 'ArrowRight') !== isRtl();
+      const row = this.rows[this.active];
+      const { fold } = this;
+      if (open && row !== fold?.under) row?.more?.();
+      else if (!open && fold && row && (row === fold.under || fold.rows.includes(row))) {
+        this.refold();
+        this.mark(this.rows.indexOf(fold.under), true);
+      }
     } else if (e.key === 'Enter' && inField) this.rows[this.active]?.run();
     else return;
     e.preventDefault();
@@ -243,6 +355,7 @@ export class SearchBox {
   private typed(): void {
     clearTimeout(this.timer);
     this.show = null;
+    this.moved = false;
     this.timer = setTimeout(() => void this.look(), TYPED_MS);
   }
 
@@ -259,26 +372,43 @@ export class SearchBox {
       const got = await this.on.suggest(q);
       if (mine !== this.asked) return;
       this.titles = got;
-      if (got.length) this.drawTitles();
-      else this.tell(t('res.noTitle'));
+      if (got.length) {
+        this.drawTitles();
+        void this.number(q);
+      } else this.tell(t('res.noTitle'));
     } catch {
       if (mine === this.asked) this.tell(t('res.down'));
     }
     if (mine === this.asked) this.busy(false);
   }
 
+  /** The button beside a title does without its number until then. */
+  private async number(q: string): Promise<void> {
+    await new Promise((r) => setTimeout(r, COUNT_MS));
+    if (!this.open || this.input.value.trim() !== q) return;
+    try {
+      Object.assign(this.counts, await this.on.counts(q));
+    } catch {
+      return;
+    }
+    for (const r of this.rows) r.count?.();
+  }
+
   private drawTitles(): void {
+    this.season = null;
     this.list(
       this.titles.map((s) => {
         const picture = el('canvas');
         const { poster } = s;
         if (poster) void this.on.poster(poster).then((p) => p && paint(picture, p));
-        return this.row([picture, words(s.name, about(s))], () => {
-          const hint = hintOf(s);
-          const named = s.series && s.name !== s.series.name;
-          if (hint) void this.pick(hint, named ? `${s.series?.name} · ${s.name}` : fullName(s));
+        const hint = hintOf(s);
+        const named = s.series && s.name !== s.series.name;
+        const name = named ? `${s.series?.name} · ${s.name}` : fullName(s);
+        const row = this.row([picture, words(s.name, about(s))], () => {
+          if (hint) void this.pick(hint, name);
           else void this.episodes(s);
         });
+        return hint ? this.unfolds(row, hint, name, s.imdb) : row;
       }),
     );
   }
@@ -300,6 +430,7 @@ export class SearchBox {
   }
 
   private drawSeason(s: Show, all: Season[], now: Season): void {
+    this.season = { show: s, all, now };
     const chips = el('div', 'chips');
     chips.setAttribute('role', 'radiogroup');
     chips.setAttribute('aria-label', t('eps.seasons'));
@@ -314,32 +445,166 @@ export class SearchBox {
       };
       chips.append(b);
     }
-    const row = (e: Episode) =>
-      this.row(
-        [el('span', 'n', num(e.episode)), words(e.name || t('eps.episode', num(e.episode)))],
-        () => {
-          const hint = { seriesImdbId: s.imdb, season: now.season, episode: e.episode };
-          void this.pick(hint, `${s.name} · ${t('hero.episode', now.season, e.episode)}`);
-        },
+    const row = (e: Episode) => {
+      const hint = { seriesImdbId: s.imdb, season: now.season, episode: e.episode };
+      const name = `${s.name} · ${t('hero.episode', now.season, e.episode)}`;
+      const about = [
+        el('span', 'n', num(e.episode)),
+        words(e.name || t('eps.episode', num(e.episode))),
+      ];
+      return this.unfolds(
+        this.row(about, () => void this.pick(hint, name)),
+        hint,
+        name,
       );
+    };
     this.list(now.episodes.map(row), chips);
     chips
       .querySelector('[aria-checked=true]')
       ?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }
 
-  private async pick(hint: MediaHint, name: string): Promise<void> {
+  /** Gives a title the button that opens the list of what it has. */
+  private unfolds(row: Row, hint: MediaHint, name: string, imdb = ''): Row {
+    const n = el('span');
+    const b = el('button', 'more', n, this.faces.more.cloneNode(true));
+    b.type = 'button';
+    b.title = t('res.others');
+    b.setAttribute('aria-expanded', 'false');
+    row.more = () => void this.unfold(row, hint);
+    row.show = (files, whole, wrong) => {
+      this.fold = { under: row, hint, name, files, whole, rows: [], els: [] };
+      // Those that are not for the player are left out of the list.
+      if (files.length) n.textContent = num(files.length);
+      this.drawFiles(whole, wrong);
+    };
+    row.count = () => {
+      // Counted by its list.
+      if (this.fold?.under === row) return;
+      const all = this.counts[imdb];
+      const here = all?.[this.lang.value] ?? 0;
+      n.textContent = here ? num(here) : '';
+      b.hidden = Boolean(all) && !here;
+      b.setAttribute('aria-label', [t('res.others'), n.textContent].filter(Boolean).join(' '));
+    };
+    b.onclick = (e) => {
+      e.stopPropagation();
+      this.input.focus({ preventScroll: true });
+      row.more?.();
+    };
+    row.el.append(b);
+    row.count();
+    return row;
+  }
+
+  private async unfold(under: Row, hint: MediaHint): Promise<void> {
+    const again = this.fold?.under === under;
+    this.refold();
+    const mine = ++this.asked;
+    this.mark(this.rows.indexOf(under));
+    this.busy(!again, true);
+    if (again) return;
+    let files: FileRow[] = [];
+    let wrong = '';
+    try {
+      files = await this.on.files(hint);
+      if (!files.length) wrong = t('res.noneLang', languageLabel(this.lang.value));
+    } catch {
+      wrong = t('res.down');
+    }
+    if (mine !== this.asked) return;
+    this.busy(false);
+    under.show?.(files, false, wrong);
+  }
+
+  /** What is listed under the title, again or for the first time. */
+  private drawFiles(whole: boolean, wrong = ''): void {
+    const { fold } = this;
+    if (!fold) return;
+    const { under, files, hint, name } = fold;
+    this.takeOut();
+    fold.whole = whole;
+    const now = this.on.now();
+    const few = files.length > FEW + 1 && !whole;
+    fold.rows = files
+      .filter((f, i) => !few || i < FEW || f.id === now)
+      .map((f) => {
+        const tag = (text: string, cls = '') => el('span', `tag ${cls}`.trim(), text);
+        const row = this.row(
+          [
+            this.faces.on.cloneNode(true),
+            named(f.release),
+            ...(f.best ? [tag(t('res.best'), 'best')] : []),
+            ...(f.sounds ? [tag(t('res.hi'))] : []),
+          ],
+          () => void this.pick(hint, name, f.id),
+        );
+        row.el.classList.add('f');
+        row.el.title = f.release;
+        if (f.id === now) row.el.setAttribute('aria-current', 'true');
+        return row;
+      });
+    if (few) {
+      const rest = this.row([t('res.all', num(files.length))], () => {
+        this.drawFiles(true);
+        this.mark(this.rows.indexOf(under) + FEW + 1, true);
+      });
+      rest.el.classList.add('f', 'all');
+      fold.rows.push(rest);
+    }
+    fold.els = fold.rows.map((r) => r.el);
+    if (wrong) {
+      const note = el('li', 'f note', wrong);
+      note.setAttribute('role', 'status');
+      fold.els.unshift(note);
+    }
+    under.el.after(...fold.els);
+    this.rows.splice(this.rows.indexOf(under) + 1, 0, ...fold.rows);
+    under.el.querySelector('.more')?.setAttribute('aria-expanded', 'true');
+    fold.els[Math.min(FEW, fold.els.length - 1)]?.scrollIntoView({ block: 'nearest' });
+    under.el.scrollIntoView({ block: 'nearest' });
+  }
+
+  private takeOut(): void {
+    const { fold } = this;
+    if (!fold) return;
+    for (const e of fold.els) e.remove();
+    this.rows = this.rows.filter((r) => !fold.rows.includes(r));
+  }
+
+  /** Closes the list under a title. */
+  private refold(): void {
+    this.takeOut();
+    this.fold?.under.el.querySelector('.more')?.setAttribute('aria-expanded', 'false');
+    this.fold = null;
+  }
+
+  private async pick(hint: MediaHint, name: string, id?: number): Promise<void> {
     const mine = ++this.asked;
     this.busy(true, true);
-    const wrong = await this.on.pick(hint, name).catch(() => t('res.loadFail'));
+    const wrong = await this.on.pick(hint, name, id).catch(() => t('res.loadFail'));
+    const { fold } = this;
+    if (!wrong && id && fold)
+      this.on.last.picked = {
+        id,
+        q: this.input.value,
+        titles: this.titles,
+        season: this.season,
+        counts: this.counts,
+        at: this.rows.indexOf(fold.under),
+        files: fold.files,
+        whole: fold.whole,
+      };
     // The box is gone with the overlay when the subtitle went on.
     if (mine !== this.asked) return;
     this.busy(false);
-    if (wrong) this.tell(wrong);
+    // The others are still there to be tried.
+    if (wrong && id) this.drawFiles(true, wrong);
+    else if (wrong) this.tell(wrong);
     else this.close();
   }
 
-  private row(kids: Node[], run: () => void): Row {
+  private row(kids: (Node | string)[], run: () => void): Row {
     const li = el('li', '', ...kids);
     li.setAttribute('role', 'option');
     li.onclick = run;
@@ -349,6 +614,8 @@ export class SearchBox {
 
   private list(rows: Row[], ...before: Node[]): void {
     this.rows = rows;
+    this.fold = null;
+    this.moved = false;
     this.input.setAttribute('aria-expanded', String(rows.length > 0));
     if (!rows.length) {
       this.under.replaceChildren(...before);
@@ -383,6 +650,12 @@ export class SearchBox {
       r.el.setAttribute('aria-busy', String(on && row && i === this.active));
     });
   }
+}
+
+/** What it was made from and its full name, or that alone where it does not tell. */
+function named(release: string): HTMLDivElement {
+  const version = versionOf(release);
+  return version ? words(version, release) : words(release);
 }
 
 function words(name: string, small = ''): HTMLDivElement {
