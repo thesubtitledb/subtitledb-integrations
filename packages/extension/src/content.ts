@@ -10,7 +10,7 @@ import { beside, LIMITS, put, spoken } from '@subtitledb/autosync/beside';
 import { type Cue, type CueTitle, localeLanguages, type MediaHint } from '@subtitledb/core';
 import { unreadable } from './ai-check.js';
 import { movedBy, together } from './cues.js';
-import { FILM, findVideos, INSIDE, isFilm, videosOf } from './film.js';
+import { barless, FILM, findVideos, INSIDE, isFilm, videosOf } from './film.js';
 import { type FitVideo, fileName } from './fit.js';
 import { type Found, outdated, pageHint } from './hint.js';
 import { languageLabel, t, useMessages } from './i18n.js';
@@ -76,6 +76,8 @@ export interface ContentApi {
   prepare(s: Omit<Setup, 'vid'>): void;
   /** It has that, or is not wanted here. */
   ready(): boolean;
+  /** The site wants no bar on it, and the viewer has not asked for one by opening the popup. */
+  barless(v: HTMLVideoElement): boolean;
   /** The playlists the page has fetched. */
   streams(): string[];
   /** The lines on this video, on its own clock. */
@@ -229,6 +231,8 @@ function create(): ContentApi {
   let setup: Setup | null = null;
   /** The popup was opened on this video, whatever its length. */
   let chosen = false;
+  /** It was opened in this frame: the bar is there also where the site wants none. */
+  let overruled = false;
   /** It was opened on one of another frame, and nothing has played here since. */
   let away = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -317,7 +321,8 @@ function create(): ContentApi {
     offer();
   };
 
-  const barOn = (v: HTMLVideoElement) => settings.bar && !isClosed(v);
+  const unwanted = (v: HTMLVideoElement) => !overruled && barless(v);
+  const barOn = (v: HTMLVideoElement) => settings.bar && !unwanted(v) && !isClosed(v);
 
   /**
    * Another video is in the player: what was found, said or written for the one before goes,
@@ -843,7 +848,8 @@ function create(): ContentApi {
   const played = (e: Event) => {
     // Without a length it waits for spot.ts, which looks twice.
     const v = videosOf(e).find((x) => x.duration && isFilm(x));
-    if (v) look(v);
+    // The bar does not go from another video to one that is to have none.
+    if (v && !unwanted(v)) look(v);
     refresh();
   };
   for (const e of ['loadedmetadata', 'playing', INSIDE]) document.addEventListener(e, played, true);
@@ -1043,11 +1049,13 @@ function create(): ContentApi {
     },
 
     look,
+    barless: unwanted,
 
     setup(s) {
       const first = !setup?.vid;
       setup = s;
       chosen = Boolean(s);
+      overruled ||= chosen;
       away = !s;
       if (s) useMessages(s.locale, s.words);
       // A subtitle keeps the bar it has. A run started from the bar goes on.

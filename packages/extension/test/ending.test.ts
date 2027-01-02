@@ -69,6 +69,8 @@ class Video extends EventTarget {
   src = '';
   currentSrc = 'blob:film';
   getBoundingClientRect = () => ({ width: 900, height: 500 });
+  closest = () => null;
+  getRootNode = () => document;
 }
 const video = new Video();
 

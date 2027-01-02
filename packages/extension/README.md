@@ -183,6 +183,19 @@ From a release (`extension-v*` on the releases page):
   `subtitledb-firefox-<v>.xpi`. It stays until Firefox restarts; a permanent install
   needs the copy signed by addons.mozilla.org.
 
+## On your own site
+
+Put `data-tsdb-no-overlay` on a video, or on an element around it, and the label with its menu does not
+come up there by itself:
+
+```html
+<video src="film.mp4" data-tsdb-no-overlay></video>
+```
+
+It counts whatever its value, and may be added or taken away while the page is open. The viewer has the
+last word: once the extension's button in the browser is pressed, the label is there until the page is loaded again. For
+a video in an iframe it goes in the page of that iframe.
+
 ## How it works
 
 `tap.js` and `spot.js` are on every page. The first runs in the page's own world: it keeps the

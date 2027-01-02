@@ -291,6 +291,67 @@ test('the bar can be closed for a video, and turned off for all', async ({ open 
   await gone();
 });
 
+test('a site can have no bar on a video, until the viewer opens the popup', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700&still&inside&bare`);
+  const mark = (on: string, set: boolean) =>
+    page.locator(on).evaluate((e, set) => void e.toggleAttribute('data-tsdb-no-overlay', set), set);
+  const over = async () => {
+    await page.mouse.move(300, 200);
+    await page.mouse.move(310, 210);
+  };
+  const buttons = async () => {
+    await over();
+    return barButtons(page);
+  };
+  const none = async () => {
+    await over();
+    await page.waitForTimeout(3000);
+    await over();
+    await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+  };
+  await none();
+  // Put on the component it is the same, and taken away the bar is there.
+  await mark('div', true);
+  await mark('#v', false);
+  await none();
+  await mark('div', false);
+  await expect.poll(buttons, { timeout: 20_000 }).toContain('Auto identify video');
+  // While it is there too.
+  await mark('#v', true);
+  await expect(page.locator('tsdb-subtitles')).toHaveCount(0);
+
+  const popup = await openPopup(context, page.url());
+  await page.bringToFront();
+  await over();
+  await expect.poll(() => barShown(popup)).toBe(true);
+  await expect.poll(buttons).toContain('Auto identify video');
+  // It stays once the popup is closed, and is closed as anywhere.
+  await popup.close();
+  await page.waitForTimeout(1500);
+  await expect.poll(buttons).toContain('Close for this video');
+  await barButton(page, 'Close for this video');
+  await none();
+
+  await page.reload();
+  await none();
+});
+
+test('the bar is on the video beside one that is to have none', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}/player.html?long=700&still&bare&beside`);
+  await page.bringToFront();
+  const at = await page.locator('#other').boundingBox();
+  await page.mouse.move((at?.x ?? 0) + 200, (at?.y ?? 0) + 100);
+  await page.mouse.move((at?.x ?? 0) + 210, (at?.y ?? 0) + 110);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Auto identify video');
+  // Nor does it go to that one when it plays.
+  await page.locator('#v').evaluate((v: HTMLVideoElement) => v.play());
+  await page.waitForTimeout(1500);
+  await page.mouse.move((at?.x ?? 0) + 200, (at?.y ?? 0) + 100);
+  expect((await barBox(page)).y).toBeGreaterThan(at?.y ?? 0);
+});
+
 test('the label is dragged out of the way, and its menu comes along', async ({ open }) => {
   const { page } = await open('/player.html?long=600');
   await page.bringToFront();
