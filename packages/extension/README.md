@@ -39,7 +39,11 @@ and the label.
 to look in at its end, as in the popup. Another language there gets the subtitle that is on in that one. A film's
 best fitting file goes on at once; a show asks for its season and episode first. Arrow keys, Enter
 and Escape work, and nothing that is typed there reaches the player. It closes by itself when the
-player is pressed. The other files of a title are in the popup.
+player is pressed. The number beside a title is how
+many subtitles it has in that language: a press on it, or the right arrow key, lists them under the title, the best
+fitting one first, each by what it was made from (Blu-ray, Web, TV, DVD) where its name tells, with "With sounds" where it also writes
+down what is heard. After a pick from that list the search opens with it again, to try another. The popup lists them
+the same way once a title is picked.
 
 The interface is in 23 languages: en ar de es fr he hi id it ja ko nl pl pt_BR pt_PT ro
 ru sr tr uk vi zh_CN zh_TW, Arabic and Hebrew right to left. It follows the browser's
@@ -79,6 +83,13 @@ again when the later lines are others. The limits and what they were measured on
 AI transcription, which begins with the lines that were heard. When several episodes of one show fit
 alike the label names the show, and it goes on listening for the episode; when that stays unknown a
 press on the label lists the episodes.
+
+Where the sound names nothing, after 15 seconds or when it is done listening, the label asks about the title
+the page has: "Lookup subtitles for Sintel (2010)?". It does so only for a title of exactly that name that has
+subtitles, and a press puts the best one on. It trusts a year written in the title, not the one in the page's
+data, which is often that of the upload. Where two or three titles fit, by the sound or by the name, it asks
+"Which one is it?" and a press lists them. When there is no subtitle in the viewer's language it offers AI
+transcription again.
 
 To be there sooner, the model is loaded (never downloaded) and the page's playlist opened as soon as
 the popup or the menu on the video is opened, and the sound is let go after a minute without a press.
@@ -171,6 +182,19 @@ From a release (`extension-v*` on the releases page):
 - Firefox: open `about:debugging#/runtime/this-firefox`, Load Temporary Add-on, pick
   `subtitledb-firefox-<v>.xpi`. It stays until Firefox restarts; a permanent install
   needs the copy signed by addons.mozilla.org.
+
+## On your own site
+
+Put `data-tsdb-no-overlay` on a video, or on an element around it, and the label with its menu does not
+come up there by itself:
+
+```html
+<video src="film.mp4" data-tsdb-no-overlay></video>
+```
+
+It counts whatever its value, and may be added or taken away while the page is open. The viewer has the
+last word: once the extension's button in the browser is pressed, the label is there until the page is loaded again. For
+a video in an iframe it goes in the page of that iframe.
 
 ## How it works
 

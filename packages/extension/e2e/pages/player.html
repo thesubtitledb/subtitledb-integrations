@@ -10,8 +10,12 @@
   // a cover as many players have, and ?anew= makes a new video of it then: ?anew=over leaves the
   // first one under it. another() goes on to the next film as many sites do: the address and the
   // title are new, what else the page says of itself is not, and it is not loaded yet.
+  // ?bare= wants no bar on it, and ?beside= has a smaller video under it.
   const q = new URLSearchParams(location.search);
   let v = document.querySelector('video');
+  if (q.has('bare')) v.toggleAttribute('data-tsdb-no-overlay', true);
+  if (q.has('beside'))
+    v.insertAdjacentHTML('afterend', '<br><video id="other" width="480" height="270" muted></video>');
   const list = '/media/hls-opus/audio.m3u8';
   const parts = ['init.mp4', ...Array.from({ length: 16 }, (_, i) => `seg${String(i).padStart(3, '0')}.m4s`)];
   const file = Promise.all(

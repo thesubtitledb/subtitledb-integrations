@@ -22,7 +22,7 @@ import {
 import { tagRequests } from './api.js';
 import { formatOffset, sortCues } from './cues.js';
 import { cuesOf, filesIn } from './files.js';
-import { byFit, type Fit, fit } from './fit.js';
+import { byFit, type Fit, fit, GOOD, versionOf } from './fit.js';
 import { glide } from './glide.js';
 import {
   bcp47,
@@ -77,7 +77,7 @@ import {
   type Translation,
   within,
 } from './shared.js';
-import { clock, labelFor, mb, offersAi } from './steps.js';
+import { asksAbout, clock, labelFor, mb, offersAi, question } from './steps.js';
 import { posterUrl, type Season, type Suggestion, seasons, suggest } from './titles.js';
 
 const SITE = 'https://thesubtitledb.org';
@@ -775,7 +775,10 @@ function renderResults(): void {
   const rows = byFit(result.results, fitOf);
   // When no file comes close (a trailer, a different cut), a row of zeros says nothing.
   const scored = rows.some((r) => (fitOf(r)?.score ?? 0) >= 20);
-  $('list').replaceChildren(...rows.slice(0, shown).map((r) => el('li', {}, resultRow(r, scored))));
+  const best = (r: QuerySubtitle) => r === rows[0] && (fitOf(r)?.score ?? 0) >= GOOD;
+  $('list').replaceChildren(
+    ...rows.slice(0, shown).map((r) => el('li', {}, resultRow(r, scored, best(r)))),
+  );
   if (rows.length > shown) {
     const more = el('button', {
       cls: 'more',
@@ -808,17 +811,21 @@ function fitText(f: Fit): string {
   }
 }
 
-function resultRow(r: QuerySubtitle, scored: boolean): HTMLButtonElement {
+function resultRow(r: QuerySubtitle, scored: boolean, best: boolean): HTMLButtonElement {
   const s = r.subtitle;
   const f = scored ? fitOf(r) : null;
-  const meta: (Node | string)[] = [el('span', { cls: 'chip' }, s.format.toUpperCase())];
-  if (r.hearingImpaired) meta.push(el('span', { cls: 'chip' }, t('res.hi')));
-  if (s.duration_s) meta.push(clock(s.duration_s));
+  const release = r.release || r.label;
+  const version = versionOf(release);
+  const tags = [
+    ...(best ? [el('span', { cls: 'chip best' }, t('res.best'))] : []),
+    ...(r.hearingImpaired ? [el('span', { cls: 'chip' }, t('res.hi'))] : []),
+  ];
+  const more = [release, s.format.toUpperCase(), ...(s.duration_s ? [clock(s.duration_s)] : [])];
   const kids: Node[] = [];
   if (f) {
     const ring = el(
       'span',
-      { cls: `ring ${f.score >= 80 ? 'good' : f.score >= 55 ? 'fair' : 'poor'}` },
+      { cls: `ring ${f.score >= GOOD ? 'good' : f.score >= 55 ? 'fair' : 'poor'}` },
       String(f.score),
     );
     ring.style.setProperty('--p', String(f.score));
@@ -837,12 +844,12 @@ function resultRow(r: QuerySubtitle, scored: boolean): HTMLButtonElement {
     el(
       'span',
       { cls: 'res-t' },
-      el('span', { cls: 'rn', dir: 'auto' }, r.release || r.label),
-      el('span', { cls: 'rm' }, ...meta),
+      el('span', { cls: 'rn' }, version || release, ...tags),
+      ...(version ? [el('span', { cls: 'rm', dir: 'auto' }, release)] : []),
     ),
     mark,
   );
-  const b = el('button', { cls: 'res', type: 'button', title: r.release || r.label }, ...kids);
+  const b = el('button', { cls: 'res', type: 'button', title: more.join(' · ') }, ...kids);
   if (on) b.setAttribute('aria-current', 'true');
   // The subtitle the row was listed for, wherever the list has moved to by then.
   const into = slot;
@@ -1089,6 +1096,7 @@ function aiText(s: AiStatus): string {
     case 'translated':
       return t('tr.done', languageLabel(s.to));
     case 'unknown':
+      if (asksAbout(s).length) return question(asksAbout(s));
       return t(s.late ? 'find.late' : 'find.none');
     case 'error':
     case 'synced':
@@ -1135,7 +1143,10 @@ function renderAi(s: AiStatus): void {
   $('aiText').textContent = text;
   $('aiText').classList.toggle('bad', mine.phase === 'error');
   $('aiText').classList.toggle('found', /^(identified|translated)$/.test(mine.phase));
-  $('aiText').classList.toggle('none', mine.phase === 'unknown');
+  const asks = asksAbout(mine).length > 0;
+  $('aiText').classList.toggle('none', mine.phase === 'unknown' && !asks);
+  $('aiText').classList.toggle('asks', asks);
+  $('aiTitle').classList.toggle('asks', asks);
 }
 
 /** The viewer searched, not the popup by itself. */
@@ -1382,6 +1393,9 @@ function watchBar(): void {
     } else if (other) {
       if (/^(translated|synced)$/.test(currentAi.phase)) renderAi(s);
       await onScreen();
+    } else if (s.phase === 'unknown' && asksAbout(currentAi).length > asksAbout(s).length) {
+      // There was no subtitle of what it asked about.
+      renderAi(s);
     }
   }, 1000);
 }
@@ -1789,8 +1803,25 @@ function wireStatic(): void {
   ] as const)
     $(id).onclick = () => void onVideo((u: boolean) => globalThis.__tsdb?.answer(u), use);
   $('aiStop').onclick = () => void stopAi();
+  /** It asked whether it is this one, or which. */
+  const answer = (): boolean => {
+    const offers = asksAbout(currentAi);
+    const [one, more] = offers;
+    if (!one) return false;
+    if (more) {
+      suggestions = offers;
+      renderSuggest();
+    } else {
+      // Its files are listed here, and the best goes on the video.
+      if (one.series || !one.tv)
+        void onVideo((s: Suggestion) => void globalThis.__tsdb?.take(s), one);
+      choose(one);
+    }
+    return true;
+  };
+  $('aiTitle').onclick = () => void answer();
   $('aiText').onclick = () => {
-    if (currentAi.phase !== 'unknown') return;
+    if (answer() || currentAi.phase !== 'unknown') return;
     if (offersAi(currentAi)) return void runAi(false);
     input('q').focus();
     input('q').select();

@@ -26,6 +26,16 @@ export function mainFilm(videos: HTMLVideoElement[]): HTMLVideoElement | undefin
   return films.find((v) => !v.paused) ?? films.sort((x, y) => size(y) - size(x))[0];
 }
 
+/** A site puts this on a video, or on what is around it, to have no bar there. */
+const BARLESS = '[data-tsdb-no-overlay]';
+
+/** Whether the site wants no bar on it. A player's component may hold the video. */
+export function barless(v: Element): boolean {
+  if (v.closest(BARLESS)) return true;
+  const { host } = v.getRootNode() as ShadowRoot;
+  return Boolean(host) && barless(host);
+}
+
 /** What tap.ts sends from the host of a shadow root, as a video's own events end there. */
 export const INSIDE = 'tsdb-video';
 

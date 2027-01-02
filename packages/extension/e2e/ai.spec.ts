@@ -609,6 +609,103 @@ test('where naming finds nothing, a press on the text writes with what was heard
   expect(await page.getAttribute('body', 'data-touched')).toBeNull();
 });
 
+test('where the sound does not name it, the title of the page is asked about', async ({
+  open,
+  context,
+}) => {
+  await context.route(/\/v1\/by-cues\b/, (r) =>
+    r.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { title: null, subtitles: [] },
+    }),
+  );
+  const { page, popup } = await open('/player.html?list');
+  await page.bringToFront();
+  await page.evaluate(() => {
+    document.title = 'Sintel (2010) (open movie)';
+    document.querySelector('video')?.setAttribute('loop', '');
+  });
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Auto identify video');
+  await barButton(page, 'Auto identify video');
+  const ask = 'Lookup subtitles for Sintel (2010)?';
+  await expect.poll(() => said(page), { timeout: 60_000 }).toContain(ask);
+  await expect(popup.locator('#aiText')).toHaveText(ask, { timeout: 30_000 });
+  await barButton(page, ask);
+  await expect.poll(() => said(page), { timeout: 40_000 }).toContain('Loaded Sintel (2010)');
+  expect((await cuesOn(popup)).length).toBeGreaterThan(5);
+});
+
+test('a title without a subtitle is not asked about again', async ({ open, context }) => {
+  test.skip(FIREFOX, 'what its background asks cannot be answered by a test there');
+  const headers = { 'access-control-allow-origin': '*' };
+  let down = true;
+  await context.route(/\/v1\/by-/, (r) => {
+    if (r.request().url().includes('/by-cues'))
+      return r.fulfill({ headers, json: { title: null, subtitles: [] } });
+    if (down) return r.fulfill({ headers, status: 500, json: {} });
+    const subtitles = { total: 0, limit: 20, offset: 0, items: [] };
+    return r.fulfill({ headers, json: { title: null, subtitles } });
+  });
+  const { page, popup } = await open('/player.html?list');
+  await page.bringToFront();
+  await page.evaluate(() => {
+    document.title = 'Sintel (2010)';
+    document.querySelector('video')?.setAttribute('loop', '');
+  });
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Auto identify video');
+  await barButton(page, 'Auto identify video');
+  const ask = 'Lookup subtitles for Sintel (2010)?';
+  await expect.poll(() => said(page), { timeout: 60_000 }).toContain(ask);
+  // What went wrong can be tried again.
+  await barButton(page, ask);
+  await expect.poll(() => said(page), { timeout: 30_000 }).toContain('Something went wrong');
+  down = false;
+  await expect.poll(() => said(page), { timeout: 20_000 }).toContain(ask);
+  await barButton(page, ask);
+  await expect.poll(() => said(page), { timeout: 20_000 }).toContain('No English subtitles found');
+  const ai = 'Nothing found. Try AI transcription?';
+  await expect.poll(() => said(page), { timeout: 40_000 }).toContain(ai);
+  await expect(popup.locator('#aiText')).toHaveText(ai);
+});
+
+test('of films that fit alike one is picked from a list', async ({ open, context }) => {
+  const film = (imdb: string, name: string, year: number) => ({
+    imdb,
+    tmdb_id: null,
+    media_type: 'movie',
+    name,
+    year,
+  });
+  const candidates = [film('tt0000001', 'Another Film', 1950), film('tt1727587', 'Sintel', 2010)];
+  await context.route(/\/v1\/by-cues\b/, (r) =>
+    r.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { title: null, subtitles: [], candidates },
+    }),
+  );
+  const { page, popup } = await open('/player.html?list');
+  await page.bringToFront();
+  await page.evaluate(() => document.querySelector('video')?.setAttribute('loop', ''));
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect.poll(() => barButtons(page), { timeout: 20_000 }).toContain('Auto identify video');
+  await barButton(page, 'Auto identify video');
+  const which = 'Which one is it?';
+  await expect.poll(() => said(page), { timeout: 60_000 }).toContain(which);
+  await expect(popup.locator('#aiText')).toHaveText(which, { timeout: 30_000 });
+  await barButton(page, which);
+  const rows = async () => (await named(page, 'option')).join(' | ');
+  await expect.poll(rows, { timeout: 20_000 }).toMatch(/Another Film.*1950.*Sintel.*2010/);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => said(page), { timeout: 40_000 }).toContain('Loaded Sintel (2010)');
+  expect((await cuesOn(popup)).length).toBeGreaterThan(5);
+});
+
 test('a show is named before its episode, and a press on that lists them', async ({
   open,
   context,

@@ -7,7 +7,7 @@
  */
 import { VERSION } from './api.js';
 import { start } from './content.js';
-import { findVideos, INSIDE, mainFilm, videosOf } from './film.js';
+import { barless, findVideos, INSIDE, mainFilm, videosOf } from './film.js';
 import { watchKeys } from './keys.js';
 import {
   ask,
@@ -67,9 +67,9 @@ function spot(): void {
       deep = performance.now() + (performance.now() < often ? DEEP_OFTEN : DEEP);
       inside = findVideos(document);
     }
-    const all = [...own, ...inside];
-    if (!all.length || performance.now() < asking) return;
     const api = globalThis.__tsdb;
+    const all = [...own, ...inside].filter((v) => !(api ?? { barless }).barless(v));
+    if (!all.length || performance.now() < asking) return;
     if (!api?.ready()) return get(prepare);
     const v = mainFilm(all);
     if (v && !soon(v) && api.look(v) && !globalThis.__tsdbAi) get(() => ask('tsdb-film', {}));

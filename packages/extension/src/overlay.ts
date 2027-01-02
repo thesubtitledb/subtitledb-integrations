@@ -29,7 +29,7 @@ import { Look } from './look.js';
 import { sameLanguage } from './mt-files.js';
 import { marks, type Near, ProgressView, progressOf, RUN_CSS, RunView } from './progress.js';
 import { Roll } from './roll.js';
-import { SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
+import { hintOf, SEARCH_CSS, type SearchActions, SearchBox } from './searchbox.js';
 import {
   type AiStatus,
   COMMON,
@@ -42,7 +42,8 @@ import {
   type Translation,
 } from './shared.js';
 import { hangs, type Spot, spotAt } from './spot-at.js';
-import { labelFor, offersAi, showOnly } from './steps.js';
+import { asksAbout, labelFor, offersAi, showOnly } from './steps.js';
+import type { Suggestion } from './titles.js';
 
 /** How wide the menu is. */
 const MENU = 216;
@@ -242,6 +243,8 @@ export interface OverlayOptions {
     swap(): void;
     hideSecond(): void;
     identify(): void;
+    /** The viewer was asked whether it is this one, and it is. */
+    take(s: Suggestion): void;
     transcribe(): void;
     sync(): void;
     /** Ends what runs, and takes off what it wrote. */
@@ -619,7 +622,12 @@ export class Overlay {
       e.stopPropagation();
       // It was dragged, and let go.
       if (this.held?.moved) return;
-      const said = !this.cross.hidden || (!this.check.hidden && Boolean(showOnly(this.status)));
+      const offers = this.bar.classList.contains('asks') ? asksAbout(this.status) : [];
+      const [one, more] = offers;
+      const said =
+        Boolean(one) ||
+        !this.cross.hidden ||
+        (!this.check.hidden && Boolean(showOnly(this.status)));
       // Twice, and it is the search. What was said has had its answer with the first.
       if (e.detail === 2 && !answered) {
         this.fold();
@@ -631,6 +639,8 @@ export class Overlay {
         this.fold();
         // What is said of the second subtitle, or of a translation, is for the menu.
         if (this.missed && performance.now() < this.newsUntil) this.unfold();
+        else if (one && !more && hintOf(one)) a.take(one);
+        else if (one) this.search.start(more ? null : one, more ? offers : []);
         else if (offersAi(this.status)) a.transcribe();
         else this.search.start(showOnly(this.status));
       } else if (this.menuOpen && (e as PointerEvent).pointerType !== 'mouse') this.fold();
@@ -751,7 +761,12 @@ export class Overlay {
 
     this.search = new SearchBox(
       a.search,
-      { back: icon(ICON.back), language: icon(ICON.lang) },
+      {
+        back: icon(ICON.back),
+        language: icon(ICON.lang),
+        more: icon(ICON.more),
+        on: icon(ICON.found),
+      },
       () => this.peek(BAR_IDLE_MS),
       (code) => a.language(code),
     );
@@ -1204,23 +1219,28 @@ export class Overlay {
     const first = ((this.cues[0]?.start ?? 0) + this.offsetMs) / 1000;
     const missed = performance.now() < this.newsUntil && this.missed;
     const q = this.translation?.question;
-    const { text, busy, found, none } = q
-      ? { text: t('tr.has', languageLabel(q.to)), busy: false, found: true, none: false }
+    const no = { busy: false, found: false, none: false, asks: false };
+    const { text, busy, found, none, asks } = q
+      ? { ...no, text: t('tr.has', languageLabel(q.to)), found: true }
       : this.asking
-        ? { text: t('step.search'), busy: true, found: false, none: false }
+        ? { ...no, text: t('step.search'), busy: true }
         : missed
-          ? { text: missed, busy: false, found: false, none: true }
-          : labelFor(s, {
-              told: performance.now() < this.newsUntil ? this.told : '',
-              fresh: performance.now() < this.newsUntil,
-              lines: some,
-              first: !this.live && first - this.video.currentTime > 1 ? first : null,
-            });
+          ? { ...no, text: missed, none: true }
+          : {
+              ...no,
+              ...labelFor(s, {
+                told: performance.now() < this.newsUntil ? this.told : '',
+                fresh: performance.now() < this.newsUntil,
+                lines: some,
+                first: !this.live && first - this.video.currentTime > 1 ? first : null,
+              }),
+            };
     write(this.label, text);
     this.spin.hidden = !busy;
     this.check.hidden = !found;
     this.cross.hidden = !none;
-    this.bar.classList.toggle('press', Boolean(none || (found && showOnly(s))));
+    this.bar.classList.toggle('asks', Boolean(asks));
+    this.bar.classList.toggle('press', Boolean(asks || none || (found && showOnly(s))));
     this.placed = '';
   }
 

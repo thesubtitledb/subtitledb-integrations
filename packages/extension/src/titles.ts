@@ -6,6 +6,7 @@
  * from /v1/by-imdb, which answers a show with its season tree.
  */
 import { API_HOST, apiFetch, CLIENT } from './api.js';
+import type { Counts } from './shared.js';
 
 const BASE = `https://${API_HOST}`;
 
@@ -56,6 +57,24 @@ export async function suggest(q: string, signal?: AbortSignal): Promise<Suggesti
       season: s.season ?? null,
       episode: s.episode ?? null,
     }));
+}
+
+/** The suggestions have one count for all languages: here is each title's own for every one. */
+export async function counts(q: string): Promise<Counts> {
+  const u = new URL('/v1/by-search', BASE);
+  u.searchParams.set('q', q);
+  u.searchParams.set('limit', '10');
+  u.searchParams.set('client', CLIENT);
+  const r = await apiFetch(u);
+  if (!r.ok) throw new Error(`by-search answered ${r.status}`);
+  const body = (await r.json()) as {
+    results?: { imdb?: string; language_counts?: Record<string, number> }[];
+  };
+  return Object.fromEntries(
+    (body.results ?? []).flatMap((s) =>
+      s.imdb && s.language_counts ? [[s.imdb, s.language_counts]] : [],
+    ),
+  );
 }
 
 export interface Episode {

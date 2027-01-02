@@ -1039,8 +1039,19 @@ input[type="range"]::-moz-range-thumb {
   color: var(--ink);
   margin-inline-end: 4px;
 }
+/* After the name of a version. */
+.rn .chip {
+  margin-inline: 6px 0;
+  padding: 1px 6px;
+  border-radius: 99px;
+  vertical-align: 1px;
+}
+.chip.best {
+  background: color-mix(in srgb, var(--green) 20%, transparent);
+  color: var(--green);
+}
 /* Latin names in a right-to-left list keep to its side. */
-[dir="rtl"] .rn {
+[dir="rtl"] .rm {
   text-align: right;
 }
 /* A plus to put it on, a tick once it is. */
@@ -1163,6 +1174,11 @@ input[type="range"]::-moz-range-thumb {
   margin-inline-end: 6px;
   font-weight: 700;
   color: var(--red);
+}
+.ai-t.asks,
+.ai-s.asks {
+  color: var(--ink);
+  cursor: pointer;
 }
 .ai-s.bad {
   color: var(--red);

@@ -181,7 +181,7 @@ describe('the label on the video', () => {
       busy: false,
       none: true,
     });
-    expect(says({ phase: 'idle' }, { told: 'Sintel', lines: true }).text).toBe('Found: Sintel');
+    expect(says({ phase: 'idle' }, { told: 'Sintel', lines: true }).text).toBe('Loaded Sintel');
     expect(says({ phase: 'idle' })).toEqual({ text: 'Subtitles', busy: false });
   });
 });
